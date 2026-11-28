@@ -1,0 +1,302 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.ui.AthensViewModel
+import com.example.ui.navigation.AuditRoute
+import com.example.ui.navigation.ChatRoute
+import com.example.ui.navigation.DashboardRoute
+import com.example.ui.navigation.ModelsRoute
+import com.example.ui.screens.AuditLogScreen
+import com.example.ui.screens.ChatScreen
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.ModelsScreen
+import com.example.ui.theme.AthensTheme
+import com.example.ui.theme.DeepNavySurface
+import com.example.ui.theme.HolographicCyan
+import com.example.ui.theme.ObsidianVoid
+import com.example.ui.theme.TextSecondary
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val app = application as AthensApplication
+        setContent {
+            AthensTheme {
+                val viewModel: AthensViewModel = viewModel(
+                    factory = AthensViewModel.provideFactory(app.container.repository)
+                )
+                AthensCommandShell(viewModel = viewModel)
+            }
+        }
+    }
+}
+
+private data class NavItem(
+    val route: Any,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AthensCommandShell(viewModel: AthensViewModel) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = backStackEntry?.destination
+
+    val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
+    val chatStreamState by viewModel.chatStreamState.collectAsStateWithLifecycle()
+    val models by viewModel.models.collectAsStateWithLifecycle()
+    val localEngineState by viewModel.localEngineState.collectAsStateWithLifecycle()
+    val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
+    val ammsFeedback by viewModel.ammsFeedback.collectAsStateWithLifecycle()
+    val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
+    val auditFilter by viewModel.auditFilter.collectAsStateWithLifecycle()
+    val connectionTestState by viewModel.connectionTestState.collectAsStateWithLifecycle()
+
+    val navItems = listOf(
+        NavItem(
+            route = DashboardRoute,
+            labelRes = R.string.nav_dashboard,
+            selectedIcon = Icons.Filled.Dashboard,
+            unselectedIcon = Icons.Outlined.Dashboard,
+            testTag = "nav_dashboard"
+        ),
+        NavItem(
+            route = ChatRoute,
+            labelRes = R.string.nav_chat,
+            selectedIcon = Icons.AutoMirrored.Filled.Chat,
+            unselectedIcon = Icons.AutoMirrored.Outlined.Chat,
+            testTag = "nav_chat"
+        ),
+        NavItem(
+            route = ModelsRoute,
+            labelRes = R.string.nav_models,
+            selectedIcon = Icons.Filled.Memory,
+            unselectedIcon = Icons.Outlined.Memory,
+            testTag = "nav_models"
+        ),
+        NavItem(
+            route = AuditRoute,
+            labelRes = R.string.nav_audit,
+            selectedIcon = Icons.Filled.ReceiptLong,
+            unselectedIcon = Icons.Outlined.ReceiptLong,
+            testTag = "nav_audit"
+        )
+    )
+
+    fun navigateTo(route: Any) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = ObsidianVoid,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            topBar = {
+                CenterAlignedTopAppBar(
+                    title = {
+                        Text(
+                            text = "A.T.H.E.N.S.",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = HolographicCyan
+                        )
+                    },
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                        containerColor = DeepNavySurface,
+                        titleContentColor = HolographicCyan
+                    )
+                )
+            },
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar(
+                        containerColor = DeepNavySurface,
+                        windowInsets = WindowInsets.navigationBars
+                    ) {
+                        navItems.forEach { item ->
+                            val selected = currentDestination?.hasRoute(item.route::class) == true
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateTo(item.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                        contentDescription = stringResource(item.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(item.labelRes)) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = HolographicCyan,
+                                    selectedTextColor = HolographicCyan,
+                                    indicatorColor = HolographicCyan.copy(alpha = 0.16f),
+                                    unselectedIconColor = TextSecondary,
+                                    unselectedTextColor = TextSecondary
+                                ),
+                                modifier = Modifier.testTag(item.testTag)
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useRail) {
+                    NavigationRail(containerColor = DeepNavySurface) {
+                        navItems.forEach { item ->
+                            val selected = currentDestination?.hasRoute(item.route::class) == true
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateTo(item.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                        contentDescription = stringResource(item.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(item.labelRes)) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = HolographicCyan,
+                                    selectedTextColor = HolographicCyan,
+                                    indicatorColor = HolographicCyan.copy(alpha = 0.16f),
+                                    unselectedIconColor = TextSecondary,
+                                    unselectedTextColor = TextSecondary
+                                ),
+                                modifier = Modifier.testTag(item.testTag)
+                            )
+                        }
+                    }
+                }
+
+                NavHost(
+                    navController = navController,
+                    startDestination = DashboardRoute,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    composable<DashboardRoute> {
+                        DashboardScreen(
+                            telemetry = telemetry,
+                            settings = settings,
+                            localEngineState = localEngineState,
+                            connectionTestState = connectionTestState,
+                            onRefreshTelemetry = viewModel::refreshTelemetry,
+                            onSelectRoutingPolicy = viewModel::setRoutingPolicy,
+                            onSelectWitLevel = viewModel::setWitLevel,
+                            onTestGemini = viewModel::testGeminiConnection,
+                            onRunDiagnosticInConsole = { prompt ->
+                                navigateTo(ChatRoute)
+                                viewModel.sendPrompt(prompt)
+                            },
+                            onNavigateToModels = { navigateTo(ModelsRoute) }
+                        )
+                    }
+                    composable<ChatRoute> {
+                        ChatScreen(
+                            messages = chatMessages,
+                            streamState = chatStreamState,
+                            settings = settings,
+                            onSendPrompt = viewModel::sendPrompt,
+                            onStopGeneration = viewModel::stopGeneration,
+                            onClearHistory = viewModel::clearChatHistory,
+                            onDismissError = viewModel::dismissChatError
+                        )
+                    }
+                    composable<ModelsRoute> {
+                        ModelsScreen(
+                            settings = settings,
+                            models = models,
+                            localEngineState = localEngineState,
+                            downloadProgress = downloadProgress,
+                            ammsFeedback = ammsFeedback,
+                            connectionTestState = connectionTestState,
+                            onSelectGeminiModel = viewModel::setGeminiModelId,
+                            onSaveApiKey = viewModel::saveCustomGeminiApiKey,
+                            onTestGeminiConnection = viewModel::testGeminiConnection,
+                            onSelectBackend = viewModel::setPreferredBackend,
+                            onImportModel = viewModel::importLocalModel,
+                            onDownloadModel = viewModel::downloadModel,
+                            onCancelDownload = viewModel::cancelDownload,
+                            onLoadModel = viewModel::loadModel,
+                            onUnloadModel = viewModel::unloadModel,
+                            onDeleteModel = viewModel::deleteLocalModel,
+                            onDismissFeedback = viewModel::clearAmmsFeedback
+                        )
+                    }
+                    composable<AuditRoute> {
+                        AuditLogScreen(
+                            logs = auditLogs,
+                            activeFilter = auditFilter,
+                            onSelectFilter = viewModel::setAuditFilter,
+                            onClearLogs = viewModel::clearAuditLogs
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

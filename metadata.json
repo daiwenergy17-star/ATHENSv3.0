@@ -1,0 +1,6 @@
+{
+  "name": "ATHENS",
+  "description": "Proactive & Autonomous Personal Command OS on Android featuring a Hybrid Intelligence Router (LiteRT-LM + Direct Gemini REST API), Unrestricted Automatic Tool Calling, AMMS Model Manager, and Room Audit Telemetry.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

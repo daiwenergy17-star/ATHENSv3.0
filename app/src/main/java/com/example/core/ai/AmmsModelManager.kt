@@ -1,0 +1,353 @@
+package com.example.core.ai
+
+import android.content.Context
+import android.net.Uri
+import android.os.SystemClock
+import android.provider.OpenableColumns
+import com.example.core.telemetry.ResourceGuard
+import com.example.data.local.AuditLogDao
+import com.example.data.local.AuditLogEntity
+import com.example.data.local.LocalModelDao
+import com.example.data.local.LocalModelEntity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+data class ModelDownloadProgress(
+    val modelId: String,
+    val bytesRead: Long,
+    val totalBytes: Long
+) {
+    val fraction: Float
+        get() = if (totalBytes > 0L) (bytesRead.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
+class AmmsModelManager(
+    private val context: Context,
+    private val localModelDao: LocalModelDao,
+    private val auditLogDao: AuditLogDao,
+    private val resourceGuard: ResourceGuard,
+    private val localInferenceEngine: LocalInferenceEngine
+) {
+    private val modelsDir: File by lazy {
+        File(context.filesDir, "models").apply { mkdirs() }
+    }
+
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .build()
+
+    private val _downloadProgress = MutableStateFlow<ModelDownloadProgress?>(null)
+    val downloadProgress: StateFlow<ModelDownloadProgress?> = _downloadProgress.asStateFlow()
+
+    val modelsFlow: Flow<List<LocalModelEntity>> = localModelDao.observeModels()
+
+    suspend fun ensureSeedCatalog(catalog: List<LocalModelEntity>) {
+        localModelDao.insertIfAbsent(catalog)
+    }
+
+    suspend fun importModelFromUri(
+        uri: Uri,
+        expectedSha256: String = "",
+        backend: String = "CPU"
+    ): Result<LocalModelEntity> = withContext(Dispatchers.IO) {
+        val start = SystemClock.elapsedRealtime()
+        try {
+            val fileName = resolveFileName(uri) ?: "imported_${System.currentTimeMillis()}.litertlm"
+            val modelId = "local_${UUID.randomUUID().toString().take(8)}"
+            val destFile = File(modelsDir, "${modelId}_$fileName")
+
+            val digest = MessageDigest.getInstance("SHA-256")
+            var totalBytes = 0L
+
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(destFile).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var read: Int
+                    while (input.read(buffer).also { read = it } != -1) {
+                        output.write(buffer, 0, read)
+                        digest.update(buffer, 0, read)
+                        totalBytes += read
+                    }
+                }
+            } ?: return@withContext Result.failure(
+                IllegalStateException("ไม่สามารถเปิดอ่านไฟล์ที่เลือกได้ครับนายท่าน")
+            )
+
+            val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+            val verified = Sha256Verifier.matches(actualSha, expectedSha256)
+
+            val entity = LocalModelEntity(
+                id = modelId,
+                name = fileName.removeSuffix(".litertlm"),
+                description = "Imported on-device LiteRT-LM bundle",
+                filePath = destFile.absolutePath,
+                fileSizeBytes = totalBytes,
+                expectedSha256 = expectedSha256.trim().lowercase(),
+                actualSha256 = actualSha,
+                backend = backend,
+                status = if (verified) "VERIFIED" else "ERROR",
+                isActive = false,
+                errorMessage = if (verified) "" else "SHA-256 mismatch (expected ${expectedSha256.take(12)}..., got ${actualSha.take(12)}...)"
+            )
+            localModelDao.upsertModel(entity)
+
+            val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "AMMS",
+                    actionName = "import_model",
+                    inputPayload = fileName,
+                    outputPayload = if (verified) "Verified SHA-256: $actualSha" else entity.errorMessage,
+                    success = verified,
+                    durationMs = duration
+                )
+            )
+            if (verified) Result.success(entity) else Result.failure(IllegalStateException(entity.errorMessage))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "AMMS",
+                    actionName = "import_model",
+                    inputPayload = uri.toString(),
+                    outputPayload = e.localizedMessage ?: "Import failed",
+                    success = false,
+                    durationMs = duration
+                )
+            )
+            Result.failure(e)
+        }
+    }
+
+    suspend fun downloadAndVerifyModel(
+        modelId: String,
+        customName: String? = null,
+        downloadUrl: String,
+        expectedSha256: String = "",
+        backend: String = "CPU"
+    ): Result<LocalModelEntity> = withContext(Dispatchers.IO) {
+        val start = SystemClock.elapsedRealtime()
+        val guard = resourceGuard.evaluateStorageForDownload()
+        if (!guard.canLoadModel) {
+            return@withContext Result.failure(IllegalStateException(guard.message))
+        }
+
+        val existing = localModelDao.getModelById(modelId)
+        val modelName = customName?.takeIf { it.isNotBlank() } ?: existing?.name ?: "Custom LiteRT-LM"
+        val downloadingEntity = (existing ?: LocalModelEntity(
+            id = modelId,
+            name = modelName,
+            description = "User-configured .litertlm download",
+            downloadUrl = downloadUrl,
+            backend = backend
+        )).copy(
+            downloadUrl = downloadUrl,
+            expectedSha256 = expectedSha256.trim().lowercase(),
+            backend = backend,
+            status = "DOWNLOADING",
+            errorMessage = "",
+            updatedAt = System.currentTimeMillis()
+        )
+        localModelDao.upsertModel(downloadingEntity)
+
+        val safeFileName = "${modelId.replace(Regex("[^a-zA-Z0-9_-]"), "_")}.litertlm"
+        val destFile = File(modelsDir, safeFileName)
+
+        try {
+            val request = Request.Builder().url(downloadUrl.trim()).build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("HTTP ${response.code} while downloading model")
+                }
+                val body = response.body ?: throw IllegalStateException("Empty download stream")
+                val total = body.contentLength()
+                val digest = MessageDigest.getInstance("SHA-256")
+                var bytesRead = 0L
+
+                body.byteStream().use { input ->
+                    FileOutputStream(destFile).use { output ->
+                        val buf = ByteArray(64 * 1024)
+                        var n: Int
+                        while (input.read(buf).also { n = it } != -1) {
+                            output.write(buf, 0, n)
+                            digest.update(buf, 0, n)
+                            bytesRead += n
+                            _downloadProgress.value = ModelDownloadProgress(modelId, bytesRead, total)
+                        }
+                    }
+                }
+
+                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                val verified = Sha256Verifier.matches(actualSha, expectedSha256)
+                val updated = downloadingEntity.copy(
+                    filePath = destFile.absolutePath,
+                    fileSizeBytes = bytesRead,
+                    actualSha256 = actualSha,
+                    status = if (verified) "VERIFIED" else "ERROR",
+                    errorMessage = if (verified) "" else "SHA-256 mismatch",
+                    updatedAt = System.currentTimeMillis()
+                )
+                localModelDao.upsertModel(updated)
+
+                val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+                auditLogDao.insertLog(
+                    AuditLogEntity(
+                        category = "AMMS",
+                        actionName = "download_model",
+                        inputPayload = downloadUrl.take(220),
+                        outputPayload = if (verified) "Verified ($bytesRead bytes, SHA256=${actualSha.take(16)}...)" else updated.errorMessage,
+                        success = verified,
+                        durationMs = duration
+                    )
+                )
+
+                _downloadProgress.value = null
+                if (verified) Result.success(updated) else Result.failure(IllegalStateException(updated.errorMessage))
+            }
+        } catch (e: CancellationException) {
+            _downloadProgress.value = null
+            destFile.delete()
+            localModelDao.upsertModel(downloadingEntity.copy(status = "CATALOG", errorMessage = "Cancelled"))
+            throw e
+        } catch (e: Exception) {
+            _downloadProgress.value = null
+            destFile.delete()
+            val errMsg = e.localizedMessage ?: "Download failed"
+            localModelDao.upsertModel(downloadingEntity.copy(status = "ERROR", errorMessage = errMsg))
+            val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "AMMS",
+                    actionName = "download_model",
+                    inputPayload = downloadUrl.take(220),
+                    outputPayload = errMsg,
+                    success = false,
+                    durationMs = duration
+                )
+            )
+            Result.failure(e)
+        }
+    }
+
+    suspend fun loadModel(modelId: String, backendOverride: String? = null): Result<String> {
+        val start = SystemClock.elapsedRealtime()
+        val model = localModelDao.getModelById(modelId)
+            ?: return Result.failure(IllegalStateException("ไม่พบข้อมูลโมเดลใน AMMS"))
+        val backend = backendOverride ?: model.backend
+        val result = localInferenceEngine.initializeModel(
+            modelId = model.id,
+            modelName = model.name,
+            modelPath = model.filePath,
+            backendName = backend
+        )
+        val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+
+        result.onSuccess { guardMsg ->
+            localModelDao.clearActiveFlags()
+            localModelDao.upsertModel(
+                model.copy(
+                    backend = backend,
+                    status = "LOADED",
+                    isActive = true,
+                    errorMessage = "",
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "AMMS",
+                    actionName = "load_model",
+                    inputPayload = "${model.name} ($backend)",
+                    outputPayload = guardMsg,
+                    success = true,
+                    durationMs = duration
+                )
+            )
+        }.onFailure { err ->
+            localModelDao.upsertModel(
+                model.copy(
+                    status = "ERROR",
+                    isActive = false,
+                    errorMessage = err.localizedMessage ?: "Load failed",
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "AMMS",
+                    actionName = "load_model",
+                    inputPayload = "${model.name} ($backend)",
+                    outputPayload = err.localizedMessage ?: "Load failed",
+                    success = false,
+                    durationMs = duration
+                )
+            )
+        }
+        return result
+    }
+
+    suspend fun unloadActiveModel() {
+        localInferenceEngine.unload()
+        localModelDao.clearActiveFlags()
+        auditLogDao.insertLog(
+            AuditLogEntity(
+                category = "AMMS",
+                actionName = "unload_model",
+                inputPayload = "active_engine",
+                outputPayload = "Local LiteRT-LM session released cleanly",
+                success = true,
+                durationMs = 1L
+            )
+        )
+    }
+
+    suspend fun deleteLocalFile(modelId: String) {
+        val model = localModelDao.getModelById(modelId) ?: return
+        if (model.isActive) {
+            localInferenceEngine.unload()
+        }
+        if (model.filePath.isNotBlank()) {
+            File(model.filePath).delete()
+        }
+        if (model.id.startsWith("local_") || model.id.startsWith("custom_")) {
+            localModelDao.deleteModel(model.id)
+        } else {
+            localModelDao.upsertModel(
+                model.copy(
+                    filePath = "",
+                    fileSizeBytes = 0L,
+                    actualSha256 = "",
+                    status = "CATALOG",
+                    isActive = false,
+                    errorMessage = "",
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    private fun resolveFileName(uri: Uri): String? {
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index >= 0 && cursor.moveToFirst()) {
+                return cursor.getString(index)
+            }
+        }
+        return uri.lastPathSegment
+    }
+}

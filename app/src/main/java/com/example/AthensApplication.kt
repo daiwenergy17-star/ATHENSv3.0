@@ -1,0 +1,94 @@
+package com.example
+
+import android.app.Application
+import com.example.core.ai.AmmsModelManager
+import com.example.core.ai.GeminiRestClient
+import com.example.core.ai.IntelligenceRouter
+import com.example.core.ai.LocalInferenceEngine
+import com.example.core.telemetry.DeviceTelemetryCollector
+import com.example.core.telemetry.ResourceGuard
+import com.example.core.tools.SovereignToolRegistry
+import com.example.data.local.AthensDatabase
+import com.example.data.local.SovereignPreferences
+import com.example.data.repository.AthensRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+class AthensServiceContainer(application: Application) {
+    val database: AthensDatabase by lazy { AthensDatabase.build(application) }
+    val preferences: SovereignPreferences by lazy { SovereignPreferences(application) }
+    val telemetryCollector: DeviceTelemetryCollector by lazy { DeviceTelemetryCollector(application) }
+    val resourceGuard: ResourceGuard by lazy { ResourceGuard(telemetryCollector) }
+
+    val toolRegistry: SovereignToolRegistry by lazy {
+        SovereignToolRegistry(
+            telemetryCollector = telemetryCollector,
+            auditLogDao = database.auditLogDao(),
+            localModelDao = database.localModelDao(),
+            preferences = preferences
+        )
+    }
+
+    val geminiRestClient: GeminiRestClient by lazy {
+        GeminiRestClient(
+            toolRegistry = toolRegistry,
+            auditLogDao = database.auditLogDao()
+        )
+    }
+
+    val localInferenceEngine: LocalInferenceEngine by lazy {
+        LocalInferenceEngine(
+            resourceGuard = resourceGuard,
+            toolRegistry = toolRegistry
+        )
+    }
+
+    val ammsModelManager: AmmsModelManager by lazy {
+        AmmsModelManager(
+            context = application,
+            localModelDao = database.localModelDao(),
+            auditLogDao = database.auditLogDao(),
+            resourceGuard = resourceGuard,
+            localInferenceEngine = localInferenceEngine
+        )
+    }
+
+    val intelligenceRouter: IntelligenceRouter by lazy {
+        IntelligenceRouter(
+            preferences = preferences,
+            telemetryCollector = telemetryCollector,
+            geminiRestClient = geminiRestClient,
+            localInferenceEngine = localInferenceEngine,
+            auditLogDao = database.auditLogDao()
+        )
+    }
+
+    val repository: AthensRepository by lazy {
+        AthensRepository(
+            database = database,
+            preferences = preferences,
+            telemetryCollector = telemetryCollector,
+            router = intelligenceRouter,
+            ammsModelManager = ammsModelManager,
+            localInferenceEngine = localInferenceEngine,
+            geminiRestClient = geminiRestClient
+        )
+    }
+}
+
+class AthensApplication : Application() {
+    lateinit var container: AthensServiceContainer
+        private set
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AthensServiceContainer(this)
+        appScope.launch {
+            container.repository.initializeDefaults()
+        }
+    }
+}

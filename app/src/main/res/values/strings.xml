@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">ATHENS</string>
+    <string name="app_subtitle">Sovereign Command OS • Phase 1</string>
+    <string name="nav_dashboard">Command</string>
+    <string name="nav_chat">Console</string>
+    <string name="nav_models">AMMS</string>
+    <string name="nav_audit">Audit</string>
+    <string name="cd_core_banner">ATHENS holographic neural core visualization</string>
+    <string name="cd_send_command">Send command to ATHENS</string>
+    <string name="cd_stop_generation">Stop active generation</string>
+    <string name="cd_import_model">Import local LiteRT-LM model</string>
+    <string name="cd_clear_logs">Clear audit logs</string>
+    <string name="cd_clear_chat">Clear conversation history</string>
+    <string name="cd_toggle_key_visibility">Toggle API key visibility</string>
+</resources>
