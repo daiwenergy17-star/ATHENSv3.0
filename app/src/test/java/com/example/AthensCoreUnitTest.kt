@@ -36,6 +36,7 @@ class AthensCoreUnitTest {
             routingPolicy = RoutingPolicy.AUTO,
             customGeminiApiKey = ""
         )
+        assertEquals("gemini-3.8-flash", placeholderSettings.geminiModelId)
         // Unless injected via .env, MY_GEMINI_API_KEY placeholder should not count as valid key
         if (BuildConfig.GEMINI_API_KEY == "MY_GEMINI_API_KEY" || BuildConfig.GEMINI_API_KEY.isBlank()) {
             assertFalse(placeholderSettings.hasValidGeminiKey)

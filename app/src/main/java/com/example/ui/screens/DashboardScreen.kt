@@ -216,9 +216,9 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         EngineReadinessChip(
-                            title = "CLOUD GEMINI",
-                            subtitle = if (settings.hasValidGeminiKey) settings.geminiModelId else "API Key Required",
-                            isReady = settings.hasValidGeminiKey && telemetry.isOnline,
+                            title = "FIREBASE AI (GEMINI)",
+                            subtitle = if (telemetry.isOnline) "${settings.geminiModelId} • App Check" else "Offline",
+                            isReady = telemetry.isOnline,
                             icon = if (telemetry.isOnline) Icons.Default.CloudDone else Icons.Default.CloudOff,
                             modifier = Modifier.weight(1f)
                         )
@@ -423,7 +423,7 @@ fun DashboardScreen(
                                     .heightIn(min = 48.dp)
                                     .testTag("goto_amms_setup_button")
                             ) {
-                                Text("Configure API Key / Local Model in AMMS")
+                                Text("Open AMMS Model Manager")
                             }
                         }
                         else -> Unit

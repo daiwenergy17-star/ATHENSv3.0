@@ -30,7 +30,7 @@ enum class BritishWitLevel(val displayLabel: String) {
 
 data class SovereignSettings(
     val routingPolicy: RoutingPolicy = RoutingPolicy.AUTO,
-    val geminiModelId: String = "gemini-2.5-flash",
+    val geminiModelId: String = DEFAULT_GEMINI_MODEL,
     val customGeminiApiKey: String = "",
     val preferredBackend: String = "CPU",
     val sovereignOverrideEnabled: Boolean = true,
@@ -47,6 +47,10 @@ data class SovereignSettings(
 
     val hasValidGeminiKey: Boolean
         get() = resolveEffectiveApiKey().isNotBlank()
+
+    companion object {
+        const val DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+    }
 }
 
 class SovereignPreferences(private val context: Context) {
@@ -62,11 +66,18 @@ class SovereignPreferences(private val context: Context) {
     }
 
     val settingsFlow: Flow<SovereignSettings> = context.sovereignDataStore.data.map { prefs ->
+        val rawModel = prefs[Keys.GEMINI_MODEL_ID]?.trim()?.removePrefix("models/").orEmpty()
+        val resolvedModel = when {
+            rawModel.isBlank() -> SovereignSettings.DEFAULT_GEMINI_MODEL
+            rawModel.startsWith("gemini-2.") || rawModel.startsWith("gemini-1.") ->
+                SovereignSettings.DEFAULT_GEMINI_MODEL
+            else -> rawModel
+        }
         SovereignSettings(
             routingPolicy = prefs[Keys.ROUTING_POLICY]?.let { raw ->
                 RoutingPolicy.entries.firstOrNull { it.name == raw }
             } ?: RoutingPolicy.AUTO,
-            geminiModelId = prefs[Keys.GEMINI_MODEL_ID] ?: "gemini-2.5-flash",
+            geminiModelId = resolvedModel,
             customGeminiApiKey = prefs[Keys.CUSTOM_GEMINI_KEY] ?: "",
             preferredBackend = prefs[Keys.PREFERRED_BACKEND] ?: "CPU",
             sovereignOverrideEnabled = prefs[Keys.SOVEREIGN_OVERRIDE] ?: true,
@@ -84,7 +95,10 @@ class SovereignPreferences(private val context: Context) {
     }
 
     suspend fun setGeminiModelId(modelId: String) {
-        context.sovereignDataStore.edit { it[Keys.GEMINI_MODEL_ID] = modelId }
+        val normalized = modelId.trim()
+            .removePrefix("models/")
+            .ifBlank { SovereignSettings.DEFAULT_GEMINI_MODEL }
+        context.sovereignDataStore.edit { it[Keys.GEMINI_MODEL_ID] = normalized }
     }
 
     suspend fun setCustomGeminiApiKey(apiKey: String) {

@@ -101,6 +101,9 @@ fun ModelsScreen(
     var apiKeyInput by rememberSaveable(settings.customGeminiApiKey) {
         mutableStateOf(settings.customGeminiApiKey)
     }
+    var customModelInput by rememberSaveable(settings.geminiModelId) {
+        mutableStateOf(settings.geminiModelId)
+    }
     var showApiKey by rememberSaveable { mutableStateOf(false) }
     var expectedShaInput by rememberSaveable { mutableStateOf("") }
     var showCustomDownloadDialog by rememberSaveable { mutableStateOf(false) }
@@ -173,9 +176,9 @@ fun ModelsScreen(
                     Spacer(modifier = Modifier.height(10.dp))
 
                     val geminiModels = listOf(
-                        "gemini-2.5-flash",
-                        "gemini-2.5-flash-lite",
-                        "gemini-2.5-pro"
+                        "gemini-3.8-flash",
+                        "gemini-3.5-flash-lite",
+                        "gemini-4-argon"
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -184,12 +187,48 @@ fun ModelsScreen(
                         geminiModels.forEach { modelId ->
                             FilterChip(
                                 selected = settings.geminiModelId == modelId,
-                                onClick = { onSelectGeminiModel(modelId) },
+                                onClick = {
+                                    customModelInput = modelId
+                                    onSelectGeminiModel(modelId)
+                                },
                                 label = { Text(modelId) },
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("gemini_model_$modelId")
                             )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = customModelInput,
+                            onValueChange = { customModelInput = it },
+                            label = { Text("Custom Gemini Model ID") },
+                            placeholder = { Text("gemini-3.8-flash") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("custom_gemini_model_input")
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                if (customModelInput.isNotBlank()) {
+                                    onSelectGeminiModel(customModelInput.trim())
+                                }
+                            },
+                            enabled = customModelInput.isNotBlank() &&
+                                customModelInput.trim().removePrefix("models/") != settings.geminiModelId,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("apply_custom_model_button")
+                        ) {
+                            Text("Apply")
                         }
                     }
 

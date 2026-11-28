@@ -117,14 +117,6 @@ class AthensViewModel(
         viewModelScope.launch { repository.setGeminiModelId(modelId) }
     }
 
-    fun saveCustomGeminiApiKey(key: String) {
-        viewModelScope.launch {
-            repository.setCustomGeminiApiKey(key)
-            _connectionTestState.value = ConnectionTestState.Idle
-            _ammsFeedback.value = AmmsFeedback("บันทึกการตั้งค่า Gemini API Key เรียบร้อยแล้วครับนายท่าน", false)
-        }
-    }
-
     fun setPreferredBackend(backend: String) {
         viewModelScope.launch { repository.setPreferredBackend(backend) }
     }

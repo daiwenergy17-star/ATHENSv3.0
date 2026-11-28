@@ -34,7 +34,7 @@ sealed interface RouterStreamEvent {
 class IntelligenceRouter(
     private val preferences: SovereignPreferences,
     private val telemetryCollector: DeviceTelemetryCollector,
-    private val geminiRestClient: GeminiRestClient,
+    private val firebaseAiClient: FirebaseAiClient,
     private val localInferenceEngine: LocalInferenceEngine,
     private val auditLogDao: AuditLogDao
 ) {
@@ -42,7 +42,7 @@ class IntelligenceRouter(
         settings: SovereignSettings,
         isOnline: Boolean,
         isLocalLoaded: Boolean,
-        prompt: String
+        @Suppress("UNUSED_PARAMETER") prompt: String
     ): Pair<ResolvedEngine?, String> {
         return when (settings.routingPolicy) {
             RoutingPolicy.LOCAL_ONLY -> {
@@ -53,26 +53,22 @@ class IntelligenceRouter(
                 }
             }
             RoutingPolicy.CLOUD_ONLY -> {
-                when {
-                    !isOnline -> null to "โหมด CLOUD_ONLY ต้องการการเชื่อมต่ออินเทอร์เน็ต แต่ขณะนี้อุปกรณ์ Offline อยู่ครับนายท่าน"
-                    !settings.hasValidGeminiKey -> null to "ยังไม่ได้กำหนด Gemini API Key ครับนายท่าน กรุณาเพิ่ม Key ใน Secrets Panel หรือในหน้า AMMS Settings"
-                    else -> ResolvedEngine.CLOUD_GEMINI to "Forced CLOUD_ONLY policy via ${settings.geminiModelId}"
+                if (!isOnline) {
+                    null to "โหมด CLOUD_ONLY ต้องการการเชื่อมต่ออินเทอร์เน็ต แต่ขณะนี้อุปกรณ์ Offline อยู่ครับนายท่าน"
+                } else {
+                    ResolvedEngine.CLOUD_GEMINI to "Forced CLOUD_ONLY policy via Firebase AI (${settings.geminiModelId})"
                 }
             }
             RoutingPolicy.AUTO -> {
-                val prefersOffline = !isOnline
-                val quickLocalCue = isLocalLoaded && prompt.length < 120 && !settings.hasValidGeminiKey
                 when {
-                    prefersOffline && isLocalLoaded ->
+                    !isOnline && isLocalLoaded ->
                         ResolvedEngine.LOCAL_LITERT to "AUTO routed to Local LiteRT-LM (Device Offline)"
-                    quickLocalCue ->
-                        ResolvedEngine.LOCAL_LITERT to "AUTO routed to Local LiteRT-LM (Cloud Key absent)"
-                    isOnline && settings.hasValidGeminiKey ->
-                        ResolvedEngine.CLOUD_GEMINI to "AUTO routed to Cloud Gemini (${settings.geminiModelId})"
+                    isOnline ->
+                        ResolvedEngine.CLOUD_GEMINI to "AUTO routed to Firebase AI (${settings.geminiModelId})"
                     isLocalLoaded ->
                         ResolvedEngine.LOCAL_LITERT to "AUTO fallback to Local LiteRT-LM"
                     else ->
-                        null to "ทั้ง Cloud Gemini (ไม่มี API Key/Offline) และ Local LiteRT-LM (ยังไม่โหลดโมเดล) ยังไม่พร้อมใช้งานครับนายท่าน"
+                        null to "อุปกรณ์ Offline และยังไม่มีโมเดล Local LiteRT-LM โหลดอยู่ครับนายท่าน"
                 }
             }
         }
@@ -124,8 +120,7 @@ class IntelligenceRouter(
         try {
             when (resolvedEngine) {
                 ResolvedEngine.CLOUD_GEMINI -> {
-                    geminiRestClient.streamConversation(
-                        apiKey = settings.resolveEffectiveApiKey(),
+                    firebaseAiClient.streamConversation(
                         modelId = settings.geminiModelId,
                         witLevel = settings.witLevel,
                         history = history,

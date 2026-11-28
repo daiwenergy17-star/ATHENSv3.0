@@ -111,7 +111,8 @@ class GeminiRestClient(
                 }
             }.toString()
 
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:streamGenerateContent?alt=sse&key=$apiKey"
+            val cleanModelId = modelId.trim().removePrefix("models/").ifBlank { "gemini-3.8-flash" }
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModelId:streamGenerateContent?alt=sse&key=$apiKey"
             val request = Request.Builder()
                 .url(url)
                 .post(requestBodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -129,7 +130,7 @@ class GeminiRestClient(
                         auditLogDao.insertLog(
                             AuditLogEntity(
                                 category = "CLOUD",
-                                actionName = "gemini:$modelId",
+                                actionName = "gemini:$cleanModelId",
                                 inputPayload = userPrompt.take(200),
                                 outputPayload = msg,
                                 success = false,
@@ -240,8 +241,9 @@ class GeminiRestClient(
                 }
             }.toString()
 
+            val cleanModelId = modelId.trim().removePrefix("models/").ifBlank { "gemini-3.8-flash" }
             val request = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey")
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$cleanModelId:generateContent?key=$apiKey")
                 .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
 
@@ -258,7 +260,7 @@ class GeminiRestClient(
                         ?.get("parts")?.jsonArray
                         ?.firstOrNull()?.jsonObject
                         ?.get("text")?.jsonPrimitive?.contentOrNull
-                        ?: "Connected ($modelId)"
+                        ?: "Connected ($cleanModelId)"
                     Result.success(reply.trim())
                 }
             }

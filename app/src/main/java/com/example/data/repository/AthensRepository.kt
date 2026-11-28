@@ -2,7 +2,7 @@ package com.example.data.repository
 
 import android.net.Uri
 import com.example.core.ai.AmmsModelManager
-import com.example.core.ai.GeminiRestClient
+import com.example.core.ai.FirebaseAiClient
 import com.example.core.ai.IntelligenceRouter
 import com.example.core.ai.LocalEngineState
 import com.example.core.ai.LocalInferenceEngine
@@ -28,7 +28,7 @@ class AthensRepository(
     private val router: IntelligenceRouter,
     private val ammsModelManager: AmmsModelManager,
     private val localInferenceEngine: LocalInferenceEngine,
-    private val geminiRestClient: GeminiRestClient
+    private val firebaseAiClient: FirebaseAiClient
 ) {
     val settingsFlow: Flow<SovereignSettings> = preferences.settingsFlow
     val chatMessagesFlow: Flow<List<ChatMessageEntity>> = database.chatDao().observeMessages()
@@ -45,13 +45,12 @@ class AthensRepository(
 
     suspend fun setRoutingPolicy(policy: RoutingPolicy) = preferences.setRoutingPolicy(policy)
     suspend fun setGeminiModelId(modelId: String) = preferences.setGeminiModelId(modelId)
-    suspend fun setCustomGeminiApiKey(key: String) = preferences.setCustomGeminiApiKey(key)
     suspend fun setPreferredBackend(backend: String) = preferences.setPreferredBackend(backend)
     suspend fun setWitLevel(level: BritishWitLevel) = preferences.setWitLevel(level)
 
     suspend fun testGeminiConnection(): Result<String> {
         val settings = preferences.currentSettings()
-        return geminiRestClient.testConnection(settings.resolveEffectiveApiKey(), settings.geminiModelId)
+        return firebaseAiClient.testConnection(settings.geminiModelId)
     }
 
     suspend fun sendUserMessageAndStream(prompt: String): Flow<RouterStreamEvent> {

@@ -119,7 +119,7 @@ class ExampleRobolectricTest {
 
         composeRule.onNodeWithTag("nav_models").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("save_api_key_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("test_gemini_connection_button").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_audit").performClick()
         composeRule.waitForIdle()
