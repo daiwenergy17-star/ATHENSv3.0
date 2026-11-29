@@ -1,9 +1,13 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -51,6 +55,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -80,9 +87,25 @@ import com.example.ui.theme.SovereignAmber
 import com.example.ui.theme.TextSecondary
 
 class MainActivity : ComponentActivity() {
+    private lateinit var screenCaptureLauncher: ActivityResultLauncher<Intent>
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        screenCaptureLauncher = registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult()
+        ) { result ->
+            runCatching {
+                val data = result.data
+                if (result.resultCode == Activity.RESULT_OK && data != null) {
+                    AthensAmbientService.startScreenCapture(this, result.resultCode, data)
+                } else {
+                    auditScreenPermission(false, "User declined screen-capture consent")
+                }
+            }.onFailure { error ->
+                auditScreenPermission(false, "Consent result handling failed: " + error.javaClass.simpleName)
+            }
+        }
         val app = application as AthensApplication
         setContent {
             AthensTheme {
@@ -93,6 +116,36 @@ class MainActivity : ComponentActivity() {
                     )
                 )
                 AthensCommandShell(viewModel = viewModel)
+            }
+        }
+        window.decorView.post { handleScreenCaptureRequest(intent) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleScreenCaptureRequest(intent)
+    }
+
+    private fun handleScreenCaptureRequest(source: Intent?) {
+        if (source?.action != AthensAmbientService.ACTION_REQUEST_SCREEN_CAPTURE) return
+        runCatching {
+            val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            screenCaptureLauncher.launch(manager.createScreenCaptureIntent())
+        }.onFailure { error ->
+            auditScreenPermission(false, "Unable to launch consent UI: " + error.javaClass.simpleName)
+        }
+    }
+
+    private fun auditScreenPermission(success: Boolean, details: String) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                (application as AthensApplication).container.repository.recordVisionAudit(
+                    actionName = "SCREEN_PERMISSION_RESULT",
+                    success = success,
+                    durationMs = 0L,
+                    details = details
+                )
             }
         }
     }
