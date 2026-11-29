@@ -344,8 +344,8 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             settings = settings,
                             voiceState = voiceState,
                             onOrbClick = { triggerVoiceMicWithPermission() },
-                            onToggleAmbientService = { toggleAmbientServiceAction() },
-                            onToggleFloatingHud = { toggleFloatingHudAction() }
+                            onToggleAmbientService = ::toggleAmbientServiceAction,
+                            onToggleFloatingHud = ::toggleFloatingHudAction
                         )
                     }
                     composable<ChatRoute> {
@@ -384,8 +384,8 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                                 overlaySettingsLauncher.launch(PermissionHelper.createOverlaySettingsIntent(context))
                             },
                             onRequestNotificationPermission = { requestNotificationIfNeeded() },
-                            onToggleAmbientService = { toggleAmbientServiceAction() },
-                            onToggleFloatingHud = { toggleFloatingHudAction() },
+                            onToggleAmbientService = ::toggleAmbientServiceAction,
+                            onToggleFloatingHud = ::toggleFloatingHudAction,
                             onToggleVoiceAutoSpeak = viewModel::setVoiceAutoSpeak,
                             onToggleHandsFreeBargeIn = viewModel::setHandsFreeBargeIn,
                             onSelectVoiceLanguage = viewModel::setVoiceLanguageTag,
