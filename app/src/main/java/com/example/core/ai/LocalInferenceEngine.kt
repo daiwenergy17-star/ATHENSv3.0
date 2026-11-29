@@ -72,8 +72,9 @@ class LocalInferenceEngine(
             }
 
             _state.value = _state.value.copy(isInitializing = true)
+            var candidateEngine: Engine? = null
             try {
-                engine?.close()
+                runCatching { engine?.close() }
                 engine = null
 
                 val backend = if (backendName.equals("GPU", ignoreCase = true)) {
@@ -85,9 +86,9 @@ class LocalInferenceEngine(
                     modelPath = file.absolutePath,
                     backend = backend
                 )
-                val newEngine = Engine(config)
-                newEngine.initialize()
-                engine = newEngine
+                candidateEngine = Engine(config)
+                candidateEngine.initialize()
+                engine = candidateEngine
                 _state.value = LocalEngineState(
                     isLoaded = true,
                     activeModelId = modelId,
@@ -97,12 +98,20 @@ class LocalInferenceEngine(
                 )
                 Result.success(guard.message)
             } catch (e: CancellationException) {
+                runCatching { candidateEngine?.close() }
                 _state.value = LocalEngineState()
                 throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to initialize LiteRT-LM engine", e)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to initialize LiteRT-LM engine", t)
+                runCatching { candidateEngine?.close() }
+                engine = null
                 _state.value = LocalEngineState()
-                Result.failure(e)
+                Result.failure(
+                    IllegalStateException(
+                        t.localizedMessage ?: "ไม่สามารถโหลดโมเดล LiteRT-LM เข้า RAM ได้ (${t::class.java.simpleName})",
+                        t
+                    )
+                )
             }
         }
     }
@@ -112,14 +121,37 @@ class LocalInferenceEngine(
             runCatching { engine?.close() }
             engine = null
             _state.value = LocalEngineState()
+            runCatching { System.gc() }
+        }
+    }
+
+    suspend fun unloadIfLowMemory(reason: String = "ResourceGuard RAM low"): Boolean = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val active = engine
+            if (active == null && !_state.value.isLoaded) {
+                return@withContext false
+            }
+            Log.w(TAG, "Releasing LiteRT-LM RAM immediately: $reason")
+            runCatching { active?.close() }
+            engine = null
+            _state.value = LocalEngineState()
+            runCatching { System.gc() }
+            true
         }
     }
 
     fun streamPrompt(
         prompt: String,
         witLevel: BritishWitLevel,
-        automaticToolCalling: Boolean
+        automaticToolCalling: Boolean,
+        memoryContext: String = ""
     ): Flow<LocalStreamEvent> = callbackFlow {
+        if (resourceGuard.shouldEvictLoadedModel()) {
+            unloadIfLowMemory("RAM below safe threshold before local inference")
+            close(IllegalStateException("RAM ใกล้เต็ม ระบบคืนหน่วยความจำจากโมเดล Local อัตโนมัติแล้วครับนายท่าน"))
+            return@callbackFlow
+        }
+
         val activeEngine = engine
         if (activeEngine == null) {
             close(IllegalStateException("ยังไม่มีโมเดล Local LiteRT-LM ที่โหลดอยู่ครับนายท่าน"))
@@ -129,20 +161,22 @@ class LocalInferenceEngine(
         val toolsExecuted = mutableListOf<ToolExecutionEvent>()
         val job = launch(Dispatchers.IO) {
             try {
-                val toolSet = toolRegistry.createLiteRtToolSet { event ->
-                    toolsExecuted.add(event)
-                    trySend(LocalStreamEvent.ToolInvoked(event))
-                }
+                val toolSet = runCatching {
+                    toolRegistry.createLiteRtToolSet { event ->
+                        toolsExecuted.add(event)
+                        trySend(LocalStreamEvent.ToolInvoked(event))
+                    }
+                }.getOrNull()
 
                 val conversationConfig = ConversationConfig(
-                    systemInstruction = Contents.of(AthensPersona.buildSystemInstruction(witLevel)),
-                    tools = if (automaticToolCalling) listOf(tool(toolSet)) else emptyList(),
-                    automaticToolCalling = automaticToolCalling
+                    systemInstruction = Contents.of(AthensPersona.buildSystemInstruction(witLevel, memoryContext)),
+                    tools = if (automaticToolCalling && toolSet != null) listOf(tool(toolSet)) else emptyList(),
+                    automaticToolCalling = automaticToolCalling && toolSet != null
                 )
 
                 val fullBuilder = StringBuilder()
                 activeEngine.createConversation(conversationConfig).use { conversation ->
-                    conversation.sendMessageAsync(Message.of(prompt)).collect { messageChunk ->
+                    conversation.sendMessageAsync(Message.user(prompt)).collect { messageChunk ->
                         val chunkText = messageChunk.toString()
                         if (chunkText.isNotEmpty()) {
                             fullBuilder.append(chunkText)
@@ -159,9 +193,9 @@ class LocalInferenceEngine(
             } catch (e: CancellationException) {
                 close(e)
                 throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "LiteRT-LM inference error", e)
-                close(e)
+            } catch (t: Throwable) {
+                Log.e(TAG, "LiteRT-LM inference error", t)
+                close(t)
             }
         }
 

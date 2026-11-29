@@ -7,6 +7,7 @@ import com.example.core.ai.IntelligenceRouter
 import com.example.core.ai.LocalEngineState
 import com.example.core.ai.LocalInferenceEngine
 import com.example.core.ai.ModelDownloadProgress
+import com.example.core.ai.ModelImportProgress
 import com.example.core.ai.RouterStreamEvent
 import com.example.core.memory.MemoryIngestResult
 import com.example.core.memory.TotalRecallMemoryManager
@@ -49,12 +50,24 @@ class AthensRepository(
         ?: MutableStateFlow(SensoryCortexSnapshot()).asStateFlow()
     val localEngineState: StateFlow<LocalEngineState> = localInferenceEngine.state
     val downloadProgress: StateFlow<ModelDownloadProgress?> = ammsModelManager.downloadProgress
+    val importProgress: StateFlow<ModelImportProgress?> = ammsModelManager.importProgress
 
     suspend fun initializeDefaults() {
         ammsModelManager.ensureSeedCatalog(AthensDatabase.defaultCatalogModels)
     }
 
     fun captureTelemetry(): DeviceTelemetrySnapshot = telemetryCollector.capture()
+
+    suspend fun checkAndEnforceRamGuard(): Boolean {
+        if (!localInferenceEngine.state.value.isLoaded) return false
+        val snap = telemetryCollector.capture()
+        if (snap.isLowMemory || snap.availableRamMb < com.example.core.telemetry.ResourceGuard.CRITICAL_RAM_EVICT_MB) {
+            return ammsModelManager.unloadOnLowMemory(
+                "Telemetry low RAM (${snap.availableRamMb} MB available)"
+            )
+        }
+        return false
+    }
 
     suspend fun setRoutingPolicy(policy: RoutingPolicy) = preferences.setRoutingPolicy(policy)
     suspend fun setGeminiModelId(modelId: String) = preferences.setGeminiModelId(modelId)

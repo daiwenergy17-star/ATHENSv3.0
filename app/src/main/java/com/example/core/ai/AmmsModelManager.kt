@@ -33,6 +33,15 @@ data class ModelDownloadProgress(
         get() = if (totalBytes > 0L) (bytesRead.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
 }
 
+data class ModelImportProgress(
+    val fileName: String,
+    val bytesCopied: Long,
+    val totalBytes: Long
+) {
+    val fraction: Float
+        get() = if (totalBytes > 0L) (bytesCopied.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
 class AmmsModelManager(
     private val context: Context,
     private val localModelDao: LocalModelDao,
@@ -40,8 +49,10 @@ class AmmsModelManager(
     private val resourceGuard: ResourceGuard,
     private val localInferenceEngine: LocalInferenceEngine
 ) {
-    private val modelsDir: File by lazy {
-        File(context.filesDir, "models").apply { mkdirs() }
+    internal val modelsDir: File by lazy {
+        (context.getExternalFilesDir("models") ?: File(context.filesDir, "models")).apply {
+            if (!exists()) mkdirs()
+        }
     }
 
     private val httpClient = OkHttpClient.Builder()
@@ -51,6 +62,9 @@ class AmmsModelManager(
 
     private val _downloadProgress = MutableStateFlow<ModelDownloadProgress?>(null)
     val downloadProgress: StateFlow<ModelDownloadProgress?> = _downloadProgress.asStateFlow()
+
+    private val _importProgress = MutableStateFlow<ModelImportProgress?>(null)
+    val importProgress: StateFlow<ModelImportProgress?> = _importProgress.asStateFlow()
 
     val modelsFlow: Flow<List<LocalModelEntity>> = localModelDao.observeModels()
 
@@ -64,35 +78,54 @@ class AmmsModelManager(
         backend: String = "CPU"
     ): Result<LocalModelEntity> = withContext(Dispatchers.IO) {
         val start = SystemClock.elapsedRealtime()
+        val (resolvedName, declaredSize) = resolveFileMeta(uri)
+        val fileName = resolvedName?.takeIf { it.isNotBlank() }
+            ?: "imported_${System.currentTimeMillis()}.litertlm"
+        val modelId = "local_${UUID.randomUUID().toString().take(8)}"
+        val safeFileName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val destFile = File(modelsDir, "${modelId}_$safeFileName")
+
         try {
-            val fileName = resolveFileName(uri) ?: "imported_${System.currentTimeMillis()}.litertlm"
-            val modelId = "local_${UUID.randomUUID().toString().take(8)}"
-            val destFile = File(modelsDir, "${modelId}_$fileName")
+            val storageGuard = resourceGuard.evaluateStorageForImport(declaredSize)
+            if (!storageGuard.canLoadModel) {
+                return@withContext Result.failure(IllegalStateException(storageGuard.message))
+            }
+
+            _importProgress.value = ModelImportProgress(fileName, 0L, declaredSize)
 
             val digest = MessageDigest.getInstance("SHA-256")
             var totalBytes = 0L
+            var lastEmittedBytes = 0L
 
             context.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(destFile).use { output ->
-                    val buffer = ByteArray(64 * 1024)
+                    val buffer = ByteArray(256 * 1024)
                     var read: Int
                     while (input.read(buffer).also { read = it } != -1) {
                         output.write(buffer, 0, read)
                         digest.update(buffer, 0, read)
                         totalBytes += read
+                        if (totalBytes - lastEmittedBytes >= 1_048_576L) {
+                            lastEmittedBytes = totalBytes
+                            _importProgress.value = ModelImportProgress(fileName, totalBytes, declaredSize)
+                        }
                     }
+                    output.flush()
                 }
             } ?: return@withContext Result.failure(
                 IllegalStateException("ไม่สามารถเปิดอ่านไฟล์ที่เลือกได้ครับนายท่าน")
             )
 
+            _importProgress.value = ModelImportProgress(fileName, totalBytes, totalBytes.coerceAtLeast(declaredSize))
             val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
             val verified = Sha256Verifier.matches(actualSha, expectedSha256)
+            val displayName = fileName.replace(Regex("\\.(litertlm|bin)$", RegexOption.IGNORE_CASE), "")
+                .ifBlank { fileName }
 
             val entity = LocalModelEntity(
                 id = modelId,
-                name = fileName.removeSuffix(".litertlm"),
-                description = "Imported on-device LiteRT-LM bundle",
+                name = displayName,
+                description = "Imported LiteRT-LM / BIN ($fileName • ${formatBytes(totalBytes)})",
                 filePath = destFile.absolutePath,
                 fileSizeBytes = totalBytes,
                 expectedSha256 = expectedSha256.trim().lowercase(),
@@ -109,28 +142,38 @@ class AmmsModelManager(
                 AuditLogEntity(
                     category = "AMMS",
                     actionName = "import_model",
-                    inputPayload = fileName,
-                    outputPayload = if (verified) "Verified SHA-256: $actualSha" else entity.errorMessage,
+                    inputPayload = "$fileName (${formatBytes(totalBytes)})",
+                    outputPayload = if (verified) {
+                        "Copied to ${destFile.absolutePath} • SHA-256=${actualSha.take(16)}..."
+                    } else {
+                        entity.errorMessage
+                    },
                     success = verified,
                     durationMs = duration
                 )
             )
             if (verified) Result.success(entity) else Result.failure(IllegalStateException(entity.errorMessage))
         } catch (e: CancellationException) {
+            runCatching { destFile.delete() }
             throw e
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
+            runCatching { destFile.delete() }
             val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
             auditLogDao.insertLog(
                 AuditLogEntity(
                     category = "AMMS",
                     actionName = "import_model",
                     inputPayload = uri.toString(),
-                    outputPayload = e.localizedMessage ?: "Import failed",
+                    outputPayload = t.localizedMessage ?: "Import failed",
                     success = false,
                     durationMs = duration
                 )
             )
-            Result.failure(e)
+            Result.failure(
+                if (t is Exception) t else IllegalStateException(t.localizedMessage ?: "Import failed", t)
+            )
+        } finally {
+            _importProgress.value = null
         }
     }
 
@@ -316,6 +359,26 @@ class AmmsModelManager(
         )
     }
 
+    suspend fun unloadOnLowMemory(reason: String): Boolean {
+        val released = localInferenceEngine.unloadIfLowMemory(reason)
+        if (released) {
+            localModelDao.clearActiveFlags()
+            runCatching {
+                auditLogDao.insertLog(
+                    AuditLogEntity(
+                        category = "AMMS",
+                        actionName = "auto_unload_low_ram",
+                        inputPayload = reason.take(160),
+                        outputPayload = "Released LiteRT-LM RAM automatically via ResourceGuard",
+                        success = true,
+                        durationMs = 1L
+                    )
+                )
+            }
+        }
+        return released
+    }
+
     suspend fun deleteLocalFile(modelId: String) {
         val model = localModelDao.getModelById(modelId) ?: return
         if (model.isActive) {
@@ -341,13 +404,38 @@ class AmmsModelManager(
         }
     }
 
-    private fun resolveFileName(uri: Uri): String? {
-        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (index >= 0 && cursor.moveToFirst()) {
-                return cursor.getString(index)
+    private fun resolveFileMeta(uri: Uri): Pair<String?, Long> {
+        var displayName: String? = null
+        var sizeBytes = -1L
+        runCatching {
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0) {
+                        displayName = cursor.getString(nameIdx)
+                    }
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                        sizeBytes = cursor.getLong(sizeIdx)
+                    }
+                }
             }
         }
-        return uri.lastPathSegment
+        if (displayName.isNullOrBlank()) {
+            displayName = uri.lastPathSegment
+        }
+        return displayName to sizeBytes
+    }
+
+    companion object {
+        fun formatBytes(bytes: Long): String {
+            if (bytes <= 0L) return "0 B"
+            val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+            if (gb >= 1.0) return String.format(java.util.Locale.US, "%.2f GB", gb)
+            val mb = bytes / (1024.0 * 1024.0)
+            if (mb >= 1.0) return String.format(java.util.Locale.US, "%.1f MB", mb)
+            val kb = bytes / 1024.0
+            return String.format(java.util.Locale.US, "%.0f KB", kb.coerceAtLeast(1.0))
+        }
     }
 }

@@ -173,4 +173,13 @@ class AthensCoreUnitTest {
             com.example.core.media.YouTubeMusicLauncher.buildTargetUriString("Coding", isPlaylist = true)
         )
     }
+
+    @Test
+    fun `amms formats large litertlm and bin file sizes cleanly`() {
+        assertEquals("0 B", com.example.core.ai.AmmsModelManager.formatBytes(0L))
+        assertEquals("512 KB", com.example.core.ai.AmmsModelManager.formatBytes(512L * 1024L))
+        assertEquals("512.0 MB", com.example.core.ai.AmmsModelManager.formatBytes(512L * 1024L * 1024L))
+        val qwenApproxBytes = (2.71 * 1024 * 1024 * 1024).toLong()
+        assertEquals("2.71 GB", com.example.core.ai.AmmsModelManager.formatBytes(qwenApproxBytes))
+    }
 }

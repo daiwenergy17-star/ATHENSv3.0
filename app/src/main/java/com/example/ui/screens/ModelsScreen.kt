@@ -66,8 +66,10 @@ import com.example.core.voice.VoiceCortexState
 import com.example.core.voice.VoicePhase
 import com.example.data.local.BritishWitLevel
 import com.example.data.local.RoutingPolicy
+import com.example.core.ai.AmmsModelManager
 import com.example.core.ai.LocalEngineState
 import com.example.core.ai.ModelDownloadProgress
+import com.example.core.ai.ModelImportProgress
 import com.example.data.local.LocalModelEntity
 import com.example.data.local.MemoryEntryEntity
 import com.example.data.local.SovereignSettings
@@ -121,6 +123,7 @@ fun ModelsScreen(
     onOpenNotificationListenerSettings: () -> Unit = {},
     onClearMemories: () -> Unit = {},
     onRequestCameraPermission: () -> Unit = {},
+    importProgress: ModelImportProgress? = null,
     modifier: Modifier = Modifier
 ) {
     var apiKeyInput by rememberSaveable(settings.customGeminiApiKey) {
@@ -330,18 +333,29 @@ fun ModelsScreen(
                             )
                         }
                         StatusPill(
-                            label = if (localEngineState.isLoaded) "LOADED (${localEngineState.backend})" else "IDLE",
-                            color = if (localEngineState.isLoaded) EmeraldNominal else SovereignAmber
+                            label = when {
+                                localEngineState.isInitializing -> "LOADING RAM"
+                                localEngineState.isLoaded -> "LOADED (${localEngineState.backend})"
+                                else -> "IDLE"
+                            },
+                            color = when {
+                                localEngineState.isInitializing -> SovereignAmber
+                                localEngineState.isLoaded -> EmeraldNominal
+                                else -> SovereignAmber
+                            }
                         )
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
 
                     Text(
-                        text = if (localEngineState.isLoaded) {
-                            "Active Session: ${localEngineState.activeModelName}"
-                        } else {
-                            "ยังไม่มีโมเดล Local โหลดอยู่ใน RAM สามารถ Import ไฟล์ .litertlm หรือดาวน์โหลดจาก Catalog ด้านล่างได้ครับนายท่าน"
+                        text = when {
+                            localEngineState.isInitializing ->
+                                "กำลังโหลดโมเดล LiteRT-LM เข้าสู่หน่วยความจำ RAM แบบ Asynchronous กรุณารอสักครู่ครับนายท่าน..."
+                            localEngineState.isLoaded ->
+                                "Active Session: ${localEngineState.activeModelName}"
+                            else ->
+                                "ยังไม่มีโมเดล Local โหลดอยู่ใน RAM สามารถ Import ไฟล์ .litertlm / BIN (เช่น Qwen3.5-4B) เพื่อคัดลอกลงโฟลเดอร์ models และ Load เข้า RAM ได้ครับนายท่าน"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
@@ -397,12 +411,48 @@ fun ModelsScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
+                    if (importProgress != null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp)
+                        ) {
+                            if (importProgress.totalBytes > 0L) {
+                                LinearProgressIndicator(
+                                    progress = { importProgress.fraction },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("import_progress_bar"),
+                                    color = HolographicCyan
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("import_progress_bar"),
+                                    color = HolographicCyan
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            val copiedStr = AmmsModelManager.formatBytes(importProgress.bytesCopied)
+                            val totalStr = if (importProgress.totalBytes > 0L) {
+                                " / ${AmmsModelManager.formatBytes(importProgress.totalBytes)}"
+                            } else ""
+                            Text(
+                                text = "Copying ${importProgress.fileName} ($copiedStr$totalStr)...",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SovereignAmber
+                            )
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Button(
                             onClick = { openDocumentLauncher.launch(arrayOf("*/*")) },
+                            enabled = importProgress == null && !localEngineState.isInitializing,
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
@@ -414,11 +464,12 @@ fun ModelsScreen(
                         ) {
                             Icon(Icons.Default.FolderOpen, contentDescription = stringResource(R.string.cd_import_model))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Import .litertlm")
+                            Text(if (importProgress != null) "Copying..." else "Import .litertlm / BIN")
                         }
 
                         OutlinedButton(
                             onClick = { showCustomDownloadDialog = true },
+                            enabled = importProgress == null,
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
@@ -437,6 +488,7 @@ fun ModelsScreen(
                     model = model,
                     downloadProgress = downloadProgress?.takeIf { it.modelId == model.id },
                     preferredBackend = settings.preferredBackend,
+                    isEngineInitializing = localEngineState.isInitializing,
                     onDownload = {
                         onDownloadModel(
                             model.id,
@@ -515,6 +567,7 @@ private fun AmmsModelCard(
     model: LocalModelEntity,
     downloadProgress: ModelDownloadProgress?,
     preferredBackend: String,
+    isEngineInitializing: Boolean = false,
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
     onLoad: () -> Unit,
@@ -553,12 +606,23 @@ private fun AmmsModelCard(
             StatusPill(label = model.status, color = statusColor)
         }
 
-        if (model.actualSha256.isNotBlank()) {
+        if (model.filePath.isNotBlank() || model.fileSizeBytes > 0L) {
             Spacer(modifier = Modifier.height(6.dp))
+            val fileLabel = model.filePath.substringAfterLast('/').ifBlank { model.name }
+            val sizeLabel = AmmsModelManager.formatBytes(model.fileSizeBytes)
             Text(
-                text = "SHA-256: ${model.actualSha256.take(24)}... (${model.fileSizeBytes / (1024L * 1024L)} MB)",
+                text = "File: $fileLabel • $sizeLabel",
                 style = MaterialTheme.typography.labelSmall,
                 color = HolographicCyan
+            )
+        }
+
+        if (model.actualSha256.isNotBlank()) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "SHA-256: ${model.actualSha256.take(24)}...",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary
             )
         }
 
@@ -580,7 +644,7 @@ private fun AmmsModelCard(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Downloading ${downloadProgress.bytesRead / (1024L * 1024L)} MB...",
+                text = "Downloading ${AmmsModelManager.formatBytes(downloadProgress.bytesRead)}...",
                 style = MaterialTheme.typography.labelSmall,
                 color = SovereignAmber
             )
@@ -627,12 +691,13 @@ private fun AmmsModelCard(
                     ) {
                         Icon(Icons.Default.StopCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Unload")
+                        Text("Unload RAM")
                     }
                 }
                 model.filePath.isNotBlank() -> {
                     Button(
                         onClick = onLoad,
+                        enabled = !isEngineInitializing,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("load_model_${model.id}"),
@@ -643,7 +708,7 @@ private fun AmmsModelCard(
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Load ($preferredBackend)")
+                        Text(if (isEngineInitializing) "Loading RAM..." else "Load ($preferredBackend)")
                     }
                 }
             }
@@ -651,6 +716,7 @@ private fun AmmsModelCard(
             if (model.filePath.isNotBlank()) {
                 IconButton(
                     onClick = onDelete,
+                    enabled = !isEngineInitializing,
                     modifier = Modifier.testTag("delete_model_${model.id}")
                 ) {
                     Icon(

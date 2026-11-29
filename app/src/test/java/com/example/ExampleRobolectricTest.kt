@@ -421,6 +421,92 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `amms imports litertlm or bin file to external models dir and router selects local engine`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val telemetry = DeviceTelemetryCollector(context)
+        val guard = ResourceGuard(telemetry)
+        val prefs = SovereignPreferences(context)
+        val memoryManager = TotalRecallMemoryManager(
+            memoryDao = db.memoryDao(),
+            auditLogDao = db.auditLogDao(),
+            selfPackageName = context.packageName
+        )
+        val registry = SovereignToolRegistry(
+            telemetryCollector = telemetry,
+            auditLogDao = db.auditLogDao(),
+            localModelDao = db.localModelDao(),
+            preferences = prefs,
+            memoryManager = memoryManager,
+            context = context
+        )
+        val localEngine = com.example.core.ai.LocalInferenceEngine(guard, registry)
+        val amms = com.example.core.ai.AmmsModelManager(
+            context = context,
+            localModelDao = db.localModelDao(),
+            auditLogDao = db.auditLogDao(),
+            resourceGuard = guard,
+            localInferenceEngine = localEngine
+        )
+
+        // Simulate picking a Qwen3.5-4B.bin file via SAF URI
+        val sourceTemp = java.io.File(context.cacheDir, "Qwen3.5-4B.bin")
+        sourceTemp.writeBytes(ByteArray(4096) { 0x42 })
+        val uri = android.net.Uri.fromFile(sourceTemp)
+
+        val importResult = amms.importModelFromUri(uri, expectedSha256 = "", backend = "CPU")
+        assertTrue(importResult.isSuccess)
+        val imported = importResult.getOrThrow()
+        assertEquals("Qwen3.5-4B", imported.name)
+        assertEquals("VERIFIED", imported.status)
+        assertEquals(4096L, imported.fileSizeBytes)
+        assertTrue(imported.filePath.contains("/models/"))
+        assertTrue(java.io.File(imported.filePath).exists())
+
+        // Attempt to initialize a dummy file safely returns failure via runCatching without crashing JVM/device
+        val initRes = localEngine.initializeModel(imported.id, imported.name, imported.filePath, "CPU")
+        assertTrue(initRes.isFailure)
+        assertEquals(false, localEngine.state.value.isLoaded)
+
+        // Unload & low-memory cleanup works cleanly without error
+        amms.unloadActiveModel()
+        assertEquals(false, amms.unloadOnLowMemory("Test threshold"))
+
+        // Verify IntelligenceRouter routes offline & LOCAL_ONLY to LOCAL_LITERT when loaded
+        val router = com.example.core.ai.IntelligenceRouter(
+            preferences = prefs,
+            telemetryCollector = telemetry,
+            geminiRestClient = com.example.core.ai.GeminiRestClient(registry, db.auditLogDao()),
+            localInferenceEngine = localEngine,
+            auditLogDao = db.auditLogDao(),
+            totalRecallMemoryManager = memoryManager
+        )
+        val offlineRoute = router.decideRoute(
+            settings = com.example.data.local.SovereignSettings(
+                routingPolicy = com.example.data.local.RoutingPolicy.AUTO,
+                customGeminiApiKey = "AIzaTestKey"
+            ),
+            isOnline = false,
+            isLocalLoaded = true,
+            prompt = "สรุปรายงาน"
+        )
+        assertEquals(com.example.core.ai.ResolvedEngine.LOCAL_LITERT, offlineRoute.first)
+
+        val localOnlyRoute = router.decideRoute(
+            settings = com.example.data.local.SovereignSettings(
+                routingPolicy = com.example.data.local.RoutingPolicy.LOCAL_ONLY,
+                customGeminiApiKey = "AIzaTestKey"
+            ),
+            isOnline = true,
+            isLocalLoaded = true,
+            prompt = "สวัสดี"
+        )
+        assertEquals(com.example.core.ai.ResolvedEngine.LOCAL_LITERT, localOnlyRoute.first)
+
+        amms.deleteLocalFile(imported.id)
+        sourceTemp.delete()
+    }
+
+    @Test
     fun `command center bottom navigation switches tabs`() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("nav_chat").assertIsDisplayed().performClick()

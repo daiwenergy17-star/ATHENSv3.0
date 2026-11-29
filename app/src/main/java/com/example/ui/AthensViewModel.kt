@@ -4,8 +4,10 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.core.ai.AmmsModelManager
 import com.example.core.ai.LocalEngineState
 import com.example.core.ai.ModelDownloadProgress
+import com.example.core.ai.ModelImportProgress
 import com.example.core.ai.ResolvedEngine
 import com.example.core.ai.RouterStreamEvent
 import com.example.core.telemetry.DeviceTelemetrySnapshot
@@ -83,6 +85,7 @@ class AthensViewModel(
 
     val localEngineState: StateFlow<LocalEngineState> = repository.localEngineState
     val downloadProgress: StateFlow<ModelDownloadProgress?> = repository.downloadProgress
+    val importProgress: StateFlow<ModelImportProgress?> = repository.importProgress
 
     val recentMemories: StateFlow<List<MemoryEntryEntity>> = repository.recentMemoriesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -116,6 +119,12 @@ class AthensViewModel(
             while (isActive) {
                 delay(4000L)
                 _telemetry.value = repository.captureTelemetry()
+                if (repository.checkAndEnforceRamGuard()) {
+                    _ammsFeedback.value = AmmsFeedback(
+                        "RAM ใกล้เต็ม ระบบคืนหน่วยความจำจากโมเดล Local อัตโนมัติเพื่อรักษาเสถียรภาพครับนายท่าน",
+                        true
+                    )
+                }
             }
         }
     }
@@ -267,10 +276,13 @@ class AthensViewModel(
 
     fun importLocalModel(uri: Uri, expectedSha256: String, backend: String) {
         viewModelScope.launch {
-            _ammsFeedback.value = AmmsFeedback("กำลังนำเข้าและคำนวณ SHA-256...", false)
+            _ammsFeedback.value = AmmsFeedback("กำลังคัดลอกโมเดลเข้าโฟลเดอร์ models และคำนวณ SHA-256...", false)
             val result = repository.importLocalModel(uri, expectedSha256, backend)
             _ammsFeedback.value = result.fold(
-                onSuccess = { AmmsFeedback("นำเข้า ${it.name} สำเร็จ และยืนยัน SHA-256 ผ่านแล้วครับนายท่าน", false) },
+                onSuccess = {
+                    val sizeLabel = AmmsModelManager.formatBytes(it.fileSizeBytes)
+                    AmmsFeedback("นำเข้า ${it.name} ($sizeLabel) สำเร็จ พร้อมโหลดเข้า RAM แล้วครับนายท่าน", false)
+                },
                 onFailure = { AmmsFeedback(it.localizedMessage ?: "นำเข้าโมเดลไม่สำเร็จ", true) }
             )
         }

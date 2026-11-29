@@ -179,10 +179,19 @@ class IntelligenceRouter(
                     }
                 }
                 ResolvedEngine.LOCAL_LITERT -> {
+                    val localMemoryContext = runCatching {
+                        totalRecallMemoryManager?.buildCrossContextBlock(
+                            userPrompt = prompt,
+                            activeVisualSummary = sensoryCortexManager?.snapshot?.value?.lastVisualSummary.orEmpty(),
+                            maxChars = 420
+                        ).orEmpty()
+                    }.getOrDefault("")
+
                     localInferenceEngine.streamPrompt(
                         prompt = prompt,
                         witLevel = settings.witLevel,
-                        automaticToolCalling = settings.automaticToolCalling
+                        automaticToolCalling = settings.automaticToolCalling,
+                        memoryContext = localMemoryContext
                     ).collect { ev ->
                         when (ev) {
                             is LocalStreamEvent.TextDelta -> emit(RouterStreamEvent.TextDelta(ev.chunk))

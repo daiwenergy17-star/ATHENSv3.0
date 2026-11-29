@@ -52,6 +52,11 @@ class ResourceGuard(
         )
     }
 
+    fun shouldEvictLoadedModel(): Boolean {
+        val snapshot = telemetryCollector.capture()
+        return snapshot.isLowMemory || snapshot.availableRamMb < CRITICAL_RAM_EVICT_MB
+    }
+
     fun evaluateStorageForDownload(requiredBytes: Long = 1_500_000_000L): ResourceGuardDecision {
         val snapshot = telemetryCollector.capture()
         val freeBytes = (snapshot.freeStorageGb * 1024.0 * 1024.0 * 1024.0).toLong()
@@ -68,5 +73,35 @@ class ResourceGuard(
                 canLoadModel = true
             )
         }
+    }
+
+    fun evaluateStorageForImport(requiredBytes: Long): ResourceGuardDecision {
+        if (requiredBytes <= 0L) {
+            return ResourceGuardDecision(
+                severity = GuardSeverity.NOMINAL,
+                message = "พร้อมนำเข้าไฟล์โมเดล",
+                canLoadModel = true
+            )
+        }
+        val snapshot = telemetryCollector.capture()
+        val freeBytes = (snapshot.freeStorageGb * 1024.0 * 1024.0 * 1024.0).toLong()
+        return if (freeBytes > 0L && freeBytes < requiredBytes + 128_000_000L) {
+            val requiredGb = String.format(java.util.Locale.US, "%.2f", requiredBytes / (1024.0 * 1024.0 * 1024.0))
+            ResourceGuardDecision(
+                severity = GuardSeverity.BLOCKED,
+                message = "พื้นที่จัดเก็บว่าง ${snapshot.freeStorageGb} GB ไม่พอคัดลอกไฟล์ขนาด $requiredGb GB ครับนายท่าน",
+                canLoadModel = false
+            )
+        } else {
+            ResourceGuardDecision(
+                severity = GuardSeverity.NOMINAL,
+                message = "พื้นที่จัดเก็บเพียงพอสำหรับนำเข้าโมเดล (${snapshot.freeStorageGb} GB ว่าง)",
+                canLoadModel = true
+            )
+        }
+    }
+
+    companion object {
+        const val CRITICAL_RAM_EVICT_MB = 450L
     }
 }

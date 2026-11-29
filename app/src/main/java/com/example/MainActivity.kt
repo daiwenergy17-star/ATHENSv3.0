@@ -129,6 +129,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     val models by viewModel.models.collectAsStateWithLifecycle()
     val localEngineState by viewModel.localEngineState.collectAsStateWithLifecycle()
     val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
+    val importProgress by viewModel.importProgress.collectAsStateWithLifecycle()
     val ammsFeedback by viewModel.ammsFeedback.collectAsStateWithLifecycle()
     val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
     val auditFilter by viewModel.auditFilter.collectAsStateWithLifecycle()
@@ -444,7 +445,8 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             onClearMemories = viewModel::clearMemories,
                             onRequestCameraPermission = {
                                 cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                            }
+                            },
+                            importProgress = importProgress
                         )
                     }
                     composable<AuditRoute> {
