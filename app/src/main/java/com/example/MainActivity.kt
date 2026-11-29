@@ -372,6 +372,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             connectionTestState = connectionTestState,
                             voiceState = voiceState,
                             permissionSnapshot = permissionSnapshot,
+                            telemetryOnline = telemetry.isOnline,
                             onSelectRoutingPolicy = viewModel::setRoutingPolicy,
                             onSelectWitLevel = viewModel::setWitLevel,
                             onRequestMicPermission = {
