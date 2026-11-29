@@ -215,11 +215,16 @@ fun DashboardScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        val isCloudReady = telemetry.isOnline && settings.hasValidGeminiKey
                         EngineReadinessChip(
-                            title = "FIREBASE AI (GEMINI)",
-                            subtitle = if (telemetry.isOnline) "${settings.geminiModelId} • App Check" else "Offline",
-                            isReady = telemetry.isOnline,
-                            icon = if (telemetry.isOnline) Icons.Default.CloudDone else Icons.Default.CloudOff,
+                            title = "CLOUD GEMINI REST",
+                            subtitle = when {
+                                !telemetry.isOnline -> "Offline"
+                                !settings.hasValidGeminiKey -> "${settings.geminiModelId} • Missing Key"
+                                else -> "${settings.geminiModelId} • Key Ready"
+                            },
+                            isReady = isCloudReady,
+                            icon = if (isCloudReady) Icons.Default.CloudDone else Icons.Default.CloudOff,
                             modifier = Modifier.weight(1f)
                         )
                         EngineReadinessChip(

@@ -117,6 +117,17 @@ class AthensViewModel(
         viewModelScope.launch { repository.setGeminiModelId(modelId) }
     }
 
+    fun saveCustomGeminiApiKey(apiKey: String) {
+        viewModelScope.launch {
+            repository.setCustomGeminiApiKey(apiKey)
+            _ammsFeedback.value = if (apiKey.trim().isBlank()) {
+                AmmsFeedback("ล้าง Custom API Key แล้ว (กลับไปใช้ค่าจาก Secrets Panel หากมี)", false)
+            } else {
+                AmmsFeedback("บันทึก Gemini API Key แล้วครับนายท่าน", false)
+            }
+        }
+    }
+
     fun setPreferredBackend(backend: String) {
         viewModelScope.launch { repository.setPreferredBackend(backend) }
     }

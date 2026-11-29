@@ -9,16 +9,16 @@ import com.example.data.local.SovereignPreferences
 import com.google.ai.edge.litertlm.Tool
 import com.google.ai.edge.litertlm.ToolParam
 import com.google.ai.edge.litertlm.ToolSet
-import com.google.firebase.ai.type.FunctionDeclaration
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.Tool as FirebaseAiTool
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -42,49 +42,72 @@ class SovereignToolRegistry(
     private val localModelDao: LocalModelDao,
     private val preferences: SovereignPreferences
 ) {
-    fun firebaseAiTools(): List<FirebaseAiTool> = listOf(
-        FirebaseAiTool.functionDeclarations(
-            listOf(
-                FunctionDeclaration(
-                    name = "get_device_telemetry",
-                    description = "Read real-time Android hardware telemetry: battery percent, charging state, temperature, RAM usage, storage free GB, CPU cores, and network status.",
-                    parameters = emptyMap()
-                ),
-                FunctionDeclaration(
-                    name = "get_current_datetime",
-                    description = "Get the exact current local date, time, timezone, and Unix epoch timestamp from the Android device.",
-                    parameters = emptyMap()
-                ),
-                FunctionDeclaration(
-                    name = "evaluate_math_or_unit",
-                    description = "Evaluate arithmetic expressions (e.g. '256 * 1.5 + sqrt(144)') or convert units (e.g. '38.5 C to F', '10 km to mi', '5 gb to mb', '70 kg to lb').",
-                    parameters = mapOf(
-                        "expression" to Schema.string(
-                            description = "Arithmetic expression or unit conversion string."
-                        )
+    fun geminiToolDeclarations(): JsonArray = buildJsonArray {
+        add(buildJsonObject {
+            putJsonArray("functionDeclarations") {
+                add(buildJsonObject {
+                    put("name", "get_device_telemetry")
+                    put(
+                        "description",
+                        "Read real-time Android hardware telemetry: battery percent, charging state, temperature, RAM usage, storage free GB, CPU cores, and network status."
                     )
-                ),
-                FunctionDeclaration(
-                    name = "search_audit_logs",
-                    description = "Search ATHENS Room Audit Telemetry database for recent tool calls, router events, or AMMS actions.",
-                    parameters = mapOf(
-                        "query" to Schema.string(
-                            description = "Optional keyword filter; empty returns the latest logs."
-                        ),
-                        "limit" to Schema.integer(
-                            description = "Maximum number of audit records to return (1-20)."
-                        )
-                    ),
-                    optionalParameters = listOf("query", "limit")
-                ),
-                FunctionDeclaration(
-                    name = "get_model_status",
-                    description = "Inspect AMMS local LiteRT-LM model status, active model name/backend, routing policy, and Firebase AI Logic configuration.",
-                    parameters = emptyMap()
-                )
-            )
-        )
-    )
+                })
+                add(buildJsonObject {
+                    put("name", "get_current_datetime")
+                    put(
+                        "description",
+                        "Get the exact current local date, time, timezone, and Unix epoch timestamp from the Android device."
+                    )
+                })
+                add(buildJsonObject {
+                    put("name", "evaluate_math_or_unit")
+                    put(
+                        "description",
+                        "Evaluate arithmetic expressions (e.g. '256 * 1.5 + sqrt(144)') or convert units (e.g. '38.5 C to F', '10 km to mi', '5 gb to mb', '70 kg to lb')."
+                    )
+                    putJsonObject("parameters") {
+                        put("type", "OBJECT")
+                        putJsonObject("properties") {
+                            putJsonObject("expression") {
+                                put("type", "STRING")
+                                put("description", "Arithmetic expression or unit conversion string.")
+                            }
+                        }
+                        putJsonArray("required") {
+                            add(kotlinx.serialization.json.JsonPrimitive("expression"))
+                        }
+                    }
+                })
+                add(buildJsonObject {
+                    put("name", "search_audit_logs")
+                    put(
+                        "description",
+                        "Search ATHENS Room Audit Telemetry database for recent tool calls, router events, or AMMS actions."
+                    )
+                    putJsonObject("parameters") {
+                        put("type", "OBJECT")
+                        putJsonObject("properties") {
+                            putJsonObject("query") {
+                                put("type", "STRING")
+                                put("description", "Optional keyword filter; empty returns the latest logs.")
+                            }
+                            putJsonObject("limit") {
+                                put("type", "INTEGER")
+                                put("description", "Maximum number of audit records to return (1-20).")
+                            }
+                        }
+                    }
+                })
+                add(buildJsonObject {
+                    put("name", "get_model_status")
+                    put(
+                        "description",
+                        "Inspect AMMS local LiteRT-LM model status, active model name/backend, routing policy, and Cloud Gemini REST API configuration."
+                    )
+                })
+            }
+        })
+    }
 
     suspend fun executeCloudTool(name: String, args: JsonObject): ToolExecutionEvent {
         val start = SystemClock.elapsedRealtime()
@@ -316,8 +339,8 @@ class SovereignToolRegistry(
             put("sovereignOverrideEnabled", settings.sovereignOverrideEnabled)
             put("automaticToolCalling", settings.automaticToolCalling)
             put("cloudGeminiModel", settings.geminiModelId)
-            put("cloudAuthMode", "Firebase AI Logic (App Check)")
-            put("cloudReady", true)
+            put("cloudAuthMode", "Direct Gemini REST API Key")
+            put("cloudReady", settings.hasValidGeminiKey)
             put("activeLocalModelName", activeLocal?.name ?: "NONE")
             put("activeLocalModelStatus", activeLocal?.status ?: "UNLOADED")
             put("activeLocalBackend", activeLocal?.backend ?: settings.preferredBackend)
