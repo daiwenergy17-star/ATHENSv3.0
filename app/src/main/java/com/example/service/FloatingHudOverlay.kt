@@ -138,7 +138,7 @@ class FloatingHudOverlay(
         isAttaching = true
         var owner: OverlayLifecycleOwner? = null
         var container: DraggableOverlayContainer? = null
-        try {
+        return try {
             val density = context.resources.displayMetrics.density
             val edgeMarginPx = (12f * density).roundToInt()
             val topSafeMarginPx = (36f * density).roundToInt()
