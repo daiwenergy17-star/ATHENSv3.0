@@ -345,7 +345,7 @@ class ExampleRobolectricTest {
         legacySqlite.close()
 
         val migratedDb = Room.databaseBuilder(context, AthensDatabase::class.java, dbName)
-            .addMigrations(AthensDatabase.MIGRATION_1_2)
+            .addMigrations(AthensDatabase.MIGRATION_1_2, AthensDatabase.MIGRATION_2_3)
             .addCallback(AthensDatabase.TOTAL_RECALL_CALLBACK)
             .allowMainThreadQueries()
             .build()
@@ -520,6 +520,12 @@ class ExampleRobolectricTest {
         v2Sqlite.execSQL("CREATE TABLE IF NOT EXISTS `audit_logs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `category` TEXT NOT NULL, `actionName` TEXT NOT NULL, `inputPayload` TEXT NOT NULL, `outputPayload` TEXT NOT NULL, `success` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `timestamp` INTEGER NOT NULL)")
         v2Sqlite.execSQL("CREATE TABLE IF NOT EXISTS `memory_entries` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `content` TEXT NOT NULL, `sourceType` TEXT NOT NULL, `sourcePackage` TEXT NOT NULL, `sourceAppLabel` TEXT NOT NULL, `tags` TEXT NOT NULL, `importance` INTEGER NOT NULL, `contentHash` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)")
         v2Sqlite.execSQL("CREATE TABLE IF NOT EXISTS `context_links` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `fromMemoryId` INTEGER NOT NULL, `toMemoryId` INTEGER NOT NULL, `relationType` TEXT NOT NULL, `weight` REAL NOT NULL, `createdAt` INTEGER NOT NULL, FOREIGN KEY(`fromMemoryId`) REFERENCES `memory_entries`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(`toMemoryId`) REFERENCES `memory_entries`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+        v2Sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_memory_entries_contentHash` ON `memory_entries` (`contentHash`)")
+        v2Sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_memory_entries_createdAt` ON `memory_entries` (`createdAt`)")
+        v2Sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_memory_entries_sourceType` ON `memory_entries` (`sourceType`)")
+        v2Sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_memory_entries_sourcePackage` ON `memory_entries` (`sourcePackage`)")
+        v2Sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_context_links_fromMemoryId` ON `context_links` (`fromMemoryId`)")
+        v2Sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_context_links_toMemoryId` ON `context_links` (`toMemoryId`)")
         v2Sqlite.execSQL("INSERT INTO `memory_entries` (`title`, `content`, `sourceType`, `sourcePackage`, `sourceAppLabel`, `tags`, `importance`, `contentHash`, `createdAt`, `updatedAt`) VALUES ('v2 Note', 'Existing v2 memory intact', 'MANUAL', 'com.example', 'ATHENS', 'test', 2, 'hash123', 1700000000000, 1700000000000)")
         v2Sqlite.version = 2
         v2Sqlite.close()
