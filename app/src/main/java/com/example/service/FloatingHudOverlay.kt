@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -106,7 +107,8 @@ class FloatingHudOverlay(
     private val onStopVoice: () -> Unit,
     private val onSetExpanded: (Boolean) -> Unit,
     private val onCloseHud: () -> Unit,
-    private val onOpenApp: () -> Unit
+    private val onOpenApp: () -> Unit,
+    private val onRequestScreenCapture: () -> Unit
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var rootContainer: DraggableOverlayContainer? = null
@@ -179,7 +181,8 @@ class FloatingHudOverlay(
                         onStopVoice = onStopVoice,
                         onMinimize = { onSetExpanded(false) },
                         onCloseHud = onCloseHud,
-                        onOpenApp = onOpenApp
+                        onOpenApp = onOpenApp,
+                        onRequestScreenCapture = onRequestScreenCapture
                     )
                 }
             }
@@ -411,7 +414,8 @@ private fun FloatingHudRoot(
     onStopVoice: () -> Unit,
     onMinimize: () -> Unit,
     onCloseHud: () -> Unit,
-    onOpenApp: () -> Unit
+    onOpenApp: () -> Unit,
+    onRequestScreenCapture: () -> Unit
 ) {
     val accent = when (state.phase) {
         VoicePhase.LISTENING -> EmeraldNominal
@@ -441,7 +445,8 @@ private fun FloatingHudRoot(
                 onStopVoice = onStopVoice,
                 onMinimize = onMinimize,
                 onCloseHud = onCloseHud,
-                onOpenApp = onOpenApp
+                onOpenApp = onOpenApp,
+                onRequestScreenCapture = onRequestScreenCapture
             )
         }
     }
@@ -523,7 +528,8 @@ private fun ExpandedHudPanel(
     onStopVoice: () -> Unit,
     onMinimize: () -> Unit,
     onCloseHud: () -> Unit,
-    onOpenApp: () -> Unit
+    onOpenApp: () -> Unit,
+    onRequestScreenCapture: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -597,6 +603,22 @@ private fun ExpandedHudPanel(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+
+            OutlinedButton(
+                onClick = onRequestScreenCapture,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                border = BorderStroke(1.dp, SovereignAmber),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 34.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Visibility,
+                    contentDescription = "Screen reading",
+                    tint = SovereignAmber,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Screen", color = SovereignAmber, style = MaterialTheme.typography.labelMedium)
+            }
 
             val rawDisplayText = when {
                 state.errorMessage != null -> state.errorMessage
