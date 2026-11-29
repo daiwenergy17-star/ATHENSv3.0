@@ -1,5 +1,6 @@
 package com.example.service
 
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,6 +9,16 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.Image
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Handler
+import android.os.Looper
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -16,7 +27,9 @@ import androidx.core.content.ContextCompat
 import com.example.AthensApplication
 import com.example.MainActivity
 import com.example.R
+import com.example.core.ai.VisionImageEncoder
 import com.example.core.permissions.PermissionHelper
+import com.example.ui.components.MarkdownSanitizer
 import com.example.core.voice.VoiceCortexCoordinator
 import com.example.core.voice.VoiceCortexState
 import com.example.core.voice.VoicePhase
@@ -35,6 +48,13 @@ class AthensAmbientService : Service() {
     private lateinit var notificationManager: NotificationManager
     private var hudOverlay: FloatingHudOverlay? = null
     private var observerJob: Job? = null
+    private var mediaProjection: MediaProjection? = null
+    private var projectionCallback: MediaProjection.Callback? = null
+    private var imageReader: ImageReader? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var mediaProjectionActive = false
+    private val captureHandler = Handler(Looper.getMainLooper())
+    private val captureTimeout = Runnable { finishScreenCapture(null, "FRAME_TIMEOUT") }
 
     override fun onCreate() {
         super.onCreate()
@@ -50,6 +70,7 @@ class AthensAmbientService : Service() {
             onStopVoice = { voiceCortex.stopAllVoiceActivity() },
             onSetExpanded = { expanded -> voiceCortex.setHudExpanded(expanded) },
             onCloseHud = { hideHudOverlay() },
+            onRequestScreenCapture = { requestScreenCaptureConsent() },
             onOpenApp = {
                 val openIntent = Intent(this, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -63,7 +84,29 @@ class AthensAmbientService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // MEDIA_PROJECTION is added only after MainActivity returns explicit user consent.
         promoteToForeground(voiceCortex.state.value)
+        if (intent?.action == ACTION_START_SCREEN_CAPTURE) {
+            val resultCode = intent.getIntExtra(EXTRA_PROJECTION_RESULT_CODE, Activity.RESULT_CANCELED)
+            val resultData = if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(EXTRA_PROJECTION_RESULT_DATA, Intent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(EXTRA_PROJECTION_RESULT_DATA)
+            }
+            if (resultCode == Activity.RESULT_OK && resultData != null) {
+                mediaProjectionActive = true
+                runCatching { promoteToForeground(voiceCortex.state.value) }
+                    .onFailure { error ->
+                        mediaProjectionActive = false
+                        recordScreenAudit("SCREEN_FGS_PROMOTION", false, 0L, error.javaClass.simpleName)
+                    }
+                if (mediaProjectionActive) startScreenCapture(resultCode, resultData)
+            } else {
+                recordScreenAudit("SCREEN_PERMISSION_DENIED", false, 0L, "Consent denied or data missing")
+            }
+            return START_NOT_STICKY
+        }
 
         when (intent?.action) {
             ACTION_START_AMBIENT -> {
@@ -125,10 +168,12 @@ class AthensAmbientService : Service() {
         val fgsType = when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
-                    (if (micReady) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
+                    (if (micReady) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0) or
+                    (if (mediaProjectionActive) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0)
             }
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
-                if (micReady) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+                (if (micReady) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0) or
+                    (if (mediaProjectionActive) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0)
             }
             else -> 0
         }
@@ -139,6 +184,130 @@ class AthensAmbientService : Service() {
             buildNotification(state),
             fgsType
         )
+    }
+
+    private fun requestScreenCaptureConsent() {
+        runCatching {
+            startActivity(Intent(this, MainActivity::class.java).apply {
+                action = ACTION_REQUEST_SCREEN_CAPTURE
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            })
+        }.onFailure { error ->
+            recordScreenAudit("SCREEN_CONSENT_LAUNCH", false, 0L, error.javaClass.simpleName)
+        }
+    }
+
+    private fun startScreenCapture(resultCode: Int, resultData: Intent) {
+        runCatching {
+            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val projection = manager.getMediaProjection(resultCode, resultData)
+            mediaProjection = projection
+            val metrics = resources.displayMetrics
+            val width = metrics.widthPixels.coerceAtLeast(1)
+            val height = metrics.heightPixels.coerceAtLeast(1)
+            val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            imageReader = reader
+            val callback = object : MediaProjection.Callback() {
+                override fun onStop() { finishScreenCapture(null, "PROJECTION_STOPPED") }
+            }
+            projectionCallback = callback
+            projection.registerCallback(callback, captureHandler)
+            reader.setOnImageAvailableListener({ source ->
+                runCatching {
+                    val image = source.acquireLatestImage() ?: return@runCatching
+                    val bitmap = try { imageToBitmap(image) } finally { image.close() }
+                    finishScreenCapture(bitmap, "FRAME_CAPTURED")
+                }.onFailure { error ->
+                    finishScreenCapture(null, "FRAME_ERROR:" + error.javaClass.simpleName)
+                }
+            }, captureHandler)
+            virtualDisplay = projection.createVirtualDisplay(
+                "ATHENS-Screen-Reading",
+                width,
+                height,
+                metrics.densityDpi.coerceAtLeast(1),
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader.surface,
+                null,
+                captureHandler
+            )
+            captureHandler.removeCallbacks(captureTimeout)
+            captureHandler.postDelayed(captureTimeout, SCREEN_CAPTURE_TIMEOUT_MS)
+            recordScreenAudit("SCREEN_CAPTURE_STARTED", true, 0L, "Consent granted; awaiting frame")
+        }.onFailure { error ->
+            finishScreenCapture(null, "SETUP_ERROR:" + error.javaClass.simpleName)
+        }
+    }
+
+    private fun imageToBitmap(image: Image): Bitmap {
+        val plane = image.planes.firstOrNull() ?: error("Image plane unavailable")
+        val pixelStride = plane.pixelStride.coerceAtLeast(1)
+        val rowPadding = (plane.rowStride - pixelStride * image.width).coerceAtLeast(0)
+        val paddedWidth = image.width + rowPadding / pixelStride
+        val padded = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
+        return try {
+            plane.buffer.rewind()
+            padded.copyPixelsFromBuffer(plane.buffer)
+            if (paddedWidth == image.width) padded else {
+                Bitmap.createBitmap(padded, 0, 0, image.width, image.height).also { padded.recycle() }
+            }
+        } catch (error: Throwable) {
+            padded.recycle()
+            throw error
+        }
+    }
+
+    private fun finishScreenCapture(bitmap: Bitmap?, status: String) {
+        captureHandler.removeCallbacks(captureTimeout)
+        runCatching { virtualDisplay?.release() }
+        virtualDisplay = null
+        runCatching { imageReader?.setOnImageAvailableListener(null, null) }
+        runCatching { imageReader?.close() }
+        imageReader = null
+        val projection = mediaProjection
+        val callback = projectionCallback
+        runCatching { if (projection != null && callback != null) projection.unregisterCallback(callback) }
+        projectionCallback = null
+        mediaProjection = null
+        runCatching { projection?.stop() }
+        mediaProjectionActive = false
+        runCatching { promoteToForeground(voiceCortex.state.value) }
+        recordScreenAudit("SCREEN_CAPTURE_" + status, bitmap != null, 0L, status)
+        if (bitmap != null) {
+            serviceScope.launch(Dispatchers.IO) {
+                val startedAt = System.currentTimeMillis()
+                runCatching {
+                    val encoded = VisionImageEncoder.encodeBitmap(bitmap)
+                    val repository = (application as AthensApplication).container.repository
+                    repository.analyzeImage(
+                        "วิเคราะห์หน้าจอปัจจุบันให้กระชับครับนายท่าน โดยสรุปข้อมูลที่เห็นและสิ่งที่ควรดำเนินการต่อ",
+                        encoded.base64Data
+                    ).getOrThrow()
+                }.onSuccess { vision ->
+                    val spoken = MarkdownSanitizer.stripForDisplay(vision.reply)
+                        .replace(Regex("[\\uD83C-\\uDBFF][\\uDC00-\\uDFFF]|[\\u2600-\\u27BF]"), "")
+                        .replace(Regex("\\s+"), " ").trim()
+                    runCatching { voiceCortex.speakExternalResponse(spoken) }
+                    recordScreenAudit("SCREEN_GEMINI_ANALYSIS", true, System.currentTimeMillis() - startedAt, "Gemini response received")
+                }.onFailure { error ->
+                    recordScreenAudit("SCREEN_GEMINI_ANALYSIS", false, System.currentTimeMillis() - startedAt, error.javaClass.simpleName)
+                }
+                runCatching { if (!bitmap.isRecycled) bitmap.recycle() }
+            }
+        }
+    }
+
+    private fun recordScreenAudit(action: String, success: Boolean, durationMs: Long, details: String) {
+        serviceScope.launch(Dispatchers.IO) {
+            runCatching {
+                (application as AthensApplication).container.repository.recordVisionAudit(
+                    actionName = action,
+                    success = success,
+                    durationMs = durationMs,
+                    details = details
+                )
+            }
+        }
     }
 
     private fun buildNotification(state: VoiceCortexState): Notification {
@@ -213,6 +382,8 @@ class AthensAmbientService : Service() {
 
     override fun onDestroy() {
         observerJob?.cancel()
+        captureHandler.removeCallbacks(captureTimeout)
+        finishScreenCapture(null, "SERVICE_DESTROYED")
         hudOverlay?.hide()
         voiceCortex.setHudVisible(false)
         voiceCortex.setServiceRunning(false)
@@ -233,12 +404,26 @@ class AthensAmbientService : Service() {
         const val ACTION_VOICE_LISTEN = "com.example.action.VOICE_LISTEN"
         const val ACTION_VOICE_STOP = "com.example.action.VOICE_STOP"
         const val ACTION_STOP_SERVICE = "com.example.action.STOP_SERVICE"
+        const val ACTION_REQUEST_SCREEN_CAPTURE = "com.example.action.REQUEST_SCREEN_CAPTURE"
+        const val ACTION_START_SCREEN_CAPTURE = "com.example.action.START_SCREEN_CAPTURE"
+        const val EXTRA_PROJECTION_RESULT_CODE = "extra_projection_result_code"
+        const val EXTRA_PROJECTION_RESULT_DATA = "extra_projection_result_data"
+        private const val SCREEN_CAPTURE_TIMEOUT_MS = 5_000L
         const val EXTRA_SHOW_HUD = "extra_show_hud"
 
         fun startAmbient(context: Context, showHud: Boolean = false) {
             val intent = Intent(context, AthensAmbientService::class.java).apply {
                 action = ACTION_START_AMBIENT
                 putExtra(EXTRA_SHOW_HUD, showHud)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun startScreenCapture(context: Context, resultCode: Int, resultData: Intent) {
+            val intent = Intent(context, AthensAmbientService::class.java).apply {
+                action = ACTION_START_SCREEN_CAPTURE
+                putExtra(EXTRA_PROJECTION_RESULT_CODE, resultCode)
+                putExtra(EXTRA_PROJECTION_RESULT_DATA, resultData)
             }
             ContextCompat.startForegroundService(context, intent)
         }
