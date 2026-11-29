@@ -60,6 +60,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.permissions.PermissionSnapshot
+import com.example.core.voice.VoiceCortexState
+import com.example.core.voice.VoicePhase
+import com.example.data.local.BritishWitLevel
+import com.example.data.local.RoutingPolicy
 import com.example.core.ai.LocalEngineState
 import com.example.core.ai.ModelDownloadProgress
 import com.example.data.local.LocalModelEntity
@@ -85,6 +90,18 @@ fun ModelsScreen(
     downloadProgress: ModelDownloadProgress?,
     ammsFeedback: AmmsFeedback?,
     connectionTestState: ConnectionTestState,
+    voiceState: VoiceCortexState,
+    permissionSnapshot: PermissionSnapshot,
+    onSelectRoutingPolicy: (RoutingPolicy) -> Unit,
+    onSelectWitLevel: (BritishWitLevel) -> Unit,
+    onRequestMicPermission: () -> Unit,
+    onRequestOverlayPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onToggleAmbientService: () -> Unit,
+    onToggleFloatingHud: () -> Unit,
+    onToggleVoiceAutoSpeak: (Boolean) -> Unit,
+    onToggleHandsFreeBargeIn: (Boolean) -> Unit,
+    onSelectVoiceLanguage: (String) -> Unit,
     onSelectGeminiModel: (String) -> Unit,
     onSaveApiKey: (String) -> Unit,
     onTestGeminiConnection: () -> Unit,
@@ -427,6 +444,32 @@ fun ModelsScreen(
                     onDelete = { onDeleteModel(model.id) }
                 )
             }
+
+            item {
+                HybridRouterSettingsCard(
+                    settings = settings,
+                    telemetryOnline = settings.hasValidGeminiKey,
+                    localEngineState = localEngineState,
+                    onSelectRoutingPolicy = onSelectRoutingPolicy,
+                    onSelectWitLevel = onSelectWitLevel
+                )
+            }
+
+            item {
+                AmbientVoiceControlCard(
+                    settings = settings,
+                    voiceState = voiceState,
+                    permissions = permissionSnapshot,
+                    onRequestMicPermission = onRequestMicPermission,
+                    onRequestOverlayPermission = onRequestOverlayPermission,
+                    onRequestNotificationPermission = onRequestNotificationPermission,
+                    onToggleAmbientService = onToggleAmbientService,
+                    onToggleFloatingHud = onToggleFloatingHud,
+                    onToggleVoiceAutoSpeak = onToggleVoiceAutoSpeak,
+                    onToggleHandsFreeBargeIn = onToggleHandsFreeBargeIn,
+                    onSelectVoiceLanguage = onSelectVoiceLanguage
+                )
+            }
         }
     }
 
@@ -651,4 +694,217 @@ private fun CustomDownloadDialog(
             }
         }
     )
+}
+
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HybridRouterSettingsCard(
+    settings: SovereignSettings,
+    telemetryOnline: Boolean,
+    localEngineState: LocalEngineState,
+    onSelectRoutingPolicy: (RoutingPolicy) -> Unit,
+    onSelectWitLevel: (BritishWitLevel) -> Unit
+) {
+    HolographicCard(modifier = Modifier.fillMaxWidth(), isHighlighted = true) {
+        Text(
+            text = "HYBRID INTELLIGENCE ROUTER",
+            style = MaterialTheme.typography.titleSmall,
+            color = HolographicCyan
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            RoutingPolicy.entries.forEach { policy ->
+                FilterChip(
+                    selected = settings.routingPolicy == policy,
+                    onClick = { onSelectRoutingPolicy(policy) },
+                    label = { Text(policy.displayLabel) },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("router_policy_${policy.name.lowercase()}"),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = HolographicCyan.copy(alpha = 0.2f),
+                        selectedLabelColor = HolographicCyan
+                    )
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("CLOUD GEMINI REST", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                Text(
+                    if (!telemetryOnline) "API key missing" else "${settings.geminiModelId} • Key ready",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (telemetryOnline) EmeraldNominal else SovereignAmber
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text("LOCAL LITERT-LM", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                Text(
+                    localEngineState.activeModelName ?: "No model loaded",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (localEngineState.isLoaded) EmeraldNominal else TextSecondary
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = "BRITISH GENTLEMAN PERSONA",
+            style = MaterialTheme.typography.labelMedium,
+            color = TextSecondary
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            BritishWitLevel.entries.forEach { level ->
+                FilterChip(
+                    selected = settings.witLevel == level,
+                    onClick = { onSelectWitLevel(level) },
+                    label = { Text(level.displayLabel) },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("wit_level_${level.name.lowercase()}"),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = ElectricAzure.copy(alpha = 0.25f),
+                        selectedLabelColor = MaterialTheme.colorScheme.onBackground
+                    )
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AmbientVoiceControlCard(
+    settings: SovereignSettings,
+    voiceState: VoiceCortexState,
+    permissions: PermissionSnapshot,
+    onRequestMicPermission: () -> Unit,
+    onRequestOverlayPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onToggleAmbientService: () -> Unit,
+    onToggleFloatingHud: () -> Unit,
+    onToggleVoiceAutoSpeak: (Boolean) -> Unit,
+    onToggleHandsFreeBargeIn: (Boolean) -> Unit,
+    onSelectVoiceLanguage: (String) -> Unit
+) {
+    HolographicCard(
+        modifier = Modifier.fillMaxWidth(),
+        isHighlighted = voiceState.isServiceRunning || voiceState.isHudVisible,
+        accentColor = if (voiceState.isHudVisible) EmeraldNominal else HolographicCyan
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("VOICE CORTEX & FLOATING HUD", style = MaterialTheme.typography.titleSmall, color = HolographicCyan)
+            StatusPill(
+                label = when {
+                    voiceState.isHudVisible -> "HUD ACTIVE"
+                    voiceState.isServiceRunning -> "AMBIENT ON"
+                    else -> "STANDBY"
+                },
+                color = when {
+                    voiceState.isHudVisible -> EmeraldNominal
+                    voiceState.isServiceRunning -> ElectricAzure
+                    else -> TextSecondary
+                }
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilterChip(
+                selected = permissions.hasRecordAudio,
+                onClick = { if (!permissions.hasRecordAudio) onRequestMicPermission() },
+                label = { Text(if (permissions.hasRecordAudio) "MIC: GRANTED" else "GRANT MIC") },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("perm_mic_chip")
+            )
+            FilterChip(
+                selected = permissions.hasOverlay,
+                onClick = { if (!permissions.hasOverlay) onRequestOverlayPermission() },
+                label = { Text(if (permissions.hasOverlay) "OVERLAY: GRANTED" else "GRANT OVERLAY") },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("perm_overlay_chip")
+            )
+            FilterChip(
+                selected = permissions.hasNotifications,
+                onClick = { if (!permissions.hasNotifications) onRequestNotificationPermission() },
+                label = { Text(if (permissions.hasNotifications) "NOTIF: GRANTED" else "GRANT NOTIF") },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("perm_notif_chip")
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(
+                onClick = onToggleAmbientService,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (voiceState.isServiceRunning) CrimsonAlert else HolographicCyan,
+                    contentColor = ObsidianVoid
+                ),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("ambient_service_toggle_button")
+            ) {
+                Text(if (voiceState.isServiceRunning) "Stop Ambient" else "Start Ambient")
+            }
+            OutlinedButton(
+                onClick = onToggleFloatingHud,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("floating_hud_toggle_button")
+            ) {
+                Text(if (voiceState.isHudVisible) "Hide HUD" else "Show Floating HUD")
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilterChip(
+                selected = settings.voiceAutoSpeak,
+                onClick = { onToggleVoiceAutoSpeak(!settings.voiceAutoSpeak) },
+                label = { Text("Auto-Speak TTS") },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("toggle_auto_speak_chip")
+            )
+            FilterChip(
+                selected = settings.handsFreeBargeIn,
+                onClick = { onToggleHandsFreeBargeIn(!settings.handsFreeBargeIn) },
+                label = { Text("Hands-Free Barge-in") },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("toggle_barge_in_chip")
+            )
+            FilterChip(
+                selected = settings.voiceLanguageTag == "th-TH",
+                onClick = { onSelectVoiceLanguage("th-TH") },
+                label = { Text("ไทย / Mixed") },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("voice_lang_th")
+            )
+            FilterChip(
+                selected = settings.voiceLanguageTag == "en-GB",
+                onClick = { onSelectVoiceLanguage("en-GB") },
+                label = { Text("British EN") },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("voice_lang_en")
+            )
+        }
+        if (voiceState.phase != VoicePhase.IDLE) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Voice State: ${voiceState.phase.name} • ${voiceState.statusDetail}",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (voiceState.phase == VoicePhase.ERROR) CrimsonAlert else EmeraldNominal
+            )
+        }
+    }
 }
