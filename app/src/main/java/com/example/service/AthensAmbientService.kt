@@ -53,6 +53,7 @@ class AthensAmbientService : Service() {
     private var imageReader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var mediaProjectionActive = false
+    private var captureStartedAtMs = 0L
     private val captureHandler = Handler(Looper.getMainLooper())
     private val captureTimeout = Runnable { finishScreenCapture(null, "FRAME_TIMEOUT") }
 
@@ -198,6 +199,7 @@ class AthensAmbientService : Service() {
     }
 
     private fun startScreenCapture(resultCode: Int, resultData: Intent) {
+        captureStartedAtMs = System.currentTimeMillis()
         runCatching {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val projection = manager.getMediaProjection(resultCode, resultData)
@@ -258,6 +260,14 @@ class AthensAmbientService : Service() {
     }
 
     private fun finishScreenCapture(bitmap: Bitmap?, status: String) {
+        if (mediaProjection == null && imageReader == null && virtualDisplay == null) {
+            runCatching { bitmap?.recycle() }
+            return
+        }
+        val captureDurationMs = if (captureStartedAtMs > 0L) {
+            (System.currentTimeMillis() - captureStartedAtMs).coerceAtLeast(0L)
+        } else 0L
+        captureStartedAtMs = 0L
         captureHandler.removeCallbacks(captureTimeout)
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
@@ -272,7 +282,7 @@ class AthensAmbientService : Service() {
         runCatching { projection?.stop() }
         mediaProjectionActive = false
         runCatching { promoteToForeground(voiceCortex.state.value) }
-        recordScreenAudit("SCREEN_CAPTURE_" + status, bitmap != null, 0L, status)
+        recordScreenAudit("SCREEN_CAPTURE_" + status, bitmap != null, captureDurationMs, status)
         if (bitmap != null) {
             serviceScope.launch(Dispatchers.IO) {
                 val startedAt = System.currentTimeMillis()
