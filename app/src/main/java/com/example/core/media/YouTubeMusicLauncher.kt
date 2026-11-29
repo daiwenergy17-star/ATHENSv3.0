@@ -7,12 +7,12 @@ import android.net.Uri
 
 class YouTubeMusicLauncher(private val context: Context) {
     fun openTrack(track: TrackInfo): Boolean {
-        if (!track.videoId.matches(Regex("[A-Za-z0-9_-]{11}"))) return false
+        if (!isValidVideoId(track.videoId)) return false
         return openValidated("https://music.youtube.com/watch?v=${track.videoId}")
     }
 
     fun openPlaylist(playlistId: String): Boolean {
-        if (!playlistId.matches(Regex("[A-Za-z0-9_-]{10,}"))) return false
+        if (!isValidPlaylistId(playlistId)) return false
         return openValidated("https://music.youtube.com/playlist?list=$playlistId")
     }
 
@@ -32,5 +32,16 @@ class YouTubeMusicLauncher(private val context: Context) {
         } catch (_: SecurityException) {
             false
         }
+    }
+
+    companion object {
+        private val VIDEO_ID_PATTERN = Regex("[A-Za-z0-9_-]{11}")
+        private val PLAYLIST_ID_PATTERN = Regex("[A-Za-z0-9_-]{10,}")
+
+        internal fun isValidVideoId(videoId: String): Boolean =
+            VIDEO_ID_PATTERN.matches(videoId)
+
+        internal fun isValidPlaylistId(playlistId: String): Boolean =
+            PLAYLIST_ID_PATTERN.matches(playlistId)
     }
 }

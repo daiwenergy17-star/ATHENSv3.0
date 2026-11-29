@@ -1,29 +1,30 @@
 package com.example.core.media
 
-import androidx.test.core.app.ApplicationProvider
-import android.app.Application
 import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class YouTubeMusicLauncherTest {
-    private val launcher = YouTubeMusicLauncher(
-        ApplicationProvider.getApplicationContext<Application>()
-    )
-
     @Test
     fun rejectsMalformedVideoIds() {
-        val track = TrackInfo(
-            title = "Invalid",
-            artist = "Test",
-            thumbnailUrl = null,
-            videoId = "not-a-video-id",
-            canonicalUrl = "https://example.com"
-        )
-        assertFalse(launcher.openTrack(track))
+        assertFalse(YouTubeMusicLauncher.isValidVideoId("not-a-video-id"))
+        assertFalse(YouTubeMusicLauncher.isValidVideoId("short"))
+        assertFalse(YouTubeMusicLauncher.isValidVideoId("invalid/id!!"))
     }
 
     @Test
     fun rejectsMalformedPlaylistIds() {
-        assertFalse(launcher.openPlaylist("bad"))
+        assertFalse(YouTubeMusicLauncher.isValidPlaylistId("bad"))
+        assertFalse(YouTubeMusicLauncher.isValidPlaylistId("contains spaces"))
+        assertFalse(YouTubeMusicLauncher.isValidPlaylistId("invalid/id"))
+    }
+
+    @Test
+    fun acceptsWellFormedYouTubeIds() {
+        org.junit.Assert.assertTrue(
+            YouTubeMusicLauncher.isValidVideoId("dQw4w9WgXcQ")
+        )
+        org.junit.Assert.assertTrue(
+            YouTubeMusicLauncher.isValidPlaylistId("PL1234567890")
+        )
     }
 }
