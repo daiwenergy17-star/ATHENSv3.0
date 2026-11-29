@@ -469,8 +469,8 @@ object MarkdownSanitizer {
     private val multiSpaceRegex = Regex("[ \\t]{2,}")
 
     private fun normalize(markdown: String, forSpeech: Boolean): String {
-        var text = markdown.replace("\\r\\n", "\\n")
-        text = text.replace(codeFenceRegex, if (forSpeech) " " else "\\n")
+        var text = markdown.replace("\r\n", "\n")
+        text = text.replace(codeFenceRegex, if (forSpeech) " " else "\n")
         text = text.replace(unclosedFenceRegex, " ")
         text = text
             .replace(markdownLinkRegex, "$1")
@@ -490,7 +490,7 @@ object MarkdownSanitizer {
             .replace(strayMarkdownCharsRegex, "")
             .replace("|", " ")
             .replace("•", if (forSpeech) " " else "•")
-        text = text.replace(multiBlankLinesRegex, "\\n\\n")
+        text = text.replace(multiBlankLinesRegex, "\n\n")
         text = text.replace(multiSpaceRegex, " ")
         return text.trim()
     }
