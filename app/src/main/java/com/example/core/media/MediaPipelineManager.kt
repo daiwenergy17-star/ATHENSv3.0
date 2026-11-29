@@ -26,6 +26,15 @@ class MediaPipelineManager(
     suspend fun playlist(playlistId: String): Result<PlaylistInfo> =
         audit("youtube_playlist_metadata", playlistId) { dataSource.getPlaylist(playlistId) }
 
+    suspend fun searchPlaylists(query: String): Result<List<PlaylistInfo>> =
+        audit("youtube_playlist_search", query) { dataSource.searchPlaylists(query) }
+
+    suspend fun openSearch(query: String): Boolean {
+        val opened = launcher.openSearch(query)
+        record("media_open_search", query, opened)
+        return opened
+    }
+
     suspend fun play(track: TrackInfo): Boolean {
         val opened = launcher.openTrack(track)
         record("media_open_track", track.videoId, opened)

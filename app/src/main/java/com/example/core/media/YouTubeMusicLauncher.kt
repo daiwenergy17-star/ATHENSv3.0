@@ -16,6 +16,12 @@ class YouTubeMusicLauncher(private val context: Context) {
         return openValidated("https://music.youtube.com/playlist?list=$playlistId")
     }
 
+    fun openSearch(query: String): Boolean {
+        if (query.isBlank()) return false
+        val encoded = java.net.URLEncoder.encode(query.trim(), Charsets.UTF_8.name())
+        return openValidated("https://music.youtube.com/search?q=$encoded")
+    }
+
     private fun openValidated(raw: String): Boolean {
         val uri = Uri.parse(raw)
         if (uri.scheme != "https" || uri.host != "music.youtube.com") return false

@@ -2,7 +2,6 @@ package com.example.core.tools
 
 import android.os.SystemClock
 import com.example.core.media.MediaPipelineManager
-import com.example.core.media.TrackInfo
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
@@ -102,6 +101,43 @@ class SovereignToolRegistry(
                     }
                 })
                 add(buildJsonObject {
+                    put("name", "play_youtube_music")
+                    put("description", "Open and play a matching track or playlist in the YouTube Music app on this Android device. Use whenever the user asks to play music. This launches the official app; it does not stream or extract audio.")
+                    putJsonObject("parameters") {
+                        put("type", "OBJECT")
+                        putJsonObject("properties") {
+                            putJsonObject("query") {
+                                put("type", "STRING")
+                                put("description", "Song, artist, album, or playlist name to play.")
+                            }
+                            putJsonObject("isPlaylist") {
+                                put("type", "BOOLEAN")
+                                put("description", "True when the user asks to play a playlist; otherwise false.")
+                            }
+                        }
+                        putJsonArray("required") {
+                            add(kotlinx.serialization.json.JsonPrimitive("query"))
+                            add(kotlinx.serialization.json.JsonPrimitive("isPlaylist"))
+                        }
+                    }
+                })
+                add(buildJsonObject {
+                    put("name", "open_music_search")
+                    put("description", "Open the YouTube Music app directly to search for the requested music query.")
+                    putJsonObject("parameters") {
+                        put("type", "OBJECT")
+                        putJsonObject("properties") {
+                            putJsonObject("query") {
+                                put("type", "STRING")
+                                put("description", "Music search query.")
+                            }
+                        }
+                        putJsonArray("required") {
+                            add(kotlinx.serialization.json.JsonPrimitive("query"))
+                        }
+                    }
+                })
+                add(buildJsonObject {
                     put("name", "get_model_status")
                     put(
                         "description",
@@ -128,30 +164,35 @@ class SovereignToolRegistry(
                     val limit = args["limit"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.coerceIn(1, 20) ?: 6
                     handleSearchAuditLogs(query, limit)
                 }
-                "search_youtube_music" -> {
-                    val query = args["query"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val manager = mediaPipelineManager ?: error("Media pipeline unavailable")
-                    val tracks = manager.search(query).getOrThrow()
-                    kotlinx.serialization.json.buildJsonArray {
-                        tracks.forEach { track ->
-                            add(buildJsonObject {
-                                put("title", track.title)
-                                put("artist", track.artist)
-                                put("videoId", track.videoId)
-                                put("url", track.canonicalUrl)
-                            })
-                        }
-                    }.toString()
-                }
                 "play_youtube_music" -> {
-                    val id = args["video_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val title = args["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    val artist = args["artist"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val query = args["query"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+                    val isPlaylist = args["isPlaylist"]?.jsonPrimitive?.contentOrNull
+                        ?.toBooleanStrictOrNull() ?: false
+                    require(query.isNotBlank()) { "กรุณาระบุชื่อเพลงหรือเพลย์ลิสต์" }
                     val manager = mediaPipelineManager ?: error("Media pipeline unavailable")
-                    val opened = manager.play(
-                        TrackInfo(title, artist, null, id, "https://music.youtube.com/watch?v=$id")
-                    )
-                    """{"opened":$opened}"""
+                    if (isPlaylist) {
+                        val playlist = manager.searchPlaylists(query).getOrThrow().firstOrNull()
+                            ?: error("ไม่พบเพลย์ลิสต์ที่ตรงกับคำค้นหา")
+                        val opened = manager.openPlaylist(playlist.playlistId)
+                        if (opened) "สั่งเปิดเพลงในเพลย์ลิสต์ ${playlist.title} บน YouTube Music เรียบร้อยแล้วครับนายท่าน"
+                        else error("Android ไม่สามารถเปิด YouTube Music สำหรับเพลย์ลิสต์นี้ได้")
+                    } else {
+                        val track = manager.search(query).getOrThrow().firstOrNull()
+                            ?: error("ไม่พบเพลงที่ตรงกับคำค้นหา")
+                        val opened = manager.play(track)
+                        if (opened) "สั่งเปิดเพลง ${track.title} บน YouTube Music เรียบร้อยแล้วครับนายท่าน"
+                        else error("Android ไม่สามารถเปิด YouTube Music สำหรับเพลงนี้ได้")
+                    }
+                }
+                "open_music_search" -> {
+                    val query = args["query"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+                    require(query.isNotBlank()) { "กรุณาระบุคำค้นหาเพลง" }
+                    val manager = mediaPipelineManager ?: error("Media pipeline unavailable")
+                    if (manager.openSearch(query)) {
+                        "เปิดหน้าค้นหา YouTube Music สำหรับ $query เรียบร้อยแล้วครับนายท่าน"
+                    } else {
+                        error("Android ไม่สามารถเปิด YouTube Music ได้")
+                    }
                 }
                 "get_model_status" -> handleModelStatus()
                 else -> {

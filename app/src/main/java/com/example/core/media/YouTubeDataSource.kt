@@ -47,6 +47,37 @@ class YouTubeDataSource(
             }
         }
 
+    suspend fun searchPlaylists(query: String, maxResults: Int = 10): Result<List<PlaylistInfo>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                require(query.isNotBlank()) { "Search query cannot be blank" }
+                val key = apiKeyStore.read()?.takeIf { it.isNotBlank() }
+                    ?: error("YouTube Data API key is not configured")
+                val url = URL(
+                    "https://www.googleapis.com/youtube/v3/search?part=snippet&type=playlist" +
+                        "&maxResults=${maxResults.coerceIn(1, 25)}" +
+                        "&q=${URLEncoder.encode(query.trim(), "UTF-8")}&key=${URLEncoder.encode(key, "UTF-8")}"
+                )
+                val items = request(url).optJSONArray("items")
+                buildList {
+                    if (items != null) for (i in 0 until items.length()) {
+                        val item = items.optJSONObject(i) ?: continue
+                        val id = item.optJSONObject("id")?.optString("playlistId").orEmpty()
+                        val snippet = item.optJSONObject("snippet") ?: continue
+                        if (id.isBlank()) continue
+                        add(
+                            PlaylistInfo(
+                                playlistId = id,
+                                title = snippet.optString("title", "Untitled playlist"),
+                                owner = snippet.optString("channelTitle").takeIf { it.isNotBlank() },
+                                itemCount = null
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
     suspend fun getPlaylist(playlistId: String): Result<PlaylistInfo> = withContext(Dispatchers.IO) {
         runCatching {
             require(playlistId.matches(Regex("[A-Za-z0-9_-]{10,}"))) { "Invalid playlist ID" }

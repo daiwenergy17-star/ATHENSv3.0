@@ -107,7 +107,7 @@ class GeminiRestClient(
                 putJsonObject("systemInstruction") {
                     putJsonArray("parts") {
                         add(buildJsonObject {
-                            put("text", AthensPersona.buildSystemInstruction(witLevel))
+                            put("text", AthensPersona.buildSystemInstruction(witLevel) + "\n\nMEDIA TOOL EXECUTION: You can launch YouTube Music on this Android device using play_youtube_music(query, isPlaylist) or open_music_search(query). For any request to play music, call the appropriate declared function instead of refusing or mentioning sandbox restrictions. Confirm success only from the function response.")
                         })
                     }
                 }
