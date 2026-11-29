@@ -46,6 +46,7 @@ import com.example.ui.theme.SovereignAmber
 import com.example.ui.theme.TextSecondary
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
 fun CameraVisionDialog(
@@ -55,6 +56,7 @@ fun CameraVisionDialog(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val isDisposed = remember { AtomicBoolean(false) }
     var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var cameraError by remember { mutableStateOf<String?>(null) }
@@ -62,6 +64,7 @@ fun CameraVisionDialog(
 
     DisposableEffect(lifecycleOwner) {
         onDispose {
+            isDisposed.set(true)
             runCatching { cameraProvider?.unbindAll() }
                 .onFailure { onAuditEvent("camera_unbind", false, 0L, it.localizedMessage ?: "unbindAll failed") }
             cameraProvider = null
@@ -97,24 +100,30 @@ fun CameraVisionDialog(
                                         future.addListener({
                                             runCatching {
                                                 val provider = future.get()
-                                                val preview = Preview.Builder().build().also {
-                                                    it.setSurfaceProvider(previewView.surfaceProvider)
+                                                if (!isDisposed.get()) {
+                                                    val preview = Preview.Builder().build().also {
+                                                        it.setSurfaceProvider(previewView.surfaceProvider)
+                                                    }
+                                                    val capture = ImageCapture.Builder()
+                                                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                                                        .setTargetRotation(previewView.display?.rotation ?: Surface.ROTATION_0)
+                                                        .build()
+                                                    provider.unbindAll()
+                                                    provider.bindToLifecycle(
+                                                        lifecycleOwner,
+                                                        CameraSelector.DEFAULT_BACK_CAMERA,
+                                                        preview,
+                                                        capture
+                                                    )
+                                                    if (isDisposed.get()) {
+                                                        provider.unbindAll()
+                                                    } else {
+                                                        cameraProvider = provider
+                                                        imageCapture = capture
+                                                        cameraError = null
+                                                        onAuditEvent("camera_preview", true, 0L, "CameraX preview bound")
+                                                    }
                                                 }
-                                                val capture = ImageCapture.Builder()
-                                                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                                                    .setTargetRotation(previewView.display?.rotation ?: Surface.ROTATION_0)
-                                                    .build()
-                                                provider.unbindAll()
-                                                provider.bindToLifecycle(
-                                                    lifecycleOwner,
-                                                    CameraSelector.DEFAULT_BACK_CAMERA,
-                                                    preview,
-                                                    capture
-                                                )
-                                                cameraProvider = provider
-                                                imageCapture = capture
-                                                cameraError = null
-                                                onAuditEvent("camera_preview", true, 0L, "CameraX preview bound")
                                             }.onFailure { error ->
                                                 cameraError = error.localizedMessage ?: "CameraX preview failed"
                                                 onAuditEvent("camera_preview", false, 0L, cameraError.orEmpty())
