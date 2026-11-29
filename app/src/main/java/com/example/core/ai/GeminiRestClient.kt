@@ -1,5 +1,6 @@
 package com.example.core.ai
 
+import android.os.SystemClock
 import android.util.Log
 import com.example.core.persona.AthensPersona
 import com.example.core.tools.SovereignToolRegistry
@@ -37,6 +38,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
+
+data class VisionAnalysisResult(val reply: String, val latencyMs: Long)
 
 sealed interface CloudStreamEvent {
     data class Retrying(
@@ -271,6 +274,133 @@ class GeminiRestClient(
         emit(CloudStreamEvent.Completed(finalText, executedTools))
     }.flowOn(Dispatchers.IO)
 
+
+    suspend fun generateContentWithImage(
+        apiKey: String,
+        modelId: String,
+        witLevel: BritishWitLevel,
+        userPrompt: String,
+        imageBase64: String
+    ): Result<VisionAnalysisResult> = withContext(Dispatchers.IO) {
+        val startedAt = SystemClock.elapsedRealtime()
+        val cleanPrompt = userPrompt.trim().ifBlank { DEFAULT_VISION_PROMPT }
+        val cleanModelId = DEFAULT_MODEL_ID
+        try {
+            require(apiKey.isNotBlank()) {
+                "ไม่พบ Gemini API Key ครับนายท่าน กรุณาตั้งค่า GEMINI_API_KEY ในหน้า Model Manager"
+            }
+            require(imageBase64.isNotBlank()) { "ไม่พบข้อมูลภาพสำหรับการวิเคราะห์" }
+            val bodyJson = buildJsonObject {
+                putJsonObject("systemInstruction") {
+                    putJsonArray("parts") {
+                        add(buildJsonObject { put("text", AthensPersona.buildSystemInstruction(witLevel)) })
+                    }
+                }
+                putJsonArray("contents") {
+                    add(buildJsonObject {
+                        put("role", "user")
+                        putJsonArray("parts") {
+                            add(buildJsonObject { put("text", cleanPrompt) })
+                            add(buildJsonObject {
+                                putJsonObject("inlineData") {
+                                    put("mimeType", JPEG_MIME_TYPE)
+                                    put("data", imageBase64)
+                                }
+                            })
+                        }
+                    })
+                }
+                putJsonObject("generationConfig") {
+                    put("temperature", 0.7)
+                    put("maxOutputTokens", MAX_OUTPUT_TOKENS)
+                }
+            }.toString()
+            val request = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$cleanModelId:generateContent?key=$apiKey")
+                .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            var attemptIndex = 0
+            while (true) {
+                var retryDelayMs = 0L
+                val reply = withTimeout(60_000L) {
+                    client.newCall(request).execute().use { response ->
+                        if (response.code == 503 && attemptIndex < RETRY_503_DELAYS_MS.size) {
+                            retryDelayMs = RETRY_503_DELAYS_MS[attemptIndex]
+                            return@use null
+                        }
+                        val raw = response.body?.string().orEmpty()
+                        if (!response.isSuccessful) {
+                            throw IllegalStateException(parseGeminiError(response.code, raw))
+                        }
+                        val parsed = json.parseToJsonElement(raw).jsonObject
+                        val answer = parsed["candidates"]?.jsonArray
+                            ?.firstOrNull()?.jsonObject
+                            ?.get("content")?.jsonObject
+                            ?.get("parts")?.jsonArray
+                            ?.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
+                            ?.joinToString("")
+                            ?.trim()
+                            .orEmpty()
+                        if (answer.isBlank()) throw IllegalStateException("Gemini ส่งคำตอบวิเคราะห์ภาพกลับมาเป็นค่าว่าง")
+                        answer
+                    }
+                }
+                if (reply == null) {
+                    attemptIndex++
+                    val elapsed = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
+                    runCatching {
+                        auditLogDao.insertLog(
+                            AuditLogEntity(
+                                category = "CLOUD",
+                                actionName = "gemini_vision_retry_503:$cleanModelId",
+                                inputPayload = cleanPrompt.take(200),
+                                outputPayload = "HTTP 503; retry $attemptIndex/${RETRY_503_DELAYS_MS.size}",
+                                success = true,
+                                durationMs = elapsed
+                            )
+                        )
+                    }.onFailure { Log.w(TAG, "Unable to persist vision retry audit", it) }
+                    delay(retryDelayMs)
+                    continue
+                }
+
+                val latencyMs = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(1L)
+                auditLogDao.insertLog(
+                    AuditLogEntity(
+                        category = "CLOUD",
+                        actionName = "gemini_vision:$cleanModelId",
+                        inputPayload = cleanPrompt.take(200),
+                        outputPayload = "Image analysis completed (${latencyMs}ms)",
+                        success = true,
+                        durationMs = latencyMs
+                    )
+                )
+                return@withContext Result.success(VisionAnalysisResult(reply, latencyMs))
+            }
+            @Suppress("UNREACHABLE_CODE")
+            Result.failure(IllegalStateException("Unexpected end of Gemini vision retry loop"))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val latencyMs = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
+            runCatching {
+                auditLogDao.insertLog(
+                    AuditLogEntity(
+                        category = "CLOUD",
+                        actionName = "gemini_vision:$cleanModelId",
+                        inputPayload = cleanPrompt.take(200),
+                        outputPayload = (e.localizedMessage ?: "Image analysis failed").take(300),
+                        success = false,
+                        durationMs = latencyMs
+                    )
+                )
+            }.onFailure { Log.w(TAG, "Unable to persist vision failure audit", it) }
+            Log.w(TAG, "Gemini image analysis failed", e)
+            Result.failure(e)
+        }
+    }
+
     suspend fun testConnection(apiKey: String, modelId: String): Result<String> = withContext(Dispatchers.IO) {
         try {
             require(apiKey.isNotBlank()) { "API Key ว่างเปล่า" }
@@ -354,6 +484,8 @@ class GeminiRestClient(
         private const val TAG = "GeminiRestClient"
         const val DEFAULT_MODEL_ID = "gemini-3.5-flash-lite"
         const val MAX_OUTPUT_TOKENS = 8192
+        const val JPEG_MIME_TYPE = "image/jpeg"
+        const val DEFAULT_VISION_PROMPT = "วิเคราะห์สิ่งที่เห็นในภาพนี้ให้กระชับครับ"
         val RETRY_503_DELAYS_MS = longArrayOf(1200L, 2000L)
     }
 }
