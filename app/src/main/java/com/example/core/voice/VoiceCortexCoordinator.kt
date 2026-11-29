@@ -214,6 +214,46 @@ class VoiceCortexCoordinator(
         }
     }
 
+
+    fun speakExternalResponse(text: String) {
+        val cleanText = MarkdownSanitizer.stripForSpeech(text).trim()
+        if (cleanText.isBlank()) return
+        activeTurnJob?.cancel()
+        activeTurnJob = null
+        stopVadMonitor()
+        stopSpeakingInternal()
+        scope.launch {
+            val settings = preferences.currentSettings()
+            lastAppliedSpeechRate = settings.ttsSpeechRate
+            lastAppliedPitch = settings.ttsPitch
+            manualStopRequested = true
+            if (!_state.value.ttsReady) {
+                streamCompletedForActiveTurn = false
+                _state.update {
+                    it.copy(
+                        phase = VoicePhase.IDLE,
+                        activeReplyPreview = MarkdownSanitizer.stripForDisplay(text),
+                        statusDetail = "Vision reply ready; TTS unavailable"
+                    )
+                }
+                return@launch
+            }
+            streamCompletedForActiveTurn = true
+            _state.update {
+                it.copy(
+                    phase = VoicePhase.SPEAKING,
+                    activeReplyPreview = MarkdownSanitizer.stripForDisplay(text),
+                    activeToolName = null,
+                    statusDetail = "กำลังอ่านผลวิเคราะห์ภาพให้ฟังครับ",
+                    errorMessage = null
+                )
+            }
+            val buffer = StringBuilder(cleanText)
+            extractSpeakableSegments(buffer, flushAll = true).forEach(::enqueueSpeechSegment)
+            if (pendingUtterances.isEmpty()) evaluateSpeechDrain()
+        }
+    }
+
     private fun stopListeningOnly() {
         manualStopRequested = true
         mainHandler.post {
