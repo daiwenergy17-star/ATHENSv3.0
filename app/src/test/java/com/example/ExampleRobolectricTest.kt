@@ -1,7 +1,9 @@
 package com.example
 
+import android.app.Application
 import android.app.Notification
 import android.content.Context
+import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -77,7 +79,8 @@ class ExampleRobolectricTest {
             auditLogDao = db.auditLogDao(),
             localModelDao = db.localModelDao(),
             preferences = prefs,
-            memoryManager = memoryManager
+            memoryManager = memoryManager,
+            context = context
         )
 
         val toolEvent = registry.executeCloudTool("get_device_telemetry", buildJsonObject {})
@@ -109,8 +112,41 @@ class ExampleRobolectricTest {
         assertTrue(searchMemEvent.success)
         assertTrue(searchMemEvent.resultJson.contains("Home Server IP"))
 
+        val declJson = registry.geminiToolDeclarations().toString()
+        assertTrue(declJson.contains("play_youtube_music"))
+
+        val musicEvent = registry.executeCloudTool(
+            "play_youtube_music",
+            buildJsonObject {
+                put("query", "Daft Punk")
+                put("is_playlist", false)
+            }
+        )
+        assertTrue(musicEvent.success)
+        assertTrue(musicEvent.resultJson.contains("\"launched\":true"))
+        val startedSongIntent = org.robolectric.Shadows.shadowOf(context as Application).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, startedSongIntent.action)
+        assertTrue((startedSongIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+        assertTrue(startedSongIntent.dataString.orEmpty().contains("https://music.youtube.com/search?q=Daft+Punk"))
+
+        val playlistEvent = registry.executeCloudTool(
+            "play_youtube_music",
+            buildJsonObject {
+                put("query", "Focus Jazz")
+                put("is_playlist", true)
+            }
+        )
+        assertTrue(playlistEvent.success)
+        val startedPlaylistIntent = org.robolectric.Shadows.shadowOf(context).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, startedPlaylistIntent.action)
+        assertTrue(startedPlaylistIntent.dataString.orEmpty().contains("Focus+Jazz+playlist"))
+
+        val openHomeIntent = registry.buildYouTubeMusicIntent("", isPlaylist = false)
+        assertEquals("vnd.youtube.music://", openHomeIntent.dataString)
+
         val logs = db.auditLogDao().observeAuditLogs().first()
         assertTrue(logs.any { it.category == "TOOL" && it.actionName == "save_memory_note" })
+        assertTrue(logs.any { it.category == "TOOL" && it.actionName == "play_youtube_music" })
     }
 
     @Test
@@ -268,6 +304,30 @@ class ExampleRobolectricTest {
         val guard = ResourceGuard(telemetry)
         val decision = guard.evaluateModelLoad(100_000_000L)
         assertTrue(decision.message.isNotBlank())
+    }
+
+    @Test
+    fun `voice cortex selects deterministic offline voice for locked locale`() {
+        val thLocale = com.example.core.voice.VoiceCortexCoordinator.resolvePreferredLocale("th-TH")
+        val gbLocale = com.example.core.voice.VoiceCortexCoordinator.resolvePreferredLocale("en-GB")
+        val voices = setOf(
+            android.speech.tts.Voice("th-th-x-network", java.util.Locale.forLanguageTag("th-TH"), 400, 200, true, emptySet()),
+            android.speech.tts.Voice("th-th-x-mol-local", java.util.Locale.forLanguageTag("th-TH"), 400, 200, false, emptySet()),
+            android.speech.tts.Voice("en-gb-x-gbd-local", java.util.Locale.UK, 400, 200, false, emptySet())
+        )
+        val chosenThai = com.example.core.voice.VoiceCortexCoordinator.selectConsistentVoice(
+            voices = voices,
+            defaultVoice = null,
+            targetLocale = thLocale
+        )
+        assertEquals("th-th-x-mol-local", chosenThai?.name)
+
+        val chosenUk = com.example.core.voice.VoiceCortexCoordinator.selectConsistentVoice(
+            voices = voices,
+            defaultVoice = null,
+            targetLocale = gbLocale
+        )
+        assertEquals("en-gb-x-gbd-local", chosenUk?.name)
     }
 
     @Test

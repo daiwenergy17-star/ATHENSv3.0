@@ -137,4 +137,14 @@ class AthensCoreUnitTest {
         assertTrue(block.startsWith("[TOTAL RECALL MEMORY CONTEXT]"))
         assertTrue(block.length <= 420)
     }
+
+    @Test
+    fun `voice cortex resolves deterministic locale without flip-flopping`() {
+        val thLocale = com.example.core.voice.VoiceCortexCoordinator.resolvePreferredLocale("th-TH")
+        assertEquals("th", thLocale.language)
+
+        val gbLocale = com.example.core.voice.VoiceCortexCoordinator.resolvePreferredLocale("en-GB")
+        assertEquals("en", gbLocale.language)
+        assertEquals("GB", gbLocale.country)
+    }
 }

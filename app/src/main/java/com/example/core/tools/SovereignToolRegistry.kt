@@ -1,5 +1,9 @@
 package com.example.core.tools
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.SystemClock
 import com.example.core.memory.MemoryIngestResult
 import com.example.core.memory.TotalRecallMemoryManager
@@ -14,6 +18,7 @@ import com.google.ai.edge.litertlm.ToolSet
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -21,6 +26,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -43,7 +49,8 @@ class SovereignToolRegistry(
     private val auditLogDao: AuditLogDao,
     private val localModelDao: LocalModelDao,
     private val preferences: SovereignPreferences,
-    private val memoryManager: TotalRecallMemoryManager? = null
+    private val memoryManager: TotalRecallMemoryManager? = null,
+    private val context: Context? = null
 ) {
     fun geminiToolDeclarations(): JsonArray = buildJsonArray {
         add(buildJsonObject {
@@ -156,6 +163,30 @@ class SovereignToolRegistry(
                         }
                     }
                 })
+                add(buildJsonObject {
+                    put("name", "play_youtube_music")
+                    put(
+                        "description",
+                        "Launch YouTube Music on Android to play or search for a song, artist, album, or playlist."
+                    )
+                    putJsonObject("parameters") {
+                        put("type", "OBJECT")
+                        putJsonObject("properties") {
+                            putJsonObject("query") {
+                                put("type", "STRING")
+                                put("description", "Song, artist, or playlist name to play or search on YouTube Music.")
+                            }
+                            putJsonObject("is_playlist") {
+                                put("type", "BOOLEAN")
+                                put("description", "True when requesting a playlist or mix; false for tracks or general search.")
+                            }
+                        }
+                        putJsonArray("required") {
+                            add(kotlinx.serialization.json.JsonPrimitive("query"))
+                            add(kotlinx.serialization.json.JsonPrimitive("is_playlist"))
+                        }
+                    }
+                })
             }
         })
     }
@@ -187,6 +218,11 @@ class SovereignToolRegistry(
                     val content = args["content"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     val tags = args["tags"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     handleSaveMemory(title, content, tags)
+                }
+                "play_youtube_music" -> {
+                    val query = args["query"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val isPlaylist = args["is_playlist"]?.jsonPrimitive?.booleanOrNull ?: false
+                    handlePlayYouTubeMusic(query, isPlaylist)
                 }
                 else -> {
                     success = false
@@ -274,6 +310,16 @@ class SovereignToolRegistry(
             content: String
         ): String = executeSync("save_memory_note", """{"title":"$title"}""") {
             handleSaveMemory(title, content, "manual")
+        }
+
+        @Tool(description = "Launch YouTube Music on Android to search or play music or playlists.")
+        fun play_youtube_music(
+            @ToolParam(description = "Song, artist, or playlist query.")
+            query: String,
+            @ToolParam(description = "True for playlist search, false otherwise.")
+            is_playlist: Boolean
+        ): String = executeSync("play_youtube_music", """{"query":"$query","is_playlist":$is_playlist}""") {
+            handlePlayYouTubeMusic(query, is_playlist)
         }
 
         private fun executeSync(
@@ -470,6 +516,88 @@ class SovereignToolRegistry(
                 put("reason", res.reason)
             }.toString()
         }
+    }
+
+    internal fun buildYouTubeMusicIntent(
+        query: String,
+        isPlaylist: Boolean,
+        preferNativePackage: Boolean = true
+    ): Intent {
+        val cleanQuery = query.trim()
+        val targetUri = when {
+            cleanQuery.isEmpty() && !isPlaylist -> Uri.parse("vnd.youtube.music://")
+            cleanQuery.isEmpty() -> Uri.parse("https://music.youtube.com")
+            isPlaylist -> {
+                val playlistQuery = if (cleanQuery.contains("playlist", ignoreCase = true)) {
+                    cleanQuery
+                } else {
+                    "$cleanQuery playlist"
+                }
+                Uri.parse("https://music.youtube.com/search?q=" + URLEncoder.encode(playlistQuery, "UTF-8"))
+            }
+            else -> Uri.parse("https://music.youtube.com/search?q=" + URLEncoder.encode(cleanQuery, "UTF-8"))
+        }
+
+        return Intent(Intent.ACTION_VIEW, targetUri).apply {
+            if (preferNativePackage) {
+                setPackage(YOUTUBE_MUSIC_PACKAGE)
+            }
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+    }
+
+    private fun handlePlayYouTubeMusic(query: String, isPlaylist: Boolean): String {
+        val appContext = context
+            ?: throw IllegalStateException("Android Context is unavailable for launching YouTube Music Intent.")
+
+        val cleanQuery = query.trim()
+        val nativeIntent = buildYouTubeMusicIntent(cleanQuery, isPlaylist, preferNativePackage = true)
+        val fallbackIntent = buildYouTubeMusicIntent(cleanQuery, isPlaylist, preferNativePackage = false)
+
+        val pm = appContext.packageManager
+
+        val (launchedIntent, resolvedTarget) = if (pm.resolveActivity(nativeIntent, 0) != null) {
+            appContext.startActivity(nativeIntent)
+            nativeIntent to YOUTUBE_MUSIC_PACKAGE
+        } else {
+            try {
+                appContext.startActivity(fallbackIntent)
+                fallbackIntent to "ACTION_VIEW_FALLBACK"
+            } catch (ex: ActivityNotFoundException) {
+                // Final fallback to HTTPS YouTube Music web URL if custom vnd scheme is unhandled
+                val webIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse(
+                        if (cleanQuery.isBlank()) "https://music.youtube.com"
+                        else "https://music.youtube.com/search?q=" + URLEncoder.encode(cleanQuery, "UTF-8")
+                    )
+                ).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                appContext.startActivity(webIntent)
+                webIntent to "HTTPS_WEB_FALLBACK"
+            }
+        }
+
+        return buildJsonObject {
+            put("launched", true)
+            put("query", cleanQuery)
+            put("is_playlist", isPlaylist)
+            put("target", resolvedTarget)
+            put("uri", launchedIntent.dataString.orEmpty())
+            put(
+                "confirmation",
+                if (cleanQuery.isBlank()) {
+                    "เปิดแอป YouTube Music เรียบร้อยแล้วครับนายท่าน"
+                } else {
+                    "ส่งคำสั่งเปิด YouTube Music สำหรับ '$cleanQuery' (${if (isPlaylist) "Playlist" else "Music"}) เรียบร้อยแล้วครับนายท่าน"
+                }
+            )
+        }.toString()
+    }
+
+    companion object {
+        const val YOUTUBE_MUSIC_PACKAGE = "com.google.android.apps.youtube.music"
     }
 
     private fun convertUnits(value: Double, from: String, to: String): Double? {

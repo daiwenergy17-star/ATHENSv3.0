@@ -13,6 +13,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.util.Log
 import com.example.core.ai.RouterStreamEvent
 import com.example.core.permissions.PermissionHelper
@@ -92,49 +93,117 @@ class VoiceCortexCoordinator(
     @Volatile
     private var lastAppliedPitch = 0.95f
 
+    @Volatile
+    private var lockedTtsLocale: Locale = Locale.forLanguageTag("th-TH")
+
+    @Volatile
+    private var lockedTtsVoice: Voice? = null
+
+    @Volatile
+    private var lastLockedLanguageTag: String = ""
+
     init {
         initTextToSpeech()
     }
 
-    private fun initTextToSpeech() {
+    private fun initTextToSpeech(forceDefaultEngine: Boolean = false) {
         runCatching {
             mainHandler.post {
-                textToSpeech = TextToSpeech(context.applicationContext) { status ->
-                    val ready = status == TextToSpeech.SUCCESS
-                    if (ready) {
-                        textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                            override fun onStart(utteranceId: String?) {
-                                // Keep SPEAKING state active
-                            }
-
-                            override fun onDone(utteranceId: String?) {
-                                if (utteranceId != null) {
-                                    pendingUtterances.remove(utteranceId)
-                                }
-                                evaluateSpeechDrain()
-                            }
-
-                            @Deprecated("Deprecated in Java")
-                            override fun onError(utteranceId: String?) {
-                                if (utteranceId != null) {
-                                    pendingUtterances.remove(utteranceId)
-                                }
-                                evaluateSpeechDrain()
-                            }
-
-                            override fun onError(utteranceId: String?, errorCode: Int) {
-                                if (utteranceId != null) {
-                                    pendingUtterances.remove(utteranceId)
-                                }
-                                evaluateSpeechDrain()
-                            }
-                        })
+                val useGoogleEngine = !forceDefaultEngine && isPackageInstalled(GOOGLE_TTS_ENGINE)
+                val listener = TextToSpeech.OnInitListener { status ->
+                    val tts = textToSpeech
+                    if (status != TextToSpeech.SUCCESS || tts == null) {
+                        if (!forceDefaultEngine && useGoogleEngine) {
+                            runCatching { tts?.shutdown() }
+                            textToSpeech = null
+                            initTextToSpeech(forceDefaultEngine = true)
+                            return@OnInitListener
+                        }
+                        _state.update { it.copy(ttsReady = false) }
+                        return@OnInitListener
                     }
-                    _state.update { it.copy(ttsReady = ready) }
+
+                    tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            // Keep SPEAKING state active
+                        }
+
+                        override fun onDone(utteranceId: String?) {
+                            if (utteranceId != null) {
+                                pendingUtterances.remove(utteranceId)
+                            }
+                            evaluateSpeechDrain()
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            if (utteranceId != null) {
+                                pendingUtterances.remove(utteranceId)
+                            }
+                            evaluateSpeechDrain()
+                        }
+
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            if (utteranceId != null) {
+                                pendingUtterances.remove(utteranceId)
+                            }
+                            evaluateSpeechDrain()
+                        }
+                    })
+
+                    scope.launch {
+                        val langTag = runCatching { preferences.currentSettings().voiceLanguageTag }
+                            .getOrDefault("th-TH")
+                        mainHandler.post {
+                            applyLockedTtsVoice(tts, langTag)
+                            _state.update { it.copy(ttsReady = true) }
+                        }
+                    }
+                }
+
+                textToSpeech = if (useGoogleEngine) {
+                    TextToSpeech(context.applicationContext, listener, GOOGLE_TTS_ENGINE)
+                } else {
+                    TextToSpeech(context.applicationContext, listener)
                 }
             }
         }.onFailure {
             Log.w(TAG, "TTS initialization skipped or failed", it)
+        }
+    }
+
+    private fun isPackageInstalled(packageName: String): Boolean {
+        return runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(packageName, 0)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun applyLockedTtsVoice(tts: TextToSpeech, languageTag: String) {
+        val targetLocale = resolvePreferredLocale(languageTag)
+        runCatching {
+            tts.language = targetLocale
+            val availableVoices = runCatching { tts.voices }.getOrNull()
+            val defaultVoice = runCatching { tts.defaultVoice }.getOrNull()
+            val chosen = selectConsistentVoice(
+                voices = availableVoices,
+                defaultVoice = defaultVoice,
+                targetLocale = targetLocale
+            )
+            lockedTtsLocale = chosen?.locale ?: targetLocale
+            lockedTtsVoice = chosen
+            if (chosen != null) {
+                tts.voice = chosen
+            } else {
+                tts.language = lockedTtsLocale
+            }
+            lastLockedLanguageTag = languageTag
+        }.onFailure { err ->
+            Log.w(TAG, "Unable to lock specific TTS voice; keeping default locale", err)
+            lockedTtsLocale = targetLocale
+            lockedTtsVoice = null
+            lastLockedLanguageTag = languageTag
         }
     }
 
@@ -378,6 +447,11 @@ class VoiceCortexCoordinator(
             val settings = preferences.currentSettings()
             lastAppliedSpeechRate = settings.ttsSpeechRate
             lastAppliedPitch = settings.ttsPitch
+            if (settings.voiceLanguageTag != lastLockedLanguageTag) {
+                textToSpeech?.let { tts ->
+                    mainHandler.post { applyLockedTtsVoice(tts, settings.voiceLanguageTag) }
+                }
+            }
 
             _state.update {
                 it.copy(
@@ -587,10 +661,15 @@ class VoiceCortexCoordinator(
         pendingUtterances.add(utteranceId)
 
         mainHandler.post {
-            val hasThai = cleanText.count { it in '\u0E00'..'\u0E7F' } >= 2
-            val targetLocale = if (hasThai) Locale.forLanguageTag("th-TH") else Locale.UK
             runCatching {
-                tts.language = targetLocale
+                val pinnedVoice = lockedTtsVoice
+                if (pinnedVoice != null) {
+                    if (tts.voice?.name != pinnedVoice.name) {
+                        tts.voice = pinnedVoice
+                    }
+                } else {
+                    tts.language = lockedTtsLocale
+                }
                 tts.setSpeechRate(lastAppliedSpeechRate)
                 tts.setPitch(lastAppliedPitch)
                 tts.speak(cleanText, TextToSpeech.QUEUE_ADD, null, utteranceId)
@@ -727,5 +806,55 @@ class VoiceCortexCoordinator(
     companion object {
         private const val TAG = "VoiceCortexCoordinator"
         private const val VAD_BARGE_IN_THRESHOLD = 2600.0
+        const val GOOGLE_TTS_ENGINE = "com.google.android.tts"
+
+        internal fun resolvePreferredLocale(languageTag: String): Locale {
+            return if (languageTag.startsWith("en", ignoreCase = true)) {
+                Locale.UK
+            } else {
+                Locale.forLanguageTag("th-TH")
+            }
+        }
+
+        internal fun selectConsistentVoice(
+            voices: Set<Voice>?,
+            defaultVoice: Voice?,
+            targetLocale: Locale
+        ): Voice? {
+            if (voices.isNullOrEmpty()) {
+                return defaultVoice?.takeIf {
+                    it.locale?.language.equals(targetLocale.language, ignoreCase = true)
+                }
+            }
+
+            val langMatches = voices.filter {
+                it.locale?.language.equals(targetLocale.language, ignoreCase = true)
+            }
+            if (langMatches.isEmpty()) return defaultVoice
+
+            if (defaultVoice != null &&
+                defaultVoice.locale?.language.equals(targetLocale.language, ignoreCase = true) &&
+                !defaultVoice.isNetworkConnectionRequired
+            ) {
+                return defaultVoice
+            }
+
+            val preferredVoiceHints = if (targetLocale.language.equals("en", ignoreCase = true)) {
+                listOf("en-gb-x-gbd", "en-gb-x-rjs", "en-gb-x-gbb", "en-gb-x-gba")
+            } else {
+                listOf("th-th-x-mol", "th-th-x-")
+            }
+
+            return langMatches.sortedWith(
+                compareByDescending<Voice> { it.locale?.country.equals(targetLocale.country, ignoreCase = true) }
+                    .thenByDescending { !it.isNetworkConnectionRequired }
+                    .thenBy { voice ->
+                        val lowerName = voice.name.lowercase(Locale.US)
+                        val hintIndex = preferredVoiceHints.indexOfFirst { lowerName.contains(it) }
+                        if (hintIndex >= 0) hintIndex else Int.MAX_VALUE
+                    }
+                    .thenBy { it.name }
+            ).firstOrNull()
+        }
     }
 }

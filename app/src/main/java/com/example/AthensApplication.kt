@@ -38,7 +38,8 @@ class AthensServiceContainer(application: Application) {
             auditLogDao = database.auditLogDao(),
             localModelDao = database.localModelDao(),
             preferences = preferences,
-            memoryManager = totalRecallMemoryManager
+            memoryManager = totalRecallMemoryManager,
+            context = application
         )
     }
 
