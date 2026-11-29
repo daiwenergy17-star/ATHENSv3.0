@@ -369,7 +369,9 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             onToggleVoiceMic = { triggerVoiceMicWithPermission() },
                             onStopVoice = viewModel::stopVoiceActivity,
                             onClearHistory = viewModel::clearChatHistory,
-                            onDismissError = viewModel::dismissChatError
+                            onDismissError = viewModel::dismissChatError,
+                            onAnalyzeImage = viewModel::analyzeImage,
+                            onCameraAudit = viewModel::recordCameraAudit
                         )
                     }
                     composable<ModelsRoute> {
