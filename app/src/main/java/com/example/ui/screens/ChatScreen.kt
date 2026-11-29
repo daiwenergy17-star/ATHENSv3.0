@@ -113,10 +113,10 @@ fun ChatScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         onCameraAudit(
-            actionName = "camera_permission",
-            success = granted,
-            durationMs = 0L,
-            details = if (granted) "CAMERA permission granted" else "CAMERA permission denied"
+            "camera_permission",
+            granted,
+            0L,
+            if (granted) "CAMERA permission granted" else "CAMERA permission denied"
         )
         if (granted) showCameraDialog = true
     }
