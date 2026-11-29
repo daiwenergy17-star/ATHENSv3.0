@@ -4,12 +4,14 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Looper
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.FrameLayout
+import androidx.annotation.MainThread
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -117,7 +119,11 @@ class FloatingHudOverlay(
     val isShowing: Boolean
         get() = rootContainer != null
 
+    @MainThread
     fun show(): Boolean {
+        check(Looper.myLooper() == Looper.getMainLooper()) {
+            "FloatingHudOverlay.show() must run on the main thread."
+        }
         if (rootContainer != null) return true
         if (!PermissionHelper.hasOverlayPermission(context)) {
             Log.w(TAG, "Cannot show Floating HUD: SYSTEM_ALERT_WINDOW not granted.")
@@ -192,6 +198,10 @@ class FloatingHudOverlay(
                 savedY = newY
             }
         ).apply {
+            // WindowRecomposer resolves owners from the attached root view tree.
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeViewModelStoreOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
             addView(
                 composeView,
                 FrameLayout.LayoutParams(
@@ -241,12 +251,17 @@ class FloatingHudOverlay(
     }
 
     private fun currentScreenBounds(): Pair<Int, Int> {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = windowManager.currentWindowMetrics.bounds
-            bounds.width() to bounds.height()
-        } else {
-            val dm = context.resources.displayMetrics
-            dm.widthPixels to dm.heightPixels
+        val displayMetrics = context.resources.displayMetrics
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bounds = windowManager.currentWindowMetrics.bounds
+                bounds.width() to bounds.height()
+            } else {
+                displayMetrics.widthPixels to displayMetrics.heightPixels
+            }
+        }.getOrElse { error ->
+            Log.w(TAG, "Unable to read currentWindowMetrics; falling back to displayMetrics.", error)
+            displayMetrics.widthPixels to displayMetrics.heightPixels
         }
     }
 

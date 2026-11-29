@@ -118,22 +118,19 @@ class AthensAmbientService : Service() {
     }
 
     private fun promoteToForeground(state: VoiceCortexState) {
-        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val micReady = PermissionHelper.hasRecordAudioPermission(this)
-            val micActive = state.phase == VoicePhase.LISTENING || state.phase == VoicePhase.SPEAKING
-            if (micReady && micActive) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            } else {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        // HUD visibility alone must never request the microphone foreground-service type.
+        val micActive = state.phase == VoicePhase.LISTENING || state.phase == VoicePhase.SPEAKING
+        val micReady = micActive && PermissionHelper.hasRecordAudioPermission(this)
+
+        val fgsType = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+                    (if (micReady) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
             }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            if (PermissionHelper.hasRecordAudioPermission(this)) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            } else {
-                0
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                if (micReady) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
             }
-        } else {
-            0
+            else -> 0
         }
 
         ServiceCompat.startForeground(

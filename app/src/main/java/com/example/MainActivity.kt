@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -75,6 +76,7 @@ import com.example.ui.theme.AthensTheme
 import com.example.ui.theme.DeepNavySurface
 import com.example.ui.theme.HolographicCyan
 import com.example.ui.theme.ObsidianVoid
+import com.example.ui.theme.SovereignAmber
 import com.example.ui.theme.TextSecondary
 
 class MainActivity : ComponentActivity() {
@@ -116,6 +118,11 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
+    // ChatMessageEntity stores the measured RouterStreamEvent latency for each completed response.
+    // Restrict the dashboard metric to Gemini REST responses and retain the latest successful value.
+    val latestGeminiLatencyMs = chatMessages.lastOrNull {
+        it.role == "model" && it.engineSource == "CLOUD_GEMINI" && it.latencyMs > 0L
+    }?.latencyMs ?: 0L
     val chatStreamState by viewModel.chatStreamState.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
     val models by viewModel.models.collectAsStateWithLifecycle()
@@ -253,19 +260,23 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
             containerColor = ObsidianVoid,
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
-                CenterAlignedTopAppBar(
-                    title = {
-                        Text(
-                            text = "A.T.H.E.N.S.",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = HolographicCyan
+                // The Orb dashboard already carries the ATHENS brand lockup below the orb.
+                // Keep the shared app bar on Chat, Settings, and Audit/Diagnostics only.
+                if (currentDestination?.hasRoute(DashboardRoute::class) != true) {
+                    CenterAlignedTopAppBar(
+                        title = {
+                            Text(
+                                text = "A.T.H.E.N.S.",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = SovereignAmber
+                            )
+                        },
+                        colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                            containerColor = ObsidianVoid,
+                            titleContentColor = SovereignAmber
                         )
-                    },
-                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                        containerColor = DeepNavySurface,
-                        titleContentColor = HolographicCyan
                     )
-                )
+                }
             },
             bottomBar = {
                 if (!useRail) {
@@ -286,9 +297,9 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                                 },
                                 label = { Text(stringResource(item.labelRes)) },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = HolographicCyan,
-                                    selectedTextColor = HolographicCyan,
-                                    indicatorColor = HolographicCyan.copy(alpha = 0.16f),
+                                    selectedIconColor = SovereignAmber,
+                                    selectedTextColor = SovereignAmber,
+                                    indicatorColor = Color(0x603A3124),
                                     unselectedIconColor = TextSecondary,
                                     unselectedTextColor = TextSecondary
                                 ),
@@ -340,33 +351,11 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                         DashboardScreen(
                             telemetry = telemetry,
                             settings = settings,
-                            localEngineState = localEngineState,
                             voiceState = voiceState,
-                            permissionSnapshot = permissionSnapshot,
-                            connectionTestState = connectionTestState,
-                            onRefreshTelemetry = viewModel::refreshTelemetry,
-                            onSelectRoutingPolicy = viewModel::setRoutingPolicy,
-                            onSelectWitLevel = viewModel::setWitLevel,
-                            onTestGemini = viewModel::testGeminiConnection,
-                            onRunDiagnosticInConsole = { prompt ->
-                                navigateTo(ChatRoute)
-                                viewModel.sendPrompt(prompt)
-                            },
-                            onNavigateToModels = { navigateTo(ModelsRoute) },
-                            onRequestMicPermission = {
-                                pendingMicStartVoice = false
-                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            },
-                            onRequestOverlayPermission = {
-                                pendingOverlayShowHud = false
-                                overlaySettingsLauncher.launch(PermissionHelper.createOverlaySettingsIntent(context))
-                            },
-                            onRequestNotificationPermission = { requestNotificationIfNeeded() },
-                            onToggleAmbientService = { toggleAmbientServiceAction() },
-                            onToggleFloatingHud = { toggleFloatingHudAction() },
-                            onToggleVoiceAutoSpeak = viewModel::setVoiceAutoSpeak,
-                            onToggleHandsFreeBargeIn = viewModel::setHandsFreeBargeIn,
-                            onSelectVoiceLanguage = viewModel::setVoiceLanguageTag
+                            latencyMs = latestGeminiLatencyMs,
+                            onOrbClick = { triggerVoiceMicWithPermission() },
+                            onToggleAmbientService = ::toggleAmbientServiceAction,
+                            onToggleFloatingHud = ::toggleFloatingHudAction
                         )
                     }
                     composable<ChatRoute> {
@@ -391,6 +380,25 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             downloadProgress = downloadProgress,
                             ammsFeedback = ammsFeedback,
                             connectionTestState = connectionTestState,
+                            voiceState = voiceState,
+                            permissionSnapshot = permissionSnapshot,
+                            telemetryOnline = telemetry.isOnline,
+                            onSelectRoutingPolicy = viewModel::setRoutingPolicy,
+                            onSelectWitLevel = viewModel::setWitLevel,
+                            onRequestMicPermission = {
+                                pendingMicStartVoice = false
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            onRequestOverlayPermission = {
+                                pendingOverlayShowHud = false
+                                overlaySettingsLauncher.launch(PermissionHelper.createOverlaySettingsIntent(context))
+                            },
+                            onRequestNotificationPermission = { requestNotificationIfNeeded() },
+                            onToggleAmbientService = ::toggleAmbientServiceAction,
+                            onToggleFloatingHud = ::toggleFloatingHudAction,
+                            onToggleVoiceAutoSpeak = viewModel::setVoiceAutoSpeak,
+                            onToggleHandsFreeBargeIn = viewModel::setHandsFreeBargeIn,
+                            onSelectVoiceLanguage = viewModel::setVoiceLanguageTag,
                             onSelectGeminiModel = viewModel::setGeminiModelId,
                             onSaveApiKey = viewModel::saveCustomGeminiApiKey,
                             onTestGeminiConnection = viewModel::testGeminiConnection,
