@@ -37,6 +37,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -92,6 +93,7 @@ fun ModelsScreen(
     connectionTestState: ConnectionTestState,
     voiceState: VoiceCortexState,
     permissionSnapshot: PermissionSnapshot,
+    telemetryOnline: Boolean,
     onSelectRoutingPolicy: (RoutingPolicy) -> Unit,
     onSelectWitLevel: (BritishWitLevel) -> Unit,
     onRequestMicPermission: () -> Unit,
@@ -448,7 +450,7 @@ fun ModelsScreen(
             item {
                 HybridRouterSettingsCard(
                     settings = settings,
-                    telemetryOnline = settings.hasValidGeminiKey,
+                    telemetryOnline = telemetryOnline,
                     localEngineState = localEngineState,
                     onSelectRoutingPolicy = onSelectRoutingPolicy,
                     onSelectWitLevel = onSelectWitLevel
@@ -740,9 +742,13 @@ private fun HybridRouterSettingsCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text("CLOUD GEMINI REST", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                 Text(
-                    if (!telemetryOnline) "API key missing" else "${settings.geminiModelId} • Key ready",
+                    when {
+                        !settings.hasValidGeminiKey -> "Missing API key"
+                        !telemetryOnline -> "Offline • API key saved"
+                        else -> "${settings.geminiModelId} • Key ready"
+                    },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (telemetryOnline) EmeraldNominal else SovereignAmber
+                    color = if (telemetryOnline && settings.hasValidGeminiKey) EmeraldNominal else SovereignAmber
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
