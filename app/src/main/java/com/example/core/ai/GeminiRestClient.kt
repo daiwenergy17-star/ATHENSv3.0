@@ -353,7 +353,7 @@ class GeminiRestClient(
     companion object {
         private const val TAG = "GeminiRestClient"
         const val DEFAULT_MODEL_ID = "gemini-3.5-flash-lite"
-        const val MAX_OUTPUT_TOKENS = 8192
+        const val MAX_OUTPUT_TOKENS = 65536
         val RETRY_503_DELAYS_MS = longArrayOf(1200L, 2000L)
     }
 }
