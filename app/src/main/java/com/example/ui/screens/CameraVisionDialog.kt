@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -118,7 +119,7 @@ fun CameraVisionDialog(
                                                 cameraError = error.localizedMessage ?: "CameraX preview failed"
                                                 onAuditEvent("camera_preview", false, 0L, cameraError.orEmpty())
                                             }
-                                        }, viewContext.mainExecutor)
+                                        }, ContextCompat.getMainExecutor(viewContext))
                                     }.onFailure { error ->
                                         cameraError = error.localizedMessage ?: "CameraX listener failed"
                                         onAuditEvent("camera_preview", false, 0L, cameraError.orEmpty())
@@ -151,7 +152,7 @@ fun CameraVisionDialog(
                                 val options = ImageCapture.OutputFileOptions.Builder(outputFile).build()
                                 capture.takePicture(
                                     options,
-                                    context.mainExecutor,
+                                    ContextCompat.getMainExecutor(context),
                                     object : ImageCapture.OnImageSavedCallback {
                                         override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                                             val elapsed = (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
