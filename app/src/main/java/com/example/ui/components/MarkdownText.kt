@@ -463,6 +463,7 @@ object MarkdownSanitizer {
     private val strayMarkdownCharsRegex = Regex("[*`#]")
     private val multiBlankLinesRegex = Regex("\\n{3,}")
     private val multiSpaceRegex = Regex("\\s+")
+    private val emojiAndSymbolRegex = Regex("[\\p{So}\\p{Sk}\\p{Sm}\\uFE0F\\u200D]")
 
     fun stripForDisplay(markdown: String): String {
         return markdown
@@ -497,6 +498,7 @@ object MarkdownSanitizer {
             .replace("__", "")
             .replace(strayMarkdownCharsRegex, "")
             .replace("•", " ")
+            .replace(emojiAndSymbolRegex, " ")
             .replace(multiSpaceRegex, " ")
             .trim()
     }
