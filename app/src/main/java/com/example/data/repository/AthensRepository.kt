@@ -9,8 +9,14 @@ import com.example.core.ai.LocalInferenceEngine
 import com.example.core.ai.ModelDownloadProgress
 import com.example.core.ai.ModelImportProgress
 import com.example.core.ai.RouterStreamEvent
+import com.example.core.bridge.HttpWebhookBridge
+import com.example.core.bridge.SshExecutionResult
+import com.example.core.bridge.TermuxSshBridge
+import com.example.core.bridge.WebhookResult
 import com.example.core.memory.MemoryIngestResult
 import com.example.core.memory.TotalRecallMemoryManager
+import com.example.core.protocol.ProtocolEngine
+import com.example.core.protocol.ProtocolExecutionReport
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.telemetry.DeviceTelemetrySnapshot
 import com.example.core.vision.SensoryCortexManager
@@ -21,6 +27,7 @@ import com.example.data.local.BritishWitLevel
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.LocalModelEntity
 import com.example.data.local.MemoryEntryEntity
+import com.example.data.local.ProtocolEntity
 import com.example.data.local.RoutingPolicy
 import com.example.data.local.SovereignPreferences
 import com.example.data.local.SovereignSettings
@@ -38,7 +45,10 @@ class AthensRepository(
     private val localInferenceEngine: LocalInferenceEngine,
     private val geminiRestClient: GeminiRestClient,
     private val totalRecallMemoryManager: TotalRecallMemoryManager,
-    private val sensoryCortexManager: SensoryCortexManager? = null
+    private val sensoryCortexManager: SensoryCortexManager? = null,
+    private val protocolEngine: ProtocolEngine? = null,
+    private val httpWebhookBridge: HttpWebhookBridge? = null,
+    private val termuxSshBridge: TermuxSshBridge? = null
 ) {
     val settingsFlow: Flow<SovereignSettings> = preferences.settingsFlow
     val chatMessagesFlow: Flow<List<ChatMessageEntity>> = database.chatDao().observeMessages()
@@ -46,6 +56,12 @@ class AthensRepository(
     val auditLogsFlow: Flow<List<AuditLogEntity>> = database.auditLogDao().observeAuditLogs()
     val recentMemoriesFlow: Flow<List<MemoryEntryEntity>> = totalRecallMemoryManager.recentMemoriesFlow
     val memoryCountFlow: Flow<Int> = totalRecallMemoryManager.memoryCountFlow
+    val protocolsFlow: Flow<List<ProtocolEntity>> = database.protocolDao().observeProtocols()
+    val pinnedProtocolsFlow: Flow<List<ProtocolEntity>> = database.protocolDao().observePinnedProtocols()
+    val activeProtocolId: StateFlow<String?> = protocolEngine?.activeProtocolId
+        ?: MutableStateFlow<String?>(null).asStateFlow()
+    val lastProtocolReport: StateFlow<ProtocolExecutionReport?> = protocolEngine?.lastReport
+        ?: MutableStateFlow<ProtocolExecutionReport?>(null).asStateFlow()
     val sensorySnapshot: StateFlow<SensoryCortexSnapshot> = sensoryCortexManager?.snapshot
         ?: MutableStateFlow(SensoryCortexSnapshot()).asStateFlow()
     val localEngineState: StateFlow<LocalEngineState> = localInferenceEngine.state
@@ -54,6 +70,7 @@ class AthensRepository(
 
     suspend fun initializeDefaults() {
         ammsModelManager.ensureSeedCatalog(AthensDatabase.defaultCatalogModels)
+        database.protocolDao().insertIfAbsent(AthensDatabase.defaultProtocols)
     }
 
     fun captureTelemetry(): DeviceTelemetrySnapshot = telemetryCollector.capture()
@@ -151,6 +168,46 @@ class AthensRepository(
     suspend fun unloadModel() = ammsModelManager.unloadActiveModel()
 
     suspend fun deleteLocalModel(modelId: String) = ammsModelManager.deleteLocalFile(modelId)
+
+    suspend fun runProtocol(idOrName: String): Result<ProtocolExecutionReport> {
+        val engine = protocolEngine
+            ?: return Result.failure(IllegalStateException("ProtocolEngine not initialized"))
+        return engine.executeProtocolByNameOrId(idOrName)
+    }
+
+    suspend fun saveProtocol(protocol: ProtocolEntity) {
+        database.protocolDao().upsertProtocol(protocol)
+    }
+
+    suspend fun deleteProtocol(id: String) {
+        database.protocolDao().deleteProtocol(id)
+    }
+
+    suspend fun setWebhookBridgeConfig(baseUrl: String, bearerToken: String) {
+        preferences.setWebhookBridgeConfig(baseUrl, bearerToken)
+    }
+
+    suspend fun setSshBridgeConfig(
+        host: String,
+        port: Int,
+        username: String,
+        password: String,
+        privateKey: String = ""
+    ) {
+        preferences.setSshBridgeConfig(host, port, username, password, privateKey)
+    }
+
+    suspend fun testWebhookBridge(url: String, method: String = "GET", bodyJson: String = ""): WebhookResult {
+        val bridge = httpWebhookBridge
+            ?: return WebhookResult(false, 0, url, method, "", 1L, "HttpWebhookBridge unavailable")
+        return bridge.executeRequest(url = url, method = method, bodyJson = bodyJson)
+    }
+
+    suspend fun testSshBridge(command: String): SshExecutionResult {
+        val bridge = termuxSshBridge
+            ?: return SshExecutionResult(false, "", 0, "", command, -1, "", "", 1L, "TermuxSshBridge unavailable")
+        return bridge.executeCommand(command = command)
+    }
 
     suspend fun clearAuditLogs() = database.auditLogDao().clearLogs()
 }

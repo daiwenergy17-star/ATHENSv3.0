@@ -129,3 +129,27 @@ interface MemoryDao {
     @Query("DELETE FROM memory_entries")
     suspend fun clearAllMemories()
 }
+
+@Dao
+interface ProtocolDao {
+    @Query("SELECT * FROM protocols ORDER BY isPinned DESC, isBuiltIn DESC, createdAt ASC")
+    fun observeProtocols(): Flow<List<ProtocolEntity>>
+
+    @Query("SELECT * FROM protocols WHERE isPinned = 1 ORDER BY isBuiltIn DESC, createdAt ASC")
+    fun observePinnedProtocols(): Flow<List<ProtocolEntity>>
+
+    @Query("SELECT * FROM protocols ORDER BY isPinned DESC, createdAt ASC")
+    suspend fun getAllProtocols(): List<ProtocolEntity>
+
+    @Query("SELECT * FROM protocols WHERE id = :id LIMIT 1")
+    suspend fun getProtocolById(id: String): ProtocolEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(protocols: List<ProtocolEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProtocol(protocol: ProtocolEntity)
+
+    @Query("DELETE FROM protocols WHERE id = :id")
+    suspend fun deleteProtocol(id: String)
+}

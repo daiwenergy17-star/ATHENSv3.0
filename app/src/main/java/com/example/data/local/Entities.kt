@@ -97,3 +97,23 @@ data class ContextLinkEntity(
     val weight: Float = 1.0f,
     val createdAt: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "protocols",
+    indices = [Index(value = ["isPinned"])]
+)
+data class ProtocolEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val aliases: String = "",
+    val description: String = "",
+    val stepsJson: String,
+    val runConcurrently: Boolean = false,
+    val speakSummary: Boolean = true,
+    val iconKey: String = "bolt",
+    val isPinned: Boolean = true,
+    val isBuiltIn: Boolean = false,
+    val lastExecutedAt: Long = 0L,
+    val lastResultSummary: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)

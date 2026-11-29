@@ -3,14 +3,20 @@ package com.example.core.tools
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import com.example.core.bridge.HttpWebhookBridge
+import com.example.core.bridge.TermuxSshBridge
 import com.example.core.media.MediaPipelineManager
 import com.example.core.media.YouTubeMusicLauncher
 import com.example.core.memory.MemoryIngestResult
 import com.example.core.memory.TotalRecallMemoryManager
+import com.example.core.protocol.ProtocolEngine
+import com.example.core.protocol.ProtocolJsonCodec
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.LocalModelDao
+import com.example.data.local.ProtocolDao
+import com.example.data.local.ProtocolEntity
 import com.example.data.local.SovereignPreferences
 import com.google.ai.edge.litertlm.Tool
 import com.google.ai.edge.litertlm.ToolParam
@@ -51,7 +57,11 @@ class SovereignToolRegistry(
     private val preferences: SovereignPreferences,
     private val memoryManager: TotalRecallMemoryManager? = null,
     private val context: Context? = null,
-    private val mediaPipelineManager: MediaPipelineManager? = null
+    private val mediaPipelineManager: MediaPipelineManager? = null,
+    private val protocolEngine: ProtocolEngine? = null,
+    private val protocolDao: ProtocolDao? = null,
+    private val httpWebhookBridge: HttpWebhookBridge? = null,
+    private val termuxSshBridge: TermuxSshBridge? = null
 ) {
     fun geminiToolDeclarations(): JsonArray = buildJsonArray {
         add(buildJsonObject {
@@ -208,6 +218,134 @@ class SovereignToolRegistry(
                         }
                     }
                 })
+                add(buildJsonObject {
+                    put("name", "list_protocols")
+                    put(
+                        "description",
+                        "List all saved ATHENS macro Protocols including their names, aliases, execution mode, and step counts."
+                    )
+                })
+                add(buildJsonObject {
+                    put("name", "run_protocol")
+                    put(
+                        "description",
+                        "Execute an ATHENS macro Protocol (multi-step routine such as Morning Briefing, Focus Vibes, System Sweep, or custom user macros) immediately."
+                    )
+                    putJsonObject("parameters") {
+                        put("type", "OBJECT")
+                        putJsonObject("properties") {
+                            putJsonObject("protocol_name") {
+                                put("type", "STRING")
+                                put("description", "Protocol ID, exact name, or Thai/English alias (e.g. 'Morning Briefing', 'สรุปเช้า', 'Focus Vibes').")
+                            }
+                        }
+                        putJsonArray("required") {
+                            add(kotlinx.serialization.json.JsonPrimitive("protocol_name"))
+                        }
+                    }
+                })
+                add(buildJsonObject {
+                    put("name", "create_protocol")
+                    put(
+                        "description",
+                        "Create and save a reusable multi-step ATHENS macro Protocol in Room database."
+                    )
+                    putJsonObject("parameters") {
+                        put("type", "OBJECT")
+                        putJsonObject("properties") {
+                            putJsonObject("name") {
+                                put("type", "STRING")
+                                put("description", "Human-friendly Protocol name.")
+                            }
+                            putJsonObject("description") {
+                                put("type", "STRING")
+                                put("description", "Short description of what this macro automates.")
+                            }
+                            putJsonObject("steps_json") {
+                                put("type", "STRING")
+                                put("description", "JSON array of ProtocolStep objects with fields like type (TELEMETRY, DATETIME, RECALL_DIGEST, MODEL_STATUS, YOUTUBE_MUSIC, HTTP_WEBHOOK, SSH_COMMAND, SPEAK_SUMMARY), label, queryOrTopic, url, httpMethod, bodyJson, sshCommand.")
+                            }
+                            putJsonObject("run_concurrently") {
+                                put("type", "BOOLEAN")
+                                put("description", "True to run independent steps in parallel; false for sequential execution.")
+                            }
+                            putJsonObject("speak_summary") {
+                                put("type", "BOOLEAN")
+                                put("description", "True to speak the aggregated result summary via TTS.")
+                            }
+                        }
+                        putJsonArray("required") {
+                            add(kotlinx.serialization.json.JsonPrimitive("name"))
+                            add(kotlinx.serialization.json.JsonPrimitive("steps_json"))
+                        }
+                    }
+                })
+                add(buildJsonObject {
+                    put("name", "http_webhook_request")
+                    put(
+                        "description",
+                        "Send a real HTTP/Webhook request (GET, POST, PUT, PATCH, DELETE) to Smart Home / Home Assistant / IoT devices or a local Termux HTTP server."
+                    )
+                    putJsonObject("parameters") {
+                        put("type", "OBJECT")
+                        putJsonObject("properties") {
+                            putJsonObject("url") {
+                                put("type", "STRING")
+                                put("description", "Full http/https URL or relative endpoint path if a default Webhook Base URL is configured.")
+                            }
+                            putJsonObject("method") {
+                                put("type", "STRING")
+                                put("description", "HTTP method: GET, POST, PUT, PATCH, or DELETE (defaults to POST).")
+                            }
+                            putJsonObject("body_json") {
+                                put("type", "STRING")
+                                put("description", "Optional JSON request body string.")
+                            }
+                            putJsonObject("headers_json") {
+                                put("type", "STRING")
+                                put("description", "Optional JSON object string of custom HTTP headers.")
+                            }
+                        }
+                        putJsonArray("required") {
+                            add(kotlinx.serialization.json.JsonPrimitive("url"))
+                        }
+                    }
+                })
+                add(buildJsonObject {
+                    put("name", "execute_ssh_command")
+                    put(
+                        "description",
+                        "Execute a shell command over SSH against Termux (e.g. 127.0.0.1:8022), a local workstation, or a remote Linux server."
+                    )
+                    putJsonObject("parameters") {
+                        put("type", "OBJECT")
+                        putJsonObject("properties") {
+                            putJsonObject("command") {
+                                put("type", "STRING")
+                                put("description", "Shell command to execute remotely or in Termux.")
+                            }
+                            putJsonObject("host") {
+                                put("type", "STRING")
+                                put("description", "Optional SSH host/IP; empty falls back to saved Bridge SSH Host.")
+                            }
+                            putJsonObject("port") {
+                                put("type", "INTEGER")
+                                put("description", "Optional SSH port (e.g. 8022 for Termux, 22 for Linux); 0 uses saved Bridge port.")
+                            }
+                            putJsonObject("username") {
+                                put("type", "STRING")
+                                put("description", "Optional SSH username; empty uses saved Bridge username.")
+                            }
+                            putJsonObject("password") {
+                                put("type", "STRING")
+                                put("description", "Optional SSH password; empty uses saved Bridge credentials.")
+                            }
+                        }
+                        putJsonArray("required") {
+                            add(kotlinx.serialization.json.JsonPrimitive("command"))
+                        }
+                    }
+                })
             }
         })
     }
@@ -249,6 +387,34 @@ class SovereignToolRegistry(
                     val topic = args["topic"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     val limit = args["limit"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.coerceIn(1, 12) ?: 8
                     handleSummarizeRecentContext(topic, limit)
+                }
+                "list_protocols" -> handleListProtocols()
+                "run_protocol" -> {
+                    val nameOrId = args["protocol_name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    handleRunProtocol(nameOrId)
+                }
+                "create_protocol" -> {
+                    val name = args["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val desc = args["description"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val stepsJson = args["steps_json"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val concurrent = args["run_concurrently"]?.jsonPrimitive?.booleanOrNull ?: false
+                    val speak = args["speak_summary"]?.jsonPrimitive?.booleanOrNull ?: true
+                    handleCreateProtocol(name, desc, stepsJson, concurrent, speak)
+                }
+                "http_webhook_request" -> {
+                    val url = args["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val method = args["method"]?.jsonPrimitive?.contentOrNull ?: "POST"
+                    val bodyJson = args["body_json"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val headersJson = args["headers_json"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    handleHttpWebhook(url, method, bodyJson, headersJson)
+                }
+                "execute_ssh_command" -> {
+                    val cmd = args["command"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val host = args["host"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val port = args["port"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+                    val user = args["username"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val pass = args["password"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    handleSshCommand(cmd, host, port, user, pass)
                 }
                 else -> {
                     success = false
@@ -354,6 +520,39 @@ class SovereignToolRegistry(
             topic: String
         ): String = executeSync("summarize_recent_context", """{"topic":"$topic"}""") {
             handleSummarizeRecentContext(topic, 8)
+        }
+
+        @Tool(description = "List all saved ATHENS macro protocols.")
+        fun list_protocols(): String = executeSync("list_protocols", "{}") {
+            handleListProtocols()
+        }
+
+        @Tool(description = "Run a saved ATHENS macro protocol by name, ID, or alias.")
+        fun run_protocol(
+            @ToolParam(description = "Protocol name, ID, or alias (e.g. Morning Briefing, สรุปเช้า).")
+            protocol_name: String
+        ): String = executeSync("run_protocol", """{"protocol_name":"$protocol_name"}""") {
+            handleRunProtocol(protocol_name)
+        }
+
+        @Tool(description = "Send an HTTP or Webhook request to Smart Home, IoT, or Termux local HTTP server.")
+        fun http_webhook_request(
+            @ToolParam(description = "Full HTTP/HTTPS URL or relative path.")
+            url: String,
+            @ToolParam(description = "HTTP method such as GET or POST.")
+            method: String,
+            @ToolParam(description = "Optional JSON payload string.")
+            body_json: String
+        ): String = executeSync("http_webhook_request", """{"url":"$url","method":"$method"}""") {
+            handleHttpWebhook(url, method, body_json, "")
+        }
+
+        @Tool(description = "Execute a shell command over SSH against Termux or a remote Linux node.")
+        fun execute_ssh_command(
+            @ToolParam(description = "Shell command to run.")
+            command: String
+        ): String = executeSync("execute_ssh_command", """{"command":"$command"}""") {
+            handleSshCommand(command, "", 0, "", "")
         }
 
         private fun executeSync(
@@ -602,6 +801,156 @@ class SovereignToolRegistry(
             put("count", items.size)
             put("modalities", modalities.joinToString(","))
             put("entries", arr)
+        }.toString()
+    }
+
+    private suspend fun handleListProtocols(): String {
+        val dao = protocolDao ?: return """{"error":"Protocol DAO not initialized"}"""
+        val protocols = dao.getAllProtocols()
+        val arr = buildJsonArray {
+            protocols.forEach { p ->
+                val steps = ProtocolJsonCodec.decodeSteps(p.stepsJson)
+                add(buildJsonObject {
+                    put("id", p.id)
+                    put("name", p.name)
+                    put("aliases", p.aliases)
+                    put("description", p.description)
+                    put("stepCount", steps.size)
+                    put("runConcurrently", p.runConcurrently)
+                    put("isPinned", p.isPinned)
+                })
+            }
+        }
+        return buildJsonObject {
+            put("count", protocols.size)
+            put("protocols", arr)
+        }.toString()
+    }
+
+    private suspend fun handleRunProtocol(nameOrId: String): String {
+        val engine = protocolEngine ?: return """{"error":"ProtocolEngine not initialized"}"""
+        return engine.executeProtocolByNameOrId(nameOrId).fold(
+            onSuccess = { report ->
+                val stepsArr = buildJsonArray {
+                    report.stepResults.forEach { sr ->
+                        add(buildJsonObject {
+                            put("step", sr.stepType.name)
+                            put("label", sr.label)
+                            put("success", sr.success)
+                            put("summary", sr.summary)
+                            put("durationMs", sr.durationMs)
+                        })
+                    }
+                }
+                buildJsonObject {
+                    put("protocolId", report.protocolId)
+                    put("protocolName", report.protocolName)
+                    put("success", report.success)
+                    put("concurrentMode", report.concurrentMode)
+                    put("spokenViaTts", report.spokenViaTts)
+                    put("spokenSummary", report.spokenSummary)
+                    put("totalDurationMs", report.totalDurationMs)
+                    put("steps", stepsArr)
+                }.toString()
+            },
+            onFailure = { err ->
+                buildJsonObject {
+                    put("success", false)
+                    put("error", err.localizedMessage ?: "Failed to run protocol")
+                }.toString()
+            }
+        )
+    }
+
+    private suspend fun handleCreateProtocol(
+        name: String,
+        description: String,
+        stepsJson: String,
+        runConcurrently: Boolean,
+        speakSummary: Boolean
+    ): String {
+        val dao = protocolDao ?: return """{"error":"Protocol DAO not initialized"}"""
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) {
+            return """{"created":false,"error":"Protocol name cannot be blank."}"""
+        }
+        val parsedSteps = ProtocolJsonCodec.decodeSteps(stepsJson)
+        if (parsedSteps.isEmpty()) {
+            return """{"created":false,"error":"Valid non-empty steps_json array is required."}"""
+        }
+        val slug = cleanName.lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9]+"), "_")
+            .trim('_')
+            .ifBlank { "macro_${System.currentTimeMillis()}" }
+        val entity = ProtocolEntity(
+            id = "proto_$slug",
+            name = cleanName,
+            aliases = cleanName.lowercase(Locale.ROOT),
+            description = description.ifBlank { "Custom macro (${parsedSteps.size} steps)" },
+            stepsJson = ProtocolJsonCodec.encodeSteps(parsedSteps),
+            runConcurrently = runConcurrently,
+            speakSummary = speakSummary,
+            isPinned = true,
+            isBuiltIn = false
+        )
+        dao.upsertProtocol(entity)
+        return buildJsonObject {
+            put("created", true)
+            put("id", entity.id)
+            put("name", entity.name)
+            put("stepCount", parsedSteps.size)
+        }.toString()
+    }
+
+    private suspend fun handleHttpWebhook(
+        url: String,
+        method: String,
+        bodyJson: String,
+        headersJson: String
+    ): String {
+        val bridge = httpWebhookBridge ?: return """{"error":"HttpWebhookBridge not initialized"}"""
+        val res = bridge.executeRequest(
+            url = url,
+            method = method,
+            bodyJson = bodyJson,
+            headersJson = headersJson
+        )
+        return buildJsonObject {
+            put("success", res.success)
+            put("statusCode", res.statusCode)
+            put("url", res.url)
+            put("method", res.method)
+            put("responseBody", res.responseBody.take(1000))
+            put("durationMs", res.durationMs)
+            if (res.errorMessage.isNotBlank()) put("error", res.errorMessage)
+        }.toString()
+    }
+
+    private suspend fun handleSshCommand(
+        command: String,
+        host: String,
+        port: Int,
+        username: String,
+        password: String
+    ): String {
+        val bridge = termuxSshBridge ?: return """{"error":"TermuxSshBridge not initialized"}"""
+        val res = bridge.executeCommand(
+            command = command,
+            host = host,
+            port = port,
+            username = username,
+            password = password
+        )
+        return buildJsonObject {
+            put("success", res.success)
+            put("host", res.host)
+            put("port", res.port)
+            put("username", res.username)
+            put("exitStatus", res.exitStatus)
+            put("stdout", res.stdout.take(1500))
+            put("stderr", res.stderr.take(600))
+            put("durationMs", res.durationMs)
+            if (res.errorMessage.isNotBlank()) put("error", res.errorMessage)
         }.toString()
     }
 

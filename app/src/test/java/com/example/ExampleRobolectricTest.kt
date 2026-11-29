@@ -507,6 +507,168 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `room migration 2 to 3 preserves v2 rows and enables protocols table`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "athens_migration_2_3_test_${System.currentTimeMillis()}.db"
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+        if (dbFile.exists()) dbFile.delete()
+
+        val v2Sqlite = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        v2Sqlite.execSQL("CREATE TABLE IF NOT EXISTS `chat_messages` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `role` TEXT NOT NULL, `content` TEXT NOT NULL, `engineSource` TEXT NOT NULL, `toolCallsJson` TEXT NOT NULL, `latencyMs` INTEGER NOT NULL, `timestamp` INTEGER NOT NULL)")
+        v2Sqlite.execSQL("CREATE TABLE IF NOT EXISTS `local_models` (`id` TEXT NOT NULL PRIMARY KEY, `name` TEXT NOT NULL, `description` TEXT NOT NULL, `downloadUrl` TEXT NOT NULL, `filePath` TEXT NOT NULL, `fileSizeBytes` INTEGER NOT NULL, `expectedSha256` TEXT NOT NULL, `actualSha256` TEXT NOT NULL, `backend` TEXT NOT NULL, `status` TEXT NOT NULL, `isActive` INTEGER NOT NULL, `errorMessage` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL)")
+        v2Sqlite.execSQL("CREATE TABLE IF NOT EXISTS `audit_logs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `category` TEXT NOT NULL, `actionName` TEXT NOT NULL, `inputPayload` TEXT NOT NULL, `outputPayload` TEXT NOT NULL, `success` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `timestamp` INTEGER NOT NULL)")
+        v2Sqlite.execSQL("CREATE TABLE IF NOT EXISTS `memory_entries` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `content` TEXT NOT NULL, `sourceType` TEXT NOT NULL, `sourcePackage` TEXT NOT NULL, `sourceAppLabel` TEXT NOT NULL, `tags` TEXT NOT NULL, `importance` INTEGER NOT NULL, `contentHash` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)")
+        v2Sqlite.execSQL("CREATE TABLE IF NOT EXISTS `context_links` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `fromMemoryId` INTEGER NOT NULL, `toMemoryId` INTEGER NOT NULL, `relationType` TEXT NOT NULL, `weight` REAL NOT NULL, `createdAt` INTEGER NOT NULL, FOREIGN KEY(`fromMemoryId`) REFERENCES `memory_entries`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(`toMemoryId`) REFERENCES `memory_entries`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+        v2Sqlite.execSQL("INSERT INTO `memory_entries` (`title`, `content`, `sourceType`, `sourcePackage`, `sourceAppLabel`, `tags`, `importance`, `contentHash`, `createdAt`, `updatedAt`) VALUES ('v2 Note', 'Existing v2 memory intact', 'MANUAL', 'com.example', 'ATHENS', 'test', 2, 'hash123', 1700000000000, 1700000000000)")
+        v2Sqlite.version = 2
+        v2Sqlite.close()
+
+        val migratedDb = Room.databaseBuilder(context, AthensDatabase::class.java, dbName)
+            .addMigrations(AthensDatabase.MIGRATION_1_2, AthensDatabase.MIGRATION_2_3)
+            .addCallback(AthensDatabase.TOTAL_RECALL_CALLBACK)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val memories = migratedDb.memoryDao().getRecentMemories(5)
+            assertEquals(1, memories.size)
+            assertEquals("Existing v2 memory intact", memories.first().content)
+
+            migratedDb.protocolDao().insertIfAbsent(AthensDatabase.defaultProtocols)
+            val protocols = migratedDb.protocolDao().getAllProtocols()
+            assertEquals(3, protocols.size)
+            assertTrue(protocols.any { it.id == "morning_briefing" })
+        } finally {
+            migratedDb.close()
+            dbFile.delete()
+        }
+    }
+
+    @Test
+    fun `protocol engine executes parallel macro with live loopback webhook, safe ssh handling, and tts summary`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val telemetry = DeviceTelemetryCollector(context)
+        val prefs = SovereignPreferences(context)
+        val memoryManager = TotalRecallMemoryManager(
+            memoryDao = db.memoryDao(),
+            auditLogDao = db.auditLogDao(),
+            selfPackageName = context.packageName
+        )
+        val mediaPipelineManager = MediaPipelineManager(
+            context = context,
+            auditLogDao = db.auditLogDao(),
+            memoryManager = memoryManager
+        )
+        val webhookBridge = com.example.core.bridge.HttpWebhookBridge(prefs, db.auditLogDao())
+        val sshBridge = com.example.core.bridge.TermuxSshBridge(prefs, db.auditLogDao())
+
+        val spokenCollector = mutableListOf<String>()
+        val protocolEngine = com.example.core.protocol.ProtocolEngine(
+            context = context,
+            protocolDao = db.protocolDao(),
+            auditLogDao = db.auditLogDao(),
+            telemetryCollector = telemetry,
+            localModelDao = db.localModelDao(),
+            preferences = prefs,
+            memoryManager = memoryManager,
+            mediaPipelineManager = mediaPipelineManager,
+            httpWebhookBridge = webhookBridge,
+            termuxSshBridge = sshBridge,
+            onSpeakSummary = { text -> spokenCollector.add(text) }
+        )
+
+        db.protocolDao().insertIfAbsent(AthensDatabase.defaultProtocols)
+
+        // Spin up real ephemeral JDK loopback HTTP server to verify HttpWebhookBridge end-to-end
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/iot/light") { exchange ->
+            val payload = """{"status":"ok","light":"on"}""".toByteArray()
+            exchange.sendResponseHeaders(200, payload.size.toLong())
+            exchange.responseBody.use { it.write(payload) }
+        }
+        server.start()
+        val webhookUrl = "http://127.0.0.1:${server.address.port}/iot/light"
+
+        try {
+            val registry = SovereignToolRegistry(
+                telemetryCollector = telemetry,
+                auditLogDao = db.auditLogDao(),
+                localModelDao = db.localModelDao(),
+                preferences = prefs,
+                memoryManager = memoryManager,
+                mediaPipelineManager = mediaPipelineManager,
+                context = context,
+                protocolEngine = protocolEngine,
+                protocolDao = db.protocolDao(),
+                httpWebhookBridge = webhookBridge,
+                termuxSshBridge = sshBridge
+            )
+
+            val decls = registry.geminiToolDeclarations().toString()
+            assertTrue(decls.contains("run_protocol"))
+            assertTrue(decls.contains("http_webhook_request"))
+            assertTrue(decls.contains("execute_ssh_command"))
+
+            // Create and execute a custom macro combining Telemetry + HTTP Webhook + YouTube Music + TTS
+            val stepsJson = com.example.core.protocol.ProtocolJsonCodec.encodeSteps(
+                listOf(
+                    com.example.core.protocol.ProtocolStep(type = com.example.core.protocol.ProtocolActionType.TELEMETRY),
+                    com.example.core.protocol.ProtocolStep(
+                        type = com.example.core.protocol.ProtocolActionType.HTTP_WEBHOOK,
+                        url = webhookUrl,
+                        httpMethod = "POST",
+                        bodyJson = """{"power":true}"""
+                    ),
+                    com.example.core.protocol.ProtocolStep(
+                        type = com.example.core.protocol.ProtocolActionType.YOUTUBE_MUSIC,
+                        queryOrTopic = "Jazz Lounge",
+                        isPlaylist = false
+                    ),
+                    com.example.core.protocol.ProtocolStep(type = com.example.core.protocol.ProtocolActionType.SPEAK_SUMMARY)
+                )
+            )
+            val createdEvent = registry.executeCloudTool(
+                "create_protocol",
+                buildJsonObject {
+                    put("name", "Evening Studio")
+                    put("description", "Telemetry + IoT light + Jazz + TTS")
+                    put("steps_json", stepsJson)
+                    put("run_concurrently", true)
+                    put("speak_summary", true)
+                }
+            )
+            assertTrue(createdEvent.success)
+            assertTrue(createdEvent.resultJson.contains("\"created\":true"))
+
+            val runEvent = registry.executeCloudTool(
+                "run_protocol",
+                buildJsonObject { put("protocol_name", "ATHENS, เริ่มโปรโตคอล Evening Studio") }
+            )
+            assertTrue(runEvent.success)
+            assertTrue(runEvent.resultJson.contains("\"spokenViaTts\":true"))
+            assertTrue(runEvent.resultJson.contains("HTTP 200"))
+            assertTrue(spokenCollector.isNotEmpty())
+
+            // Verify safe SSH failure handling when unconfigured / unreachable without crashing
+            val sshEvent = registry.executeCloudTool(
+                "execute_ssh_command",
+                buildJsonObject { put("command", "uname -a") }
+            )
+            assertTrue(sshEvent.success)
+            assertTrue(sshEvent.resultJson.contains("\"success\":false"))
+
+            val protocolLogs = db.auditLogDao().observeByCategory("PROTOCOL").first()
+            assertTrue(protocolLogs.isNotEmpty())
+            val bridgeLogs = db.auditLogDao().observeByCategory("BRIDGE").first()
+            assertTrue(bridgeLogs.any { it.actionName == "http_webhook" && it.success })
+            assertTrue(bridgeLogs.any { it.actionName == "ssh_execute" && !it.success })
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun `command center bottom navigation switches tabs`() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("nav_chat").assertIsDisplayed().performClick()
@@ -522,6 +684,8 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("nav_audit").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("audit_filter_all").assertIsDisplayed()
+        composeRule.onNodeWithTag("audit_filter_protocol").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("audit_filter_bridge").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("audit_filter_memory").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("audit_filter_vision").performScrollTo().assertIsDisplayed()
     }

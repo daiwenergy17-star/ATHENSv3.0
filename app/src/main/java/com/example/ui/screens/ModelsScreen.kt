@@ -70,8 +70,10 @@ import com.example.core.ai.AmmsModelManager
 import com.example.core.ai.LocalEngineState
 import com.example.core.ai.ModelDownloadProgress
 import com.example.core.ai.ModelImportProgress
+import com.example.core.protocol.ProtocolStep
 import com.example.data.local.LocalModelEntity
 import com.example.data.local.MemoryEntryEntity
+import com.example.data.local.ProtocolEntity
 import com.example.data.local.SovereignSettings
 import com.example.ui.AmmsFeedback
 import com.example.ui.ConnectionTestState
@@ -124,6 +126,15 @@ fun ModelsScreen(
     onClearMemories: () -> Unit = {},
     onRequestCameraPermission: () -> Unit = {},
     importProgress: ModelImportProgress? = null,
+    protocols: List<ProtocolEntity> = emptyList(),
+    activeProtocolId: String? = null,
+    onRunProtocol: (String) -> Unit = {},
+    onDeleteProtocol: (String) -> Unit = {},
+    onCreateProtocol: (String, String, String, List<ProtocolStep>, Boolean, Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    onSaveWebhookConfig: (String, String) -> Unit = { _, _ -> },
+    onTestWebhook: (String) -> Unit = {},
+    onSaveSshConfig: (String, Int, String, String) -> Unit = { _, _, _, _ -> },
+    onTestSsh: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var apiKeyInput by rememberSaveable(settings.customGeminiApiKey) {
@@ -539,6 +550,21 @@ fun ModelsScreen(
                     recentMemories = recentMemories,
                     onOpenNotificationListenerSettings = onOpenNotificationListenerSettings,
                     onClearMemories = onClearMemories
+                )
+            }
+
+            item {
+                ProtocolAndBridgeStudioCard(
+                    protocols = protocols,
+                    activeProtocolId = activeProtocolId,
+                    settings = settings,
+                    onRunProtocol = onRunProtocol,
+                    onDeleteProtocol = onDeleteProtocol,
+                    onCreateProtocol = onCreateProtocol,
+                    onSaveWebhookConfig = onSaveWebhookConfig,
+                    onTestWebhook = onTestWebhook,
+                    onSaveSshConfig = onSaveSshConfig,
+                    onTestSsh = onTestSsh
                 )
             }
         }

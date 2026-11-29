@@ -210,7 +210,8 @@ fun ChatScreen(
                         item {
                             LivePipelineIndicator(
                                 label = streamState.message,
-                                tools = emptyList()
+                                tools = emptyList(),
+                                onStopGeneration = onStopGeneration
                             )
                         }
                     }
@@ -218,7 +219,8 @@ fun ChatScreen(
                         item {
                             LivePipelineIndicator(
                                 label = "Executing Sovereign Tool: ${streamState.toolName}...",
-                                tools = streamState.toolsSoFar
+                                tools = streamState.toolsSoFar,
+                                onStopGeneration = onStopGeneration
                             )
                         }
                     }
@@ -227,7 +229,8 @@ fun ChatScreen(
                             StreamingAssistantBubble(
                                 engineName = streamState.engine.name,
                                 partialText = streamState.partialText,
-                                toolsUsed = streamState.toolsUsed
+                                toolsUsed = streamState.toolsUsed,
+                                onStopGeneration = onStopGeneration
                             )
                         }
                     }
@@ -347,13 +350,13 @@ fun ChatScreen(
                     onValueChange = { inputText = it },
                     placeholder = {
                         Text(
-                            text = "สั่งงาน ATHENS ได้เลยครับนายท่าน...",
+                            text = if (isBusy) "กำลังประมวลผล... กด Cancel เพื่อยกเลิก" else "สั่งงาน ATHENS ได้เลยครับนายท่าน...",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
+                            color = if (isBusy) SovereignAmber else TextSecondary
                         )
                     },
                     maxLines = 4,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardOptions = KeyboardOptions(imeAction = if (isBusy) ImeAction.None else ImeAction.Send),
                     keyboardActions = KeyboardActions(
                         onSend = {
                             if (inputText.isNotBlank() && !isBusy) {
@@ -451,20 +454,20 @@ fun ChatScreen(
                             .testTag("stop_generation_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Stop,
+                            imageVector = Icons.Default.Close,
                             contentDescription = stringResource(R.string.cd_stop_generation)
                         )
                     }
                 } else {
                     FilledIconButton(
                         onClick = {
-                            if (inputText.isNotBlank()) {
+                            if (inputText.isNotBlank() && !isBusy) {
                                 val toSend = inputText
                                 inputText = ""
                                 onSendPrompt(toSend)
                             }
                         },
-                        enabled = inputText.isNotBlank(),
+                        enabled = inputText.isNotBlank() && !isBusy,
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = HolographicCyan,
                             contentColor = ObsidianVoid
@@ -651,7 +654,8 @@ private fun ChatBubble(message: ChatMessageEntity) {
 @Composable
 private fun LivePipelineIndicator(
     label: String,
-    tools: List<ToolExecutionEvent>
+    tools: List<ToolExecutionEvent>,
+    onStopGeneration: () -> Unit
 ) {
     HolographicCard(
         modifier = Modifier.fillMaxWidth(),
@@ -659,19 +663,32 @@ private fun LivePipelineIndicator(
         accentColor = SovereignAmber
     ) {
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                strokeWidth = 2.dp,
-                color = HolographicCyan
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = HolographicCyan
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = HolographicCyan
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = HolographicCyan
+                )
+            }
+            TextButton(
+                onClick = onStopGeneration,
+                modifier = Modifier.testTag("inline_cancel_generation_button")
+            ) {
+                Text("Cancel", color = CrimsonAlert)
+            }
         }
         if (tools.isNotEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))
@@ -690,25 +707,38 @@ private fun LivePipelineIndicator(
 private fun StreamingAssistantBubble(
     engineName: String,
     partialText: String,
-    toolsUsed: List<ToolExecutionEvent>
+    toolsUsed: List<ToolExecutionEvent>,
+    onStopGeneration: () -> Unit
 ) {
     HolographicCard(
         modifier = Modifier.fillMaxWidth(),
         isHighlighted = true
     ) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "ATHENS • STREAMING",
-                style = MaterialTheme.typography.labelMedium,
-                color = HolographicCyan
-            )
-            StatusPill(
-                label = if (engineName == "LOCAL_LITERT") "LOCAL" else "CLOUD",
-                color = HolographicCyan
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "ATHENS • STREAMING",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = HolographicCyan
+                )
+                StatusPill(
+                    label = if (engineName == "LOCAL_LITERT") "LOCAL" else "CLOUD",
+                    color = HolographicCyan
+                )
+            }
+            TextButton(
+                onClick = onStopGeneration,
+                modifier = Modifier.testTag("inline_cancel_streaming_button")
+            ) {
+                Text("Cancel", color = CrimsonAlert)
+            }
         }
         if (toolsUsed.isNotEmpty()) {
             Spacer(modifier = Modifier.height(6.dp))

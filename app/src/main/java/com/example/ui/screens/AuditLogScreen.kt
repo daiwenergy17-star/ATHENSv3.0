@@ -18,8 +18,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,7 +58,7 @@ fun AuditLogScreen(
     onClearLogs: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val categories = listOf("ALL", "TOOL", "ROUTER", "VOICE", "MEMORY", "VISION", "AMMS", "CLOUD")
+    val categories = listOf("ALL", "TOOL", "PROTOCOL", "BRIDGE", "ROUTER", "VOICE", "MEMORY", "VISION", "AMMS", "CLOUD")
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -117,7 +117,7 @@ fun AuditLogScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.ReceiptLong,
+                            imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
                             contentDescription = null,
                             tint = TextSecondary
                         )

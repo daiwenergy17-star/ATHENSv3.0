@@ -7,6 +7,9 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.core.protocol.ProtocolActionType
+import com.example.core.protocol.ProtocolJsonCodec
+import com.example.core.protocol.ProtocolStep
 
 @Database(
     entities = [
@@ -14,9 +17,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LocalModelEntity::class,
         AuditLogEntity::class,
         MemoryEntryEntity::class,
-        ContextLinkEntity::class
+        ContextLinkEntity::class,
+        ProtocolEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AthensDatabase : RoomDatabase() {
@@ -24,6 +28,7 @@ abstract class AthensDatabase : RoomDatabase() {
     abstract fun localModelDao(): LocalModelDao
     abstract fun auditLogDao(): AuditLogDao
     abstract fun memoryDao(): MemoryDao
+    abstract fun protocolDao(): ProtocolDao
 
     companion object {
         private const val TAG = "AthensDatabase"
@@ -70,6 +75,32 @@ abstract class AthensDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_context_links_toMemoryId` ON `context_links` (`toMemoryId`)")
 
                 ensureFts5VirtualTableAndTriggers(db)
+            }
+        }
+
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `protocols` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `aliases` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `stepsJson` TEXT NOT NULL,
+                        `runConcurrently` INTEGER NOT NULL,
+                        `speakSummary` INTEGER NOT NULL,
+                        `iconKey` TEXT NOT NULL,
+                        `isPinned` INTEGER NOT NULL,
+                        `isBuiltIn` INTEGER NOT NULL,
+                        `lastExecutedAt` INTEGER NOT NULL,
+                        `lastResultSummary` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_protocols_isPinned` ON `protocols` (`isPinned`)")
             }
         }
 
@@ -139,7 +170,7 @@ abstract class AthensDatabase : RoomDatabase() {
                 AthensDatabase::class.java,
                 "athens_sovereign.db"
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .addCallback(TOTAL_RECALL_CALLBACK)
                 .build()
         }
@@ -162,5 +193,71 @@ abstract class AthensDatabase : RoomDatabase() {
                 status = "CATALOG"
             )
         )
+
+        val defaultProtocols: List<ProtocolEntity> by lazy {
+            listOf(
+                ProtocolEntity(
+                    id = "morning_briefing",
+                    name = "Morning Briefing",
+                    aliases = "morning,morning briefing,สรุปเช้า,เช็กยามเช้า,เริ่มวันใหม่",
+                    description = "ตรวจเช็ก Telemetry เครื่อง, เวลาปัจจุบัน, แจ้งเตือน/บริบทล่าสุดจาก Total Recall และอ่านสรุปด้วยเสียง",
+                    stepsJson = ProtocolJsonCodec.encodeSteps(
+                        listOf(
+                            ProtocolStep(type = ProtocolActionType.TELEMETRY, label = "Check Hardware Telemetry"),
+                            ProtocolStep(type = ProtocolActionType.DATETIME, label = "Check Local Clock"),
+                            ProtocolStep(type = ProtocolActionType.RECALL_DIGEST, label = "Scan Total Recall Context", queryOrTopic = ""),
+                            ProtocolStep(type = ProtocolActionType.SPEAK_SUMMARY, label = "Read Morning Briefing")
+                        )
+                    ),
+                    runConcurrently = true,
+                    speakSummary = true,
+                    iconKey = "bolt",
+                    isPinned = true,
+                    isBuiltIn = true
+                ),
+                ProtocolEntity(
+                    id = "focus_vibes",
+                    name = "Focus Vibes",
+                    aliases = "focus,deep focus,โหมดโฟกัส,เปิดเพลงทำงาน,focus vibes",
+                    description = "เช็กความพร้อมเครื่อง เปิดเพลย์ลิสต์ Focus บน YouTube Music และรายงานยืนยันด้วยเสียง",
+                    stepsJson = ProtocolJsonCodec.encodeSteps(
+                        listOf(
+                            ProtocolStep(type = ProtocolActionType.TELEMETRY, label = "Check Device Readiness"),
+                            ProtocolStep(
+                                type = ProtocolActionType.YOUTUBE_MUSIC,
+                                label = "Launch Focus Playlist",
+                                queryOrTopic = "Deep Focus Instrumental",
+                                isPlaylist = true
+                            ),
+                            ProtocolStep(type = ProtocolActionType.SPEAK_SUMMARY, label = "Voice Confirmation")
+                        )
+                    ),
+                    runConcurrently = false,
+                    speakSummary = true,
+                    iconKey = "music",
+                    isPinned = true,
+                    isBuiltIn = true
+                ),
+                ProtocolEntity(
+                    id = "system_sweep",
+                    name = "System Sweep",
+                    aliases = "sweep,system sweep,diagnostics,ตรวจระบบ,เช็กสถานะระบบ",
+                    description = "ตรวจ Telemetry, สถานะ AMMS/Gemini และบริบทล่าสุดพร้อมกันในรอบเดียว",
+                    stepsJson = ProtocolJsonCodec.encodeSteps(
+                        listOf(
+                            ProtocolStep(type = ProtocolActionType.TELEMETRY, label = "Hardware Diagnostics"),
+                            ProtocolStep(type = ProtocolActionType.MODEL_STATUS, label = "AI Router & AMMS Status"),
+                            ProtocolStep(type = ProtocolActionType.RECALL_DIGEST, label = "Recent Memory Scan"),
+                            ProtocolStep(type = ProtocolActionType.SPEAK_SUMMARY, label = "Voice Diagnostics Report")
+                        )
+                    ),
+                    runConcurrently = true,
+                    speakSummary = true,
+                    iconKey = "radar",
+                    isPinned = true,
+                    isBuiltIn = true
+                )
+            )
+        }
     }
 }

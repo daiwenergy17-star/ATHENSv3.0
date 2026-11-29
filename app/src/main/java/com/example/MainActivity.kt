@@ -17,13 +17,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -137,6 +137,10 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     val memoryCount by viewModel.memoryCount.collectAsStateWithLifecycle()
     val recentMemories by viewModel.recentMemories.collectAsStateWithLifecycle()
     val sensorySnapshot by viewModel.sensorySnapshot.collectAsStateWithLifecycle()
+    val protocols by viewModel.protocols.collectAsStateWithLifecycle()
+    val pinnedProtocols by viewModel.pinnedProtocols.collectAsStateWithLifecycle()
+    val activeProtocolId by viewModel.activeProtocolId.collectAsStateWithLifecycle()
+    val protocolFeedback by viewModel.protocolFeedback.collectAsStateWithLifecycle()
 
     var permissionSnapshot by remember { mutableStateOf(PermissionHelper.capture(context)) }
     var pendingMicStartVoice by remember { mutableStateOf(false) }
@@ -247,8 +251,8 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
         NavItem(
             route = AuditRoute,
             labelRes = R.string.nav_audit,
-            selectedIcon = Icons.Filled.ReceiptLong,
-            unselectedIcon = Icons.Outlined.ReceiptLong,
+            selectedIcon = Icons.AutoMirrored.Filled.ReceiptLong,
+            unselectedIcon = Icons.AutoMirrored.Outlined.ReceiptLong,
             testTag = "nav_audit"
         )
     )
@@ -366,7 +370,12 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             latencyMs = latestGeminiLatencyMs,
                             onOrbClick = { triggerVoiceMicWithPermission() },
                             onToggleAmbientService = ::toggleAmbientServiceAction,
-                            onToggleFloatingHud = ::toggleFloatingHudAction
+                            onToggleFloatingHud = ::toggleFloatingHudAction,
+                            quickProtocols = pinnedProtocols,
+                            activeProtocolId = activeProtocolId,
+                            protocolFeedback = protocolFeedback,
+                            onRunProtocol = viewModel::runProtocol,
+                            onDismissProtocolFeedback = viewModel::clearProtocolFeedback
                         )
                     }
                     composable<ChatRoute> {
@@ -446,7 +455,16 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             onRequestCameraPermission = {
                                 cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                             },
-                            importProgress = importProgress
+                            importProgress = importProgress,
+                            protocols = protocols,
+                            activeProtocolId = activeProtocolId,
+                            onRunProtocol = viewModel::runProtocol,
+                            onDeleteProtocol = viewModel::deleteProtocol,
+                            onCreateProtocol = viewModel::createCustomProtocol,
+                            onSaveWebhookConfig = viewModel::saveWebhookBridgeConfig,
+                            onTestWebhook = viewModel::testWebhookBridge,
+                            onSaveSshConfig = viewModel::saveSshBridgeConfig,
+                            onTestSsh = viewModel::testSshBridge
                         )
                     }
                     composable<AuditRoute> {

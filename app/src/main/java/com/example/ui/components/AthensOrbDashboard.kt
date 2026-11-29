@@ -12,6 +12,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,10 +25,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.platform.testTag
+import com.example.data.local.ProtocolEntity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -100,6 +105,11 @@ fun AthensOrbDashboard(
     onOrbClick: () -> Unit,
     onToggleAmbient: () -> Unit,
     onToggleHud: () -> Unit,
+    quickProtocols: List<ProtocolEntity> = emptyList(),
+    activeProtocolId: String? = null,
+    protocolFeedback: String? = null,
+    onRunProtocol: (String) -> Unit = {},
+    onDismissProtocolFeedback: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val activeAccent = when {
@@ -253,6 +263,58 @@ fun AthensOrbDashboard(
 
             Spacer(modifier = Modifier.weight(1f))
 
+            if (!protocolFeedback.isNullOrBlank()) {
+                Surface(
+                    onClick = onDismissProtocolFeedback,
+                    shape = RoundedCornerShape(12.dp),
+                    color = ChampagneGoldTint.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .padding(bottom = 10.dp)
+                        .testTag("dashboard_protocol_feedback")
+                ) {
+                    Text(
+                        text = protocolFeedback,
+                        color = TextPrimaryLight,
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            if (quickProtocols.isNotEmpty()) {
+                Text(
+                    text = "QUICK PROTOCOLS",
+                    color = TextMutedLabel,
+                    fontSize = 9.sp,
+                    fontFamily = FontFamily.Monospace,
+                    letterSpacing = 1.4.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    quickProtocols.take(5).forEach { protocol ->
+                        val isRunning = activeProtocolId == protocol.id
+                        MinimalControlPill(
+                            label = if (isRunning) "${protocol.name}..." else protocol.name,
+                            active = isRunning,
+                            activeColor = OrbAmberGlow,
+                            onClick = { onRunProtocol(protocol.id) },
+                            modifier = Modifier.testTag("quick_protocol_${protocol.id}")
+                        )
+                    }
+                }
+            }
+
             // Minimalist Translucent Action Pills (Ambient & HUD)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -313,7 +375,8 @@ private fun MinimalControlPill(
     label: String,
     active: Boolean,
     activeColor: Color,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         onClick = onClick,
@@ -322,7 +385,8 @@ private fun MinimalControlPill(
         border = BorderStroke(
             width = 1.dp,
             color = if (active) activeColor.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f)
-        )
+        ),
+        modifier = modifier.minimumInteractiveComponentSize()
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),

@@ -6,6 +6,7 @@ import androidx.compose.ui.platform.testTag
 import com.example.core.telemetry.DeviceTelemetrySnapshot
 import com.example.core.voice.VoiceCortexState
 import com.example.core.voice.VoicePhase
+import com.example.data.local.ProtocolEntity
 import com.example.data.local.SovereignSettings
 import com.example.ui.components.AthensOrbDashboard
 import com.example.ui.components.OrbDashboardState
@@ -19,6 +20,11 @@ fun DashboardScreen(
     onOrbClick: () -> Unit,
     onToggleAmbientService: () -> Unit,
     onToggleFloatingHud: () -> Unit,
+    quickProtocols: List<ProtocolEntity> = emptyList(),
+    activeProtocolId: String? = null,
+    protocolFeedback: String? = null,
+    onRunProtocol: (String) -> Unit = {},
+    onDismissProtocolFeedback: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val phase = voiceState.phase
@@ -60,6 +66,11 @@ fun DashboardScreen(
         onOrbClick = onOrbClick,
         onToggleAmbient = onToggleAmbientService,
         onToggleHud = onToggleFloatingHud,
+        quickProtocols = quickProtocols,
+        activeProtocolId = activeProtocolId,
+        protocolFeedback = protocolFeedback,
+        onRunProtocol = onRunProtocol,
+        onDismissProtocolFeedback = onDismissProtocolFeedback,
         modifier = modifier
             .fillMaxSize()
             .testTag("athens_orb_dashboard")

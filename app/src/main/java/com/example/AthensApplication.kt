@@ -6,8 +6,11 @@ import com.example.core.ai.AmmsModelManager
 import com.example.core.ai.GeminiRestClient
 import com.example.core.ai.IntelligenceRouter
 import com.example.core.ai.LocalInferenceEngine
+import com.example.core.bridge.HttpWebhookBridge
+import com.example.core.bridge.TermuxSshBridge
 import com.example.core.media.MediaPipelineManager
 import com.example.core.memory.TotalRecallMemoryManager
+import com.example.core.protocol.ProtocolEngine
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.telemetry.ResourceGuard
 import com.example.core.tools.SovereignToolRegistry
@@ -58,6 +61,36 @@ class AthensServiceContainer(application: Application) {
         )
     }
 
+    val httpWebhookBridge: HttpWebhookBridge by lazy {
+        HttpWebhookBridge(
+            preferences = preferences,
+            auditLogDao = database.auditLogDao()
+        )
+    }
+
+    val termuxSshBridge: TermuxSshBridge by lazy {
+        TermuxSshBridge(
+            preferences = preferences,
+            auditLogDao = database.auditLogDao()
+        )
+    }
+
+    val protocolEngine: ProtocolEngine by lazy {
+        ProtocolEngine(
+            context = application,
+            protocolDao = database.protocolDao(),
+            auditLogDao = database.auditLogDao(),
+            telemetryCollector = telemetryCollector,
+            localModelDao = database.localModelDao(),
+            preferences = preferences,
+            memoryManager = totalRecallMemoryManager,
+            mediaPipelineManager = mediaPipelineManager,
+            httpWebhookBridge = httpWebhookBridge,
+            termuxSshBridge = termuxSshBridge,
+            onSpeakSummary = { text -> voiceCortexCoordinator.speakAnnouncement(text) }
+        )
+    }
+
     val toolRegistry: SovereignToolRegistry by lazy {
         SovereignToolRegistry(
             telemetryCollector = telemetryCollector,
@@ -66,7 +99,11 @@ class AthensServiceContainer(application: Application) {
             preferences = preferences,
             memoryManager = totalRecallMemoryManager,
             mediaPipelineManager = mediaPipelineManager,
-            context = application
+            context = application,
+            protocolEngine = protocolEngine,
+            protocolDao = database.protocolDao(),
+            httpWebhookBridge = httpWebhookBridge,
+            termuxSshBridge = termuxSshBridge
         )
     }
 
@@ -116,7 +153,10 @@ class AthensServiceContainer(application: Application) {
             localInferenceEngine = localInferenceEngine,
             geminiRestClient = geminiRestClient,
             totalRecallMemoryManager = totalRecallMemoryManager,
-            sensoryCortexManager = sensoryCortexManager
+            sensoryCortexManager = sensoryCortexManager,
+            protocolEngine = protocolEngine,
+            httpWebhookBridge = httpWebhookBridge,
+            termuxSshBridge = termuxSshBridge
         )
     }
 

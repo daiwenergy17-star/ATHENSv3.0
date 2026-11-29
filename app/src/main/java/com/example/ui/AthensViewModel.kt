@@ -10,6 +10,10 @@ import com.example.core.ai.ModelDownloadProgress
 import com.example.core.ai.ModelImportProgress
 import com.example.core.ai.ResolvedEngine
 import com.example.core.ai.RouterStreamEvent
+import com.example.core.protocol.ProtocolActionType
+import com.example.core.protocol.ProtocolExecutionReport
+import com.example.core.protocol.ProtocolJsonCodec
+import com.example.core.protocol.ProtocolStep
 import com.example.core.telemetry.DeviceTelemetrySnapshot
 import com.example.core.tools.ToolExecutionEvent
 import com.example.core.vision.SensoryCortexSnapshot
@@ -20,6 +24,7 @@ import com.example.data.local.BritishWitLevel
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.LocalModelEntity
 import com.example.data.local.MemoryEntryEntity
+import com.example.data.local.ProtocolEntity
 import com.example.data.local.RoutingPolicy
 import com.example.data.local.SovereignSettings
 import com.example.data.repository.AthensRepository
@@ -93,6 +98,15 @@ class AthensViewModel(
     val memoryCount: StateFlow<Int> = repository.memoryCountFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
+    val protocols: StateFlow<List<ProtocolEntity>> = repository.protocolsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val pinnedProtocols: StateFlow<List<ProtocolEntity>> = repository.pinnedProtocolsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val activeProtocolId: StateFlow<String?> = repository.activeProtocolId
+    val lastProtocolReport: StateFlow<ProtocolExecutionReport?> = repository.lastProtocolReport
+
     val sensorySnapshot: StateFlow<SensoryCortexSnapshot> = repository.sensorySnapshot
 
     private val _auditFilter = MutableStateFlow("ALL")
@@ -113,6 +127,9 @@ class AthensViewModel(
 
     private val _ammsFeedback = MutableStateFlow<AmmsFeedback?>(null)
     val ammsFeedback: StateFlow<AmmsFeedback?> = _ammsFeedback.asStateFlow()
+
+    private val _protocolFeedback = MutableStateFlow<String?>(null)
+    val protocolFeedback: StateFlow<String?> = _protocolFeedback.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -195,10 +212,16 @@ class AthensViewModel(
         val trimmed = prompt.trim()
         if (trimmed.isEmpty()) return
 
-        activeGenerationJob?.cancel()
+        val current = _chatStreamState.value
+        val alreadyBusy = activeGenerationJob?.isActive == true ||
+            current is ChatStreamUiState.Routing ||
+            current is ChatStreamUiState.ExecutingTool ||
+            current is ChatStreamUiState.Streaming
+        if (alreadyBusy) return
+
         voiceCortexCoordinator.stopSpeakingOnly()
+        _chatStreamState.value = ChatStreamUiState.Routing("กำลังประเมิน Intelligence Router...")
         activeGenerationJob = viewModelScope.launch {
-            _chatStreamState.value = ChatStreamUiState.Routing("กำลังประเมิน Intelligence Router...")
             val toolsUsed = mutableListOf<ToolExecutionEvent>()
             val accumulatedText = StringBuilder()
             var resolvedEngine = ResolvedEngine.CLOUD_GEMINI
@@ -355,6 +378,111 @@ class AthensViewModel(
 
     fun clearPendingVisualAttachment() {
         repository.clearPendingVisualAttachment()
+    }
+
+    fun runProtocol(idOrName: String) {
+        if (activeProtocolId.value != null) return
+        viewModelScope.launch {
+            _protocolFeedback.value = "กำลังรันโปรโตคอล $idOrName..."
+            val result = repository.runProtocol(idOrName)
+            result.fold(
+                onSuccess = { report ->
+                    val statusTag = if (report.success) "สำเร็จ" else "เสร็จสิ้น (มีขั้นตอนแจ้งเตือน)"
+                    _protocolFeedback.value = "${report.protocolName}: $statusTag (${report.totalDurationMs}ms)"
+                    _ammsFeedback.value = AmmsFeedback(report.spokenSummary, !report.success)
+                },
+                onFailure = { err ->
+                    val msg = err.localizedMessage ?: "รันโปรโตคอลไม่สำเร็จ"
+                    _protocolFeedback.value = msg
+                    _ammsFeedback.value = AmmsFeedback(msg, true)
+                }
+            )
+        }
+    }
+
+    fun clearProtocolFeedback() {
+        _protocolFeedback.value = null
+    }
+
+    fun createCustomProtocol(
+        name: String,
+        aliases: String,
+        description: String,
+        steps: List<ProtocolStep>,
+        runConcurrently: Boolean,
+        speakSummary: Boolean
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.isBlank() || steps.isEmpty()) return
+        viewModelScope.launch {
+            val slug = cleanName.lowercase(java.util.Locale.US)
+                .replace(Regex("[^a-z0-9]+"), "_")
+                .trim('_')
+                .ifBlank { "macro_${System.currentTimeMillis()}" }
+            val entity = ProtocolEntity(
+                id = "proto_${slug}_${System.currentTimeMillis() % 10000}",
+                name = cleanName,
+                aliases = aliases.ifBlank { cleanName.lowercase() },
+                description = description.ifBlank { "Custom ATHENS macro (${steps.size} steps)" },
+                stepsJson = ProtocolJsonCodec.encodeSteps(steps),
+                runConcurrently = runConcurrently,
+                speakSummary = speakSummary,
+                iconKey = when {
+                    steps.any { it.type == ProtocolActionType.SSH_COMMAND } -> "terminal"
+                    steps.any { it.type == ProtocolActionType.YOUTUBE_MUSIC } -> "music"
+                    else -> "bolt"
+                },
+                isPinned = true,
+                isBuiltIn = false
+            )
+            repository.saveProtocol(entity)
+            _ammsFeedback.value = AmmsFeedback("บันทึกโปรโตคอล $cleanName เรียบร้อยแล้วครับนายท่าน", false)
+        }
+    }
+
+    fun deleteProtocol(id: String) {
+        viewModelScope.launch {
+            repository.deleteProtocol(id)
+            _ammsFeedback.value = AmmsFeedback("ลบโปรโตคอลเรียบร้อยแล้วครับ", false)
+        }
+    }
+
+    fun saveWebhookBridgeConfig(baseUrl: String, bearerToken: String) {
+        viewModelScope.launch {
+            repository.setWebhookBridgeConfig(baseUrl, bearerToken)
+            _ammsFeedback.value = AmmsFeedback("บันทึกการตั้งค่า HTTP/Webhook Bridge แล้วครับนายท่าน", false)
+        }
+    }
+
+    fun saveSshBridgeConfig(host: String, port: Int, username: String, password: String) {
+        viewModelScope.launch {
+            repository.setSshBridgeConfig(host, port, username, password)
+            _ammsFeedback.value = AmmsFeedback("บันทึกการตั้งค่า Termux/SSH Bridge แล้วครับนายท่าน", false)
+        }
+    }
+
+    fun testWebhookBridge(url: String) {
+        viewModelScope.launch {
+            _ammsFeedback.value = AmmsFeedback("กำลังทดสอบ HTTP/Webhook Bridge...", false)
+            val res = repository.testWebhookBridge(url = url, method = "GET")
+            _ammsFeedback.value = if (res.success) {
+                AmmsFeedback("Webhook HTTP ${res.statusCode} สำเร็จ (${res.durationMs}ms)", false)
+            } else {
+                AmmsFeedback("Webhook ล้มเหลว: ${res.errorMessage}", true)
+            }
+        }
+    }
+
+    fun testSshBridge(command: String) {
+        viewModelScope.launch {
+            _ammsFeedback.value = AmmsFeedback("กำลังทดสอบเชื่อมต่อ Termux/SSH...", false)
+            val res = repository.testSshBridge(command.ifBlank { "uname -a" })
+            _ammsFeedback.value = if (res.success) {
+                AmmsFeedback("SSH OK (${res.durationMs}ms): ${res.stdout.take(120).ifBlank { "exit=0" }}", false)
+            } else {
+                AmmsFeedback("SSH ล้มเหลว: ${res.errorMessage}", true)
+            }
+        }
     }
 
     companion object {

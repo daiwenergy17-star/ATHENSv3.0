@@ -283,6 +283,38 @@ class VoiceCortexCoordinator(
         }
     }
 
+    fun speakAnnouncement(rawText: String) {
+        val clean = MarkdownSanitizer.stripForSpeech(rawText)
+        if (clean.isBlank()) return
+        scope.launch {
+            val settings = runCatching { preferences.currentSettings() }.getOrNull()
+            if (settings != null) {
+                lastAppliedSpeechRate = settings.ttsSpeechRate
+                lastAppliedPitch = settings.ttsPitch
+                if (!settings.voiceAutoSpeak) return@launch
+                if (settings.voiceLanguageTag != lastLockedLanguageTag) {
+                    textToSpeech?.let { tts ->
+                        mainHandler.post { applyLockedTtsVoice(tts, settings.voiceLanguageTag) }
+                    }
+                }
+            }
+            streamCompletedForActiveTurn = true
+            _state.update {
+                it.copy(
+                    phase = VoicePhase.SPEAKING,
+                    activeReplyPreview = MarkdownSanitizer.stripForDisplay(rawText),
+                    statusDetail = "กำลังรายงานผล Protocol..."
+                )
+            }
+            val segments = extractSpeakableSegments(StringBuilder(clean), flushAll = true)
+            if (segments.isEmpty()) {
+                enqueueSpeechSegment(clean)
+            } else {
+                segments.forEach { enqueueSpeechSegment(it) }
+            }
+        }
+    }
+
     private fun stopListeningOnly() {
         manualStopRequested = true
         mainHandler.post {

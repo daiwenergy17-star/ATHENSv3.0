@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.BuildConfig
@@ -41,7 +42,14 @@ data class SovereignSettings(
     val voiceLanguageTag: String = "th-TH",
     val ttsSpeechRate: Float = 1.05f,
     val ttsPitch: Float = 0.95f,
-    val floatingHudEnabled: Boolean = false
+    val floatingHudEnabled: Boolean = false,
+    val defaultWebhookBaseUrl: String = "",
+    val defaultWebhookToken: String = "",
+    val defaultSshHost: String = "",
+    val defaultSshPort: Int = 8022,
+    val defaultSshUsername: String = "",
+    val defaultSshPassword: String = "",
+    val defaultSshPrivateKey: String = ""
 ) {
     fun resolveEffectiveApiKey(): String {
         val custom = customGeminiApiKey.trim()
@@ -53,6 +61,9 @@ data class SovereignSettings(
 
     val hasValidGeminiKey: Boolean
         get() = resolveEffectiveApiKey().isNotBlank()
+
+    val hasBridgeSshDefaults: Boolean
+        get() = defaultSshHost.isNotBlank() && defaultSshUsername.isNotBlank()
 
     companion object {
         const val DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
@@ -73,6 +84,13 @@ class SovereignPreferences(private val context: Context) {
         val HANDS_FREE_BARGE_IN = booleanPreferencesKey("hands_free_barge_in")
         val VOICE_LANGUAGE_TAG = stringPreferencesKey("voice_language_tag")
         val FLOATING_HUD_ENABLED = booleanPreferencesKey("floating_hud_enabled")
+        val DEFAULT_WEBHOOK_BASE_URL = stringPreferencesKey("default_webhook_base_url")
+        val DEFAULT_WEBHOOK_TOKEN = stringPreferencesKey("default_webhook_token")
+        val DEFAULT_SSH_HOST = stringPreferencesKey("default_ssh_host")
+        val DEFAULT_SSH_PORT = intPreferencesKey("default_ssh_port")
+        val DEFAULT_SSH_USERNAME = stringPreferencesKey("default_ssh_username")
+        val DEFAULT_SSH_PASSWORD = stringPreferencesKey("default_ssh_password")
+        val DEFAULT_SSH_PRIVATE_KEY = stringPreferencesKey("default_ssh_private_key")
     }
 
     val settingsFlow: Flow<SovereignSettings> = context.sovereignDataStore.data.map { prefs ->
@@ -91,7 +109,14 @@ class SovereignPreferences(private val context: Context) {
             voiceAutoSpeak = prefs[Keys.VOICE_AUTO_SPEAK] ?: true,
             handsFreeBargeIn = prefs[Keys.HANDS_FREE_BARGE_IN] ?: false,
             voiceLanguageTag = prefs[Keys.VOICE_LANGUAGE_TAG] ?: "th-TH",
-            floatingHudEnabled = prefs[Keys.FLOATING_HUD_ENABLED] ?: false
+            floatingHudEnabled = prefs[Keys.FLOATING_HUD_ENABLED] ?: false,
+            defaultWebhookBaseUrl = prefs[Keys.DEFAULT_WEBHOOK_BASE_URL] ?: "",
+            defaultWebhookToken = prefs[Keys.DEFAULT_WEBHOOK_TOKEN] ?: "",
+            defaultSshHost = prefs[Keys.DEFAULT_SSH_HOST] ?: "",
+            defaultSshPort = prefs[Keys.DEFAULT_SSH_PORT] ?: 8022,
+            defaultSshUsername = prefs[Keys.DEFAULT_SSH_USERNAME] ?: "",
+            defaultSshPassword = prefs[Keys.DEFAULT_SSH_PASSWORD] ?: "",
+            defaultSshPrivateKey = prefs[Keys.DEFAULT_SSH_PRIVATE_KEY] ?: ""
         )
     }
 
@@ -133,5 +158,28 @@ class SovereignPreferences(private val context: Context) {
 
     suspend fun setFloatingHudEnabled(enabled: Boolean) {
         context.sovereignDataStore.edit { it[Keys.FLOATING_HUD_ENABLED] = enabled }
+    }
+
+    suspend fun setWebhookBridgeConfig(baseUrl: String, bearerToken: String) {
+        context.sovereignDataStore.edit {
+            it[Keys.DEFAULT_WEBHOOK_BASE_URL] = baseUrl.trim().trimEnd('/')
+            it[Keys.DEFAULT_WEBHOOK_TOKEN] = bearerToken.trim()
+        }
+    }
+
+    suspend fun setSshBridgeConfig(
+        host: String,
+        port: Int,
+        username: String,
+        password: String,
+        privateKey: String = ""
+    ) {
+        context.sovereignDataStore.edit {
+            it[Keys.DEFAULT_SSH_HOST] = host.trim()
+            it[Keys.DEFAULT_SSH_PORT] = port.coerceIn(1, 65535)
+            it[Keys.DEFAULT_SSH_USERNAME] = username.trim()
+            it[Keys.DEFAULT_SSH_PASSWORD] = password
+            it[Keys.DEFAULT_SSH_PRIVATE_KEY] = privateKey.trim()
+        }
     }
 }

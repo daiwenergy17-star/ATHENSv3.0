@@ -182,4 +182,54 @@ class AthensCoreUnitTest {
         val qwenApproxBytes = (2.71 * 1024 * 1024 * 1024).toLong()
         assertEquals("2.71 GB", com.example.core.ai.AmmsModelManager.formatBytes(qwenApproxBytes))
     }
+
+    @Test
+    fun `protocol engine matches natural thai and english protocol commands and round-trips steps`() {
+        val protocols = listOf(
+            com.example.data.local.ProtocolEntity(
+                id = "morning_briefing",
+                name = "Morning Briefing",
+                aliases = "morning,สรุปเช้า,เช็กยามเช้า",
+                stepsJson = com.example.core.protocol.ProtocolJsonCodec.encodeSteps(
+                    listOf(
+                        com.example.core.protocol.ProtocolStep(type = com.example.core.protocol.ProtocolActionType.TELEMETRY),
+                        com.example.core.protocol.ProtocolStep(type = com.example.core.protocol.ProtocolActionType.SPEAK_SUMMARY)
+                    )
+                )
+            )
+        )
+        assertEquals(
+            "morning_briefing",
+            com.example.core.protocol.ProtocolEngine.matchProtocol(protocols, "ATHENS, เริ่มโปรโตคอล สรุปเช้า")?.id
+        )
+        assertEquals(
+            "morning_briefing",
+            com.example.core.protocol.ProtocolEngine.matchProtocol(protocols, "Morning Briefing")?.id
+        )
+        val decoded = com.example.core.protocol.ProtocolJsonCodec.decodeSteps(protocols.first().stepsJson)
+        assertEquals(2, decoded.size)
+        assertEquals(com.example.core.protocol.ProtocolActionType.TELEMETRY, decoded[0].type)
+    }
+
+    @Test
+    fun `http webhook bridge resolves relative paths and parses json headers safely`() {
+        assertEquals(
+            "http://192.168.1.10:8123/api/services/light/turn_on",
+            com.example.core.bridge.HttpWebhookBridge.resolveTargetUrl(
+                rawUrl = "api/services/light/turn_on",
+                defaultBaseUrl = "http://192.168.1.10:8123/"
+            )
+        )
+        assertEquals(
+            "https://example.com/hook",
+            com.example.core.bridge.HttpWebhookBridge.resolveTargetUrl(
+                rawUrl = "https://example.com/hook",
+                defaultBaseUrl = "http://192.168.1.10:8123"
+            )
+        )
+        val headers = com.example.core.bridge.HttpWebhookBridge.parseHeadersJson("""{"X-Key":"abc","Accept":"application/json"}""")
+        assertEquals("abc", headers["X-Key"])
+        assertEquals("application/json", headers["Accept"])
+        assertTrue(com.example.core.bridge.HttpWebhookBridge.parseHeadersJson("invalid-json").isEmpty())
+    }
 }
