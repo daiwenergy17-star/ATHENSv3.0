@@ -73,12 +73,13 @@ class AthensCoreUnitTest {
         assertFalse(spoken.contains("###"))
         assertTrue(spoken.contains("สถานะระบบ"))
         assertTrue(spoken.contains("Battery: 85%"))
+        assertFalse(spoken.contains("|"))
     }
 
     @Test
     fun `gemini rest client locks gemini-3_5-flash-lite, raises maxOutputTokens, and keeps 503 retries`() {
         assertEquals("gemini-3.5-flash-lite", GeminiRestClient.DEFAULT_MODEL_ID)
-        assertTrue(GeminiRestClient.MAX_OUTPUT_TOKENS >= 8192)
+        assertEquals(65536, GeminiRestClient.MAX_OUTPUT_TOKENS)
         assertEquals(2, GeminiRestClient.RETRY_503_DELAYS_MS.size)
         assertTrue(GeminiRestClient.RETRY_503_DELAYS_MS.all { it in 1000L..2500L })
     }
