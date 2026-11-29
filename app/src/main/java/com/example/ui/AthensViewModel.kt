@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -8,6 +9,8 @@ import com.example.core.ai.LocalEngineState
 import com.example.core.ai.ModelDownloadProgress
 import com.example.core.ai.ResolvedEngine
 import com.example.core.ai.RouterStreamEvent
+import com.example.core.ai.GeminiRestClient
+import com.example.core.ai.VisionImageEncoder
 import com.example.core.telemetry.DeviceTelemetrySnapshot
 import com.example.core.tools.ToolExecutionEvent
 import com.example.core.voice.VoiceCortexCoordinator
@@ -20,6 +23,7 @@ import com.example.data.local.RoutingPolicy
 import com.example.data.local.SovereignSettings
 import com.example.data.repository.AthensRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +34,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -236,6 +241,46 @@ class AthensViewModel(
                     e.localizedMessage ?: "เกิดข้อผิดพลาดในการประมวลผลครับนายท่าน"
                 )
             }
+        }
+    }
+
+
+    fun analyzeImage(prompt: String, bitmap: Bitmap) {
+        val cleanPrompt = prompt.trim().ifBlank { GeminiRestClient.DEFAULT_VISION_PROMPT }
+        activeGenerationJob?.cancel()
+        voiceCortexCoordinator.stopSpeakingOnly()
+        activeGenerationJob = viewModelScope.launch {
+            _chatStreamState.value = ChatStreamUiState.Routing("กำลังเตรียมภาพสำหรับ Gemini Vision...")
+            try {
+                val encoded = withContext(Dispatchers.Default) { VisionImageEncoder.encodeBitmap(bitmap) }
+                _chatStreamState.value = ChatStreamUiState.Routing("กำลังวิเคราะห์ภาพด้วย Gemini...")
+                repository.analyzeImage(cleanPrompt, encoded.base64Data).fold(
+                    onSuccess = { vision ->
+                        _chatStreamState.value = ChatStreamUiState.Idle
+                        voiceCortexCoordinator.speakExternalResponse(vision.reply)
+                    },
+                    onFailure = { error ->
+                        _chatStreamState.value = ChatStreamUiState.Error(
+                            error.localizedMessage ?: "วิเคราะห์ภาพไม่สำเร็จครับนายท่าน"
+                        )
+                    }
+                )
+            } catch (e: CancellationException) {
+                _chatStreamState.value = ChatStreamUiState.Idle
+                throw e
+            } catch (e: Exception) {
+                _chatStreamState.value = ChatStreamUiState.Error(
+                    e.localizedMessage ?: "เตรียมภาพเพื่อวิเคราะห์ไม่สำเร็จครับนายท่าน"
+                )
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
+        }
+    }
+
+    fun recordCameraAudit(actionName: String, success: Boolean, durationMs: Long, details: String) {
+        viewModelScope.launch {
+            runCatching { repository.recordVisionAudit(actionName, success, durationMs, details) }
         }
     }
 
