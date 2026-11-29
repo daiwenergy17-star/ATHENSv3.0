@@ -120,7 +120,7 @@ class FloatingHudOverlay(
     private var savedY = -1
 
     val isShowing: Boolean
-        get() = rootContainer != null
+        get() = rootContainer?.isAttachedToWindow == true
 
     fun show(): Boolean {
         if (rootContainer?.isAttachedToWindow == true) return true
@@ -196,6 +196,7 @@ class FloatingHudOverlay(
                 topSafeMarginPx = topSafeMarginPx,
                 bottomSafeMarginPx = bottomSafeMarginPx,
                 screenBoundsProvider = { currentScreenBounds() },
+                onError = { action, error -> onOverlayError(action, error) },
                 onPositionCommitted = { newX, newY ->
                     savedX = newX
                     savedY = newY
@@ -282,6 +283,7 @@ class FloatingHudOverlay(
         private val topSafeMarginPx: Int,
         private val bottomSafeMarginPx: Int,
         private val screenBoundsProvider: () -> Pair<Int, Int>,
+        private val onError: (String, Throwable) -> Unit,
         private val onPositionCommitted: (Int, Int) -> Unit
     ) : FrameLayout(context) {
 
@@ -334,10 +336,8 @@ class FloatingHudOverlay(
                             .coerceIn(topSafeMarginPx, maxY)
 
                         runCatching {
-                            if (isAttachedToWindow) {
-                                windowManager.updateViewLayout(this, params)
-                            }
-                        }
+                            if (isAttachedToWindow) windowManager.updateViewLayout(this, params)
+                        }.onFailure { onError("drag_update", it) }
                         onPositionCommitted(params.x, params.y)
                         return true
                     }
@@ -369,6 +369,7 @@ class FloatingHudOverlay(
                 params.x = clampedX
                 params.y = clampedY
                 runCatching { windowManager.updateViewLayout(this, params) }
+                    .onFailure { onError("clamp_update", it) }
                 onPositionCommitted(clampedX, clampedY)
             }
         }
@@ -563,7 +564,7 @@ private fun ExpandedHudPanel(
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     IconButton(
                         onClick = onOpenApp,
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.OpenInNew,
