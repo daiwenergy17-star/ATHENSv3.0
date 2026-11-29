@@ -17,6 +17,8 @@ import com.example.AthensApplication
 import com.example.MainActivity
 import com.example.R
 import com.example.core.permissions.PermissionHelper
+import com.example.data.local.AuditLogDao
+import com.example.data.local.AuditLogEntity
 import com.example.core.voice.VoiceCortexCoordinator
 import com.example.core.voice.VoiceCortexState
 import com.example.core.voice.VoicePhase
@@ -33,6 +35,7 @@ class AthensAmbientService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var voiceCortex: VoiceCortexCoordinator
     private lateinit var notificationManager: NotificationManager
+    private lateinit var auditLogDao: AuditLogDao
     private var hudOverlay: FloatingHudOverlay? = null
     private var observerJob: Job? = null
 
@@ -40,6 +43,7 @@ class AthensAmbientService : Service() {
         super.onCreate()
         val app = application as AthensApplication
         voiceCortex = app.container.voiceCortexCoordinator
+        auditLogDao = app.container.database.auditLogDao()
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         ensureNotificationChannel()
 
@@ -55,7 +59,8 @@ class AthensAmbientService : Service() {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 }
                 startActivity(openIntent)
-            }
+            },
+            onOverlayError = { action, error -> recordHudFailure(action, error) }
         )
 
         voiceCortex.setServiceRunning(true)
@@ -63,8 +68,11 @@ class AthensAmbientService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        promoteToForeground(voiceCortex.state.value)
-
+        if (!promoteToForeground(voiceCortex.state.value)) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        try {
         when (intent?.action) {
             ACTION_START_AMBIENT -> {
                 val showHud = intent.getBooleanExtra(EXTRA_SHOW_HUD, false)
@@ -87,6 +95,9 @@ class AthensAmbientService : Service() {
                 return START_NOT_STICKY
             }
         }
+        } catch (error: Exception) {
+            recordHudFailure("service_action", error)
+        }
         return START_STICKY
     }
 
@@ -95,29 +106,62 @@ class AthensAmbientService : Service() {
         observerJob = serviceScope.launch {
             voiceCortex.state.collectLatest { state ->
                 promoteToForeground(state)
-                notificationManager.notify(NOTIFICATION_ID, buildNotification(state))
+                runCatching { notificationManager.notify(NOTIFICATION_ID, buildNotification(state)) }
+                    .onFailure { recordHudFailure("notification_update", it) }
             }
         }
     }
 
     private fun showHudOverlay() {
-        val shown = hudOverlay?.show() == true
+        val shown = try {
+            hudOverlay?.show() == true
+        } catch (error: Exception) {
+            recordHudFailure("show", error)
+            false
+        }
+        if (!shown) {
+            recordHudFailure("show_rejected", IllegalStateException("WindowManager rejected HUD attachment or overlay permission is missing"))
+        }
         voiceCortex.setHudVisible(shown)
         serviceScope.launch(Dispatchers.IO) {
-            (application as AthensApplication).container.preferences.setFloatingHudEnabled(shown)
+            runCatching {
+                (application as AthensApplication).container.preferences.setFloatingHudEnabled(shown)
+            }.onFailure { recordHudFailure("persist_show_state", it) }
         }
     }
 
     private fun hideHudOverlay() {
-        hudOverlay?.hide()
+        runCatching { hudOverlay?.hide() }.onFailure { recordHudFailure("hide", it) }
         voiceCortex.setHudVisible(false)
         voiceCortex.setHudExpanded(false)
         serviceScope.launch(Dispatchers.IO) {
-            (application as AthensApplication).container.preferences.setFloatingHudEnabled(false)
+            runCatching {
+                (application as AthensApplication).container.preferences.setFloatingHudEnabled(false)
+            }.onFailure { recordHudFailure("persist_hide_state", it) }
         }
     }
 
-    private fun promoteToForeground(state: VoiceCortexState) {
+    private fun recordHudFailure(action: String, error: Throwable) {
+        Log.e(TAG, "HUD/$action failed: \${error.javaClass.simpleName}: \${error.message}", error)
+        runCatching {
+            serviceScope.launch(Dispatchers.IO) {
+                runCatching {
+                    auditLogDao.insertLog(
+                        AuditLogEntity(
+                            category = "VOICE",
+                            actionName = "hud_$action",
+                            inputPayload = "source=app_or_notification",
+                            outputPayload = "\${error.javaClass.simpleName}: \${error.message ?: "unknown error"}".take(500),
+                            success = false,
+                            durationMs = 0L
+                        )
+                    )
+                }.onFailure { Log.e(TAG, "Unable to persist HUD failure to Audit Log", it) }
+            }
+        }.onFailure { Log.e(TAG, "Unable to schedule HUD Audit Log write", it) }
+    }
+
+    private fun promoteToForeground(state: VoiceCortexState): Boolean {
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val micReady = PermissionHelper.hasRecordAudioPermission(this)
             val micActive = state.phase == VoicePhase.LISTENING || state.phase == VoicePhase.SPEAKING
@@ -136,12 +180,13 @@ class AthensAmbientService : Service() {
             0
         }
 
-        ServiceCompat.startForeground(
-            this,
-            NOTIFICATION_ID,
-            buildNotification(state),
-            fgsType
-        )
+        return runCatching {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(state), fgsType)
+            true
+        }.getOrElse { error ->
+            recordHudFailure("foreground_promotion", error)
+            false
+        }
     }
 
     private fun buildNotification(state: VoiceCortexState): Notification {
@@ -216,7 +261,7 @@ class AthensAmbientService : Service() {
 
     override fun onDestroy() {
         observerJob?.cancel()
-        hudOverlay?.hide()
+        runCatching { hudOverlay?.hide() }.onFailure { recordHudFailure("destroy_hide", it) }
         voiceCortex.setHudVisible(false)
         voiceCortex.setServiceRunning(false)
         serviceScope.cancel()
@@ -226,6 +271,7 @@ class AthensAmbientService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        private const val TAG = "AthensAmbientService"
         private const val CHANNEL_ID = "athens_ambient_channel"
         private const val NOTIFICATION_ID = 2042
 
