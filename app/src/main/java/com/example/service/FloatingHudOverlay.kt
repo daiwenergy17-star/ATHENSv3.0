@@ -104,12 +104,17 @@ class FloatingHudOverlay(
     private val onStopVoice: () -> Unit,
     private val onSetExpanded: (Boolean) -> Unit,
     private val onCloseHud: () -> Unit,
-    private val onOpenApp: () -> Unit
+    private val onOpenApp: () -> Unit,
+    private val onOverlayError: (String, Throwable) -> Unit
 ) {
-    private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val windowManager: WindowManager by lazy(LazyThreadSafetyMode.NONE) {
+        context.getSystemService(WindowManager::class.java)
+            ?: error("WindowManager service is unavailable")
+    }
     private var rootContainer: DraggableOverlayContainer? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+    private var isAttaching = false
 
     private var savedX = -1
     private var savedY = -1
@@ -118,135 +123,154 @@ class FloatingHudOverlay(
         get() = rootContainer != null
 
     fun show(): Boolean {
-        if (rootContainer != null) return true
+        if (rootContainer?.isAttachedToWindow == true) return true
+        if (isAttaching) return false
+        if (rootContainer != null) {
+            rootContainer = null
+            layoutParams = null
+            runCatching { lifecycleOwner?.onDestroy() }
+            lifecycleOwner = null
+        }
         if (!PermissionHelper.hasOverlayPermission(context)) {
             Log.w(TAG, "Cannot show Floating HUD: SYSTEM_ALERT_WINDOW not granted.")
             return false
         }
-
-        val density = context.resources.displayMetrics.density
-        val edgeMarginPx = (12f * density).roundToInt()
-        val topSafeMarginPx = (36f * density).roundToInt()
-        val bottomSafeMarginPx = (56f * density).roundToInt()
-        val (screenW, screenH) = currentScreenBounds()
-
-        if (savedX < 0 || savedY < 0) {
-            savedX = edgeMarginPx
-            savedY = (screenH * 0.22f).roundToInt().coerceAtLeast(topSafeMarginPx)
-        }
-
-        val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
-        }
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            windowType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = savedX
-            y = savedY
-        }
-
-        val owner = OverlayLifecycleOwner().also { it.onCreate() }
-        val composeView = ComposeView(context).apply {
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-            setViewTreeLifecycleOwner(owner)
-            setViewTreeViewModelStoreOwner(owner)
-            setViewTreeSavedStateRegistryOwner(owner)
-            setContent {
-                AthensTheme {
-                    val voiceState by voiceStateFlow.collectAsStateWithLifecycle()
-                    FloatingHudRoot(
-                        state = voiceState,
-                        onTapOrb = {
-                            onSetExpanded(true)
-                        },
-                        onToggleMicOrBargeIn = onToggleMicOrBargeIn,
-                        onStopVoice = onStopVoice,
-                        onMinimize = { onSetExpanded(false) },
-                        onCloseHud = onCloseHud,
-                        onOpenApp = onOpenApp
-                    )
+        isAttaching = true
+        var owner: OverlayLifecycleOwner? = null
+        var container: DraggableOverlayContainer? = null
+        try {
+            val density = context.resources.displayMetrics.density
+            val edgeMarginPx = (12f * density).roundToInt()
+            val topSafeMarginPx = (36f * density).roundToInt()
+            val bottomSafeMarginPx = (56f * density).roundToInt()
+            val (screenW, screenH) = currentScreenBounds()
+            if (savedX < 0 || savedY < 0) {
+                savedX = edgeMarginPx
+                savedY = (screenH * 0.22f).roundToInt().coerceAtLeast(topSafeMarginPx)
+            }
+            val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE
+            }
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                windowType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = savedX
+                y = savedY
+            }
+            val lifecycle = OverlayLifecycleOwner().also { it.onCreate() }
+            owner = lifecycle
+            val composeView = ComposeView(context).apply {
+                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+                setViewTreeLifecycleOwner(lifecycle)
+                setViewTreeViewModelStoreOwner(lifecycle)
+                setViewTreeSavedStateRegistryOwner(lifecycle)
+                setContent {
+                    AthensTheme {
+                        val voiceState by voiceStateFlow.collectAsStateWithLifecycle()
+                        FloatingHudRoot(
+                            state = voiceState,
+                            onTapOrb = { onSetExpanded(true) },
+                            onToggleMicOrBargeIn = onToggleMicOrBargeIn,
+                            onStopVoice = onStopVoice,
+                            onMinimize = { onSetExpanded(false) },
+                            onCloseHud = onCloseHud,
+                            onOpenApp = onOpenApp
+                        )
+                    }
                 }
             }
-        }
-
-        val container = DraggableOverlayContainer(
-            context = context,
-            windowManager = windowManager,
-            params = params,
-            edgeMarginPx = edgeMarginPx,
-            topSafeMarginPx = topSafeMarginPx,
-            bottomSafeMarginPx = bottomSafeMarginPx,
-            screenBoundsProvider = { currentScreenBounds() },
-            onPositionCommitted = { newX, newY ->
-                savedX = newX
-                savedY = newY
-            }
-        ).apply {
-            addView(
-                composeView,
-                FrameLayout.LayoutParams(
+            val overlay = DraggableOverlayContainer(
+                context = context,
+                windowManager = windowManager,
+                params = params,
+                edgeMarginPx = edgeMarginPx,
+                topSafeMarginPx = topSafeMarginPx,
+                bottomSafeMarginPx = bottomSafeMarginPx,
+                screenBoundsProvider = { currentScreenBounds() },
+                onPositionCommitted = { newX, newY ->
+                    savedX = newX
+                    savedY = newY
+                }
+            ).apply {
+                addView(composeView, FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT
-                )
-            )
-            addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
-                val newW = right - left
-                val newH = bottom - top
-                val oldW = oldRight - oldLeft
-                val oldH = oldBottom - oldTop
-                if (newW != oldW || newH != oldH) {
-                    post { clampPositionInsideScreen(screenW, screenH) }
+                ))
+                addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                    if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
+                        post { runCatching { clampPositionInsideScreen(screenW, screenH) } }
+                    }
                 }
             }
-        }
-
-        return runCatching {
-            windowManager.addView(container, params)
-            rootContainer = container
-            lifecycleOwner = owner
+            container = overlay
+            // Reserve before addView so repeated app/notification actions cannot attach twice.
+            rootContainer = overlay
+            lifecycleOwner = lifecycle
             layoutParams = params
+            windowManager.addView(overlay, params)
             true
-        }.getOrElse { err ->
-            Log.e(TAG, "Failed to attach Floating HUD overlay", err)
-            owner.onDestroy()
+        } catch (error: Throwable) {
+            container?.let { failed ->
+                runCatching { if (failed.isAttachedToWindow) windowManager.removeViewImmediate(failed) }
+            }
+            rootContainer = null
+            layoutParams = null
+            lifecycleOwner = null
+            runCatching { owner?.onDestroy() }
+            Log.e(TAG, "Failed to show Floating HUD", error)
+            runCatching { onOverlayError("attach", error) }
             false
+        } finally {
+            isAttaching = false
         }
     }
 
     fun hide() {
         val container = rootContainer ?: return
-        layoutParams?.let {
-            savedX = it.x
-            savedY = it.y
+        layoutParams?.let { savedX = it.x; savedY = it.y }
+        try {
+            if (container.isAttachedToWindow) windowManager.removeViewImmediate(container)
+        } catch (error: Throwable) {
+            Log.e(TAG, "Failed to remove Floating HUD cleanly", error)
+            runCatching { onOverlayError("remove", error) }
+            runCatching {
+                if (container.isAttachedToWindow) windowManager.removeView(container)
+            }.onFailure { fallbackError ->
+                Log.e(TAG, "Floating HUD fallback removal failed", fallbackError)
+                runCatching { onOverlayError("remove_fallback", fallbackError) }
+            }
+        } finally {
+            if (!container.isAttachedToWindow) {
+                rootContainer = null
+                layoutParams = null
+                runCatching { lifecycleOwner?.onDestroy() }
+                lifecycleOwner = null
+            }
         }
-        runCatching {
-            windowManager.removeViewImmediate(container)
-        }.onFailure {
-            runCatching { windowManager.removeView(container) }
-        }
-        rootContainer = null
-        layoutParams = null
-        lifecycleOwner?.onDestroy()
-        lifecycleOwner = null
     }
 
     private fun currentScreenBounds(): Pair<Int, Int> {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = windowManager.currentWindowMetrics.bounds
-            bounds.width() to bounds.height()
-        } else {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bounds = windowManager.currentWindowMetrics.bounds
+                bounds.width() to bounds.height()
+            } else {
+                val dm = context.resources.displayMetrics
+                dm.widthPixels to dm.heightPixels
+            }
+        }.getOrElse {
+            Log.w(TAG, "Unable to read current WindowMetrics; falling back to display metrics", it)
             val dm = context.resources.displayMetrics
-            dm.widthPixels to dm.heightPixels
+            dm.widthPixels.coerceAtLeast(1) to dm.heightPixels.coerceAtLeast(1)
         }
     }
 
@@ -515,7 +539,7 @@ private fun ExpandedHudPanel(
         color = ObsidianVoid.copy(alpha = 0.92f),
         border = BorderStroke(1.2.dp, accent),
         shadowElevation = 10.dp,
-        modifier = Modifier.widthIn(min = 232.dp, max = 264.dp)
+        modifier = Modifier.widthIn(min = 224.dp, max = 264.dp).heightIn(max = 360.dp)
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             Row(
@@ -539,7 +563,7 @@ private fun ExpandedHudPanel(
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     IconButton(
                         onClick = onOpenApp,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.OpenInNew,
@@ -550,7 +574,7 @@ private fun ExpandedHudPanel(
                     }
                     IconButton(
                         onClick = onMinimize,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.CloseFullscreen,
@@ -630,7 +654,7 @@ private fun ExpandedHudPanel(
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 42.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(
                         imageVector = if (state.phase == VoicePhase.LISTENING) Icons.Default.GraphicEq else Icons.Default.Mic,
