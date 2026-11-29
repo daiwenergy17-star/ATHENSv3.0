@@ -8,18 +8,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 
 private val AthensDarkColorScheme = darkColorScheme(
-    primary = HolographicCyan,
+    primary = SovereignAmber,
     onPrimary = ObsidianVoid,
-    primaryContainer = ColorTokens.CyanContainer,
-    onPrimaryContainer = HolographicCyan,
-    secondary = ElectricAzure,
-    onSecondary = TextPrimary,
-    secondaryContainer = ColorTokens.AzureContainer,
-    onSecondaryContainer = AzureGlow,
-    tertiary = SovereignAmber,
+    primaryContainer = ColorTokens.AmberContainer,
+    onPrimaryContainer = SovereignAmber,
+    secondary = HolographicCyan,
+    onSecondary = ObsidianVoid,
+    secondaryContainer = ColorTokens.CyanContainer,
+    onSecondaryContainer = HolographicCyan,
+    tertiary = EmeraldNominal,
     onTertiary = ObsidianVoid,
-    tertiaryContainer = ColorTokens.AmberContainer,
-    onTertiaryContainer = SovereignAmber,
+    tertiaryContainer = ColorTokens.EmeraldContainer,
+    onTertiaryContainer = EmeraldNominal,
     background = ObsidianVoid,
     onBackground = TextPrimary,
     surface = DeepNavySurface,
@@ -39,11 +39,12 @@ private val AthensDarkColorScheme = darkColorScheme(
 )
 
 private object ColorTokens {
-    val CyanContainer = androidx.compose.ui.graphics.Color(0xFF073247)
-    val AzureContainer = androidx.compose.ui.graphics.Color(0xFF102A56)
-    val AmberContainer = androidx.compose.ui.graphics.Color(0xFF3A2A06)
-    val CrimsonContainer = androidx.compose.ui.graphics.Color(0xFF3E0F21)
-    val SubtleDivider = androidx.compose.ui.graphics.Color(0xFF162744)
+    val CyanContainer = androidx.compose.ui.graphics.Color(0xFF18343A)
+    val AzureContainer = androidx.compose.ui.graphics.Color(0xFF22252B)
+    val AmberContainer = androidx.compose.ui.graphics.Color(0xFF3A3124)
+    val EmeraldContainer = androidx.compose.ui.graphics.Color(0xFF17362B)
+    val CrimsonContainer = androidx.compose.ui.graphics.Color(0xFF3A2028)
+    val SubtleDivider = androidx.compose.ui.graphics.Color(0xFF29292F)
 }
 
 val AthensShapes = Shapes(
