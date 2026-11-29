@@ -143,7 +143,7 @@ class AthensAmbientService : Service() {
     }
 
     private fun recordHudFailure(action: String, error: Throwable) {
-        Log.e(TAG, "HUD/$action failed: \${error.javaClass.simpleName}: \${error.message}", error)
+        Log.e(TAG, "HUD/$action failed: ${error.javaClass.simpleName}: ${error.message}", error)
         runCatching {
             serviceScope.launch(Dispatchers.IO) {
                 runCatching {
@@ -152,7 +152,7 @@ class AthensAmbientService : Service() {
                             category = "VOICE",
                             actionName = "hud_$action",
                             inputPayload = "source=app_or_notification",
-                            outputPayload = "\${error.javaClass.simpleName}: \${error.message ?: "unknown error"}".take(500),
+                            outputPayload = "${error.javaClass.simpleName}: ${error.message ?: "unknown error"}".take(500),
                             success = false,
                             durationMs = 0L
                         )
