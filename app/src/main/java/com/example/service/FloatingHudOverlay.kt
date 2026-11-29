@@ -1,11 +1,15 @@
 package com.example.service
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
 import android.os.Build
 import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -15,10 +19,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,7 +61,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.stringResource
@@ -79,6 +82,7 @@ import com.example.R
 import com.example.core.permissions.PermissionHelper
 import com.example.core.voice.VoiceCortexState
 import com.example.core.voice.VoicePhase
+import com.example.ui.components.MarkdownSanitizer
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AthensTheme
 import com.example.ui.theme.CrimsonAlert
@@ -90,6 +94,7 @@ import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.SovereignAmber
 import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class FloatingHudOverlay(
@@ -102,18 +107,32 @@ class FloatingHudOverlay(
     private val onOpenApp: () -> Unit
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private var composeView: ComposeView? = null
+    private var rootContainer: DraggableOverlayContainer? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
     private var layoutParams: WindowManager.LayoutParams? = null
 
+    private var savedX = -1
+    private var savedY = -1
+
     val isShowing: Boolean
-        get() = composeView != null
+        get() = rootContainer != null
 
     fun show(): Boolean {
-        if (composeView != null) return true
+        if (rootContainer != null) return true
         if (!PermissionHelper.hasOverlayPermission(context)) {
             Log.w(TAG, "Cannot show Floating HUD: SYSTEM_ALERT_WINDOW not granted.")
             return false
+        }
+
+        val density = context.resources.displayMetrics.density
+        val edgeMarginPx = (12f * density).roundToInt()
+        val topSafeMarginPx = (36f * density).roundToInt()
+        val bottomSafeMarginPx = (56f * density).roundToInt()
+        val (screenW, screenH) = currentScreenBounds()
+
+        if (savedX < 0 || savedY < 0) {
+            savedX = edgeMarginPx
+            savedY = (screenH * 0.22f).roundToInt().coerceAtLeast(topSafeMarginPx)
         }
 
         val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -132,12 +151,12 @@ class FloatingHudOverlay(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 28
-            y = 220
+            x = savedX
+            y = savedY
         }
 
         val owner = OverlayLifecycleOwner().also { it.onCreate() }
-        val view = ComposeView(context).apply {
+        val composeView = ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setViewTreeLifecycleOwner(owner)
             setViewTreeViewModelStoreOwner(owner)
@@ -147,21 +166,8 @@ class FloatingHudOverlay(
                     val voiceState by voiceStateFlow.collectAsStateWithLifecycle()
                     FloatingHudRoot(
                         state = voiceState,
-                        onDrag = { dx, dy ->
-                            params.x += dx.roundToInt()
-                            params.y += dy.roundToInt()
-                            runCatching {
-                                if (composeView != null) {
-                                    windowManager.updateViewLayout(this, params)
-                                }
-                            }
-                        },
                         onTapOrb = {
-                            if (voiceState.phase == VoicePhase.IDLE || voiceState.phase == VoicePhase.ERROR) {
-                                onSetExpanded(true)
-                            } else {
-                                onSetExpanded(!voiceState.isHudExpanded)
-                            }
+                            onSetExpanded(true)
                         },
                         onToggleMicOrBargeIn = onToggleMicOrBargeIn,
                         onStopVoice = onStopVoice,
@@ -173,9 +179,40 @@ class FloatingHudOverlay(
             }
         }
 
+        val container = DraggableOverlayContainer(
+            context = context,
+            windowManager = windowManager,
+            params = params,
+            edgeMarginPx = edgeMarginPx,
+            topSafeMarginPx = topSafeMarginPx,
+            bottomSafeMarginPx = bottomSafeMarginPx,
+            screenBoundsProvider = { currentScreenBounds() },
+            onPositionCommitted = { newX, newY ->
+                savedX = newX
+                savedY = newY
+            }
+        ).apply {
+            addView(
+                composeView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                val newW = right - left
+                val newH = bottom - top
+                val oldW = oldRight - oldLeft
+                val oldH = oldBottom - oldTop
+                if (newW != oldW || newH != oldH) {
+                    post { clampPositionInsideScreen(screenW, screenH) }
+                }
+            }
+        }
+
         return runCatching {
-            windowManager.addView(view, params)
-            composeView = view
+            windowManager.addView(container, params)
+            rootContainer = container
             lifecycleOwner = owner
             layoutParams = params
             true
@@ -187,16 +224,130 @@ class FloatingHudOverlay(
     }
 
     fun hide() {
-        val view = composeView ?: return
-        runCatching {
-            windowManager.removeViewImmediate(view)
-        }.onFailure {
-            runCatching { windowManager.removeView(view) }
+        val container = rootContainer ?: return
+        layoutParams?.let {
+            savedX = it.x
+            savedY = it.y
         }
-        composeView = null
+        runCatching {
+            windowManager.removeViewImmediate(container)
+        }.onFailure {
+            runCatching { windowManager.removeView(container) }
+        }
+        rootContainer = null
         layoutParams = null
         lifecycleOwner?.onDestroy()
         lifecycleOwner = null
+    }
+
+    private fun currentScreenBounds(): Pair<Int, Int> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager.currentWindowMetrics.bounds
+            bounds.width() to bounds.height()
+        } else {
+            val dm = context.resources.displayMetrics
+            dm.widthPixels to dm.heightPixels
+        }
+    }
+
+    private class DraggableOverlayContainer(
+        context: Context,
+        private val windowManager: WindowManager,
+        private val params: WindowManager.LayoutParams,
+        private val edgeMarginPx: Int,
+        private val topSafeMarginPx: Int,
+        private val bottomSafeMarginPx: Int,
+        private val screenBoundsProvider: () -> Pair<Int, Int>,
+        private val onPositionCommitted: (Int, Int) -> Unit
+    ) : FrameLayout(context) {
+
+        private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        private var downRawX = 0f
+        private var downRawY = 0f
+        private var downParamX = 0
+        private var downParamY = 0
+        private var isDragging = false
+
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
+                    downParamX = params.x
+                    downParamY = params.y
+                    isDragging = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = abs(ev.rawX - downRawX)
+                    val dy = abs(ev.rawY - downRawY)
+                    if (dx > touchSlop || dy > touchSlop) {
+                        isDragging = true
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP,
+                MotionEvent.ACTION_CANCEL -> {
+                    isDragging = false
+                }
+            }
+            return false
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    if (isDragging) {
+                        val (screenW, screenH) = screenBoundsProvider()
+                        val viewW = width.coerceAtLeast(1)
+                        val viewH = height.coerceAtLeast(1)
+                        val maxX = (screenW - viewW - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+                        val maxY = (screenH - viewH - bottomSafeMarginPx).coerceAtLeast(topSafeMarginPx)
+
+                        params.x = (downParamX + (event.rawX - downRawX).roundToInt())
+                            .coerceIn(edgeMarginPx, maxX)
+                        params.y = (downParamY + (event.rawY - downRawY).roundToInt())
+                            .coerceIn(topSafeMarginPx, maxY)
+
+                        runCatching {
+                            if (isAttachedToWindow) {
+                                windowManager.updateViewLayout(this, params)
+                            }
+                        }
+                        onPositionCommitted(params.x, params.y)
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP,
+                MotionEvent.ACTION_CANCEL -> {
+                    if (isDragging) {
+                        isDragging = false
+                        onPositionCommitted(params.x, params.y)
+                        return true
+                    }
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+
+        fun clampPositionInsideScreen(fallbackW: Int, fallbackH: Int) {
+            if (!isAttachedToWindow) return
+            val (screenW, screenH) = screenBoundsProvider()
+            val w = if (screenW > 0) screenW else fallbackW
+            val h = if (screenH > 0) screenH else fallbackH
+            val viewW = width.coerceAtLeast(1)
+            val viewH = height.coerceAtLeast(1)
+            val maxX = (w - viewW - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+            val maxY = (h - viewH - bottomSafeMarginPx).coerceAtLeast(topSafeMarginPx)
+            val clampedX = params.x.coerceIn(edgeMarginPx, maxX)
+            val clampedY = params.y.coerceIn(topSafeMarginPx, maxY)
+            if (clampedX != params.x || clampedY != params.y) {
+                params.x = clampedX
+                params.y = clampedY
+                runCatching { windowManager.updateViewLayout(this, params) }
+                onPositionCommitted(clampedX, clampedY)
+            }
+        }
     }
 
     private class OverlayLifecycleOwner :
@@ -240,7 +391,6 @@ class FloatingHudOverlay(
 @Composable
 private fun FloatingHudRoot(
     state: VoiceCortexState,
-    onDrag: (Float, Float) -> Unit,
     onTapOrb: () -> Unit,
     onToggleMicOrBargeIn: () -> Unit,
     onStopVoice: () -> Unit,
@@ -266,14 +416,12 @@ private fun FloatingHudRoot(
                 phase = state.phase,
                 rmsNormalized = state.rmsNormalized,
                 accent = accent,
-                onDrag = onDrag,
                 onClick = onTapOrb
             )
         } else {
             ExpandedHudPanel(
                 state = state,
                 accent = accent,
-                onDrag = onDrag,
                 onToggleMicOrBargeIn = onToggleMicOrBargeIn,
                 onStopVoice = onStopVoice,
                 onMinimize = onMinimize,
@@ -289,13 +437,12 @@ private fun CollapsedHudOrb(
     phase: VoicePhase,
     rmsNormalized: Float,
     accent: Color,
-    onDrag: (Float, Float) -> Unit,
     onClick: () -> Unit
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "orb_pulse")
     val pulse by infiniteTransition.animateFloat(
         initialValue = 0.96f,
-        targetValue = 1.08f,
+        targetValue = 1.07f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 900),
             repeatMode = RepeatMode.Reverse
@@ -303,7 +450,7 @@ private fun CollapsedHudOrb(
         label = "orb_scale"
     )
     val dynamicScale = if (phase == VoicePhase.LISTENING) {
-        1f + (rmsNormalized * 0.2f)
+        1f + (rmsNormalized * 0.18f)
     } else if (phase != VoicePhase.IDLE) {
         pulse
     } else {
@@ -313,18 +460,13 @@ private fun CollapsedHudOrb(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(64.dp)
-            .pointerInput(Unit) {
-                detectDragGestures { change, dragAmount ->
-                    change.consume()
-                    onDrag(dragAmount.x, dragAmount.y)
-                }
-            }
+            .size(56.dp)
+            .clip(CircleShape)
             .clickable(onClick = onClick)
     ) {
         Box(
             modifier = Modifier
-                .size(56.dp)
+                .size(50.dp)
                 .scale(dynamicScale)
                 .clip(CircleShape)
                 .background(
@@ -336,9 +478,9 @@ private fun CollapsedHudOrb(
         Surface(
             shape = CircleShape,
             color = DeepNavySurface.copy(alpha = 0.94f),
-            border = BorderStroke(1.8.dp, accent),
+            border = BorderStroke(1.6.dp, accent),
             shadowElevation = 8.dp,
-            modifier = Modifier.size(52.dp)
+            modifier = Modifier.size(48.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 val icon = when (phase) {
@@ -351,7 +493,7 @@ private fun CollapsedHudOrb(
                     imageVector = icon,
                     contentDescription = stringResource(R.string.cd_hud_orb),
                     tint = accent,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
         }
@@ -362,7 +504,6 @@ private fun CollapsedHudOrb(
 private fun ExpandedHudPanel(
     state: VoiceCortexState,
     accent: Color,
-    onDrag: (Float, Float) -> Unit,
     onToggleMicOrBargeIn: () -> Unit,
     onStopVoice: () -> Unit,
     onMinimize: () -> Unit,
@@ -370,20 +511,13 @@ private fun ExpandedHudPanel(
     onOpenApp: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = ObsidianVoid.copy(alpha = 0.92f),
         border = BorderStroke(1.2.dp, accent),
-        shadowElevation = 12.dp,
-        modifier = Modifier
-            .widthIn(min = 276.dp, max = 320.dp)
-            .pointerInput(Unit) {
-                detectDragGestures { change, dragAmount ->
-                    change.consume()
-                    onDrag(dragAmount.x, dragAmount.y)
-                }
-            }
+        shadowElevation = 10.dp,
+        modifier = Modifier.widthIn(min = 232.dp, max = 264.dp)
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -391,18 +525,22 @@ private fun ExpandedHudPanel(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = "ATHENS HUD",
+                        text = "ATHENS",
                         style = MaterialTheme.typography.titleSmall,
                         color = HolographicCyan
                     )
                     StatusPill(label = state.phase.name, color = accent)
                 }
 
-                Row {
-                    IconButton(onClick = onOpenApp, modifier = Modifier.size(36.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    IconButton(
+                        onClick = onOpenApp,
+                        modifier = Modifier.size(38.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                             contentDescription = stringResource(R.string.cd_hud_open_app),
@@ -410,7 +548,10 @@ private fun ExpandedHudPanel(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    IconButton(onClick = onMinimize, modifier = Modifier.size(36.dp)) {
+                    IconButton(
+                        onClick = onMinimize,
+                        modifier = Modifier.size(40.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Default.CloseFullscreen,
                             contentDescription = stringResource(R.string.cd_hud_minimize),
@@ -418,7 +559,10 @@ private fun ExpandedHudPanel(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    IconButton(onClick = onCloseHud, modifier = Modifier.size(36.dp)) {
+                    IconButton(
+                        onClick = onCloseHud,
+                        modifier = Modifier.size(40.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = stringResource(R.string.cd_hud_close),
@@ -429,17 +573,17 @@ private fun ExpandedHudPanel(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
             Text(
                 text = state.activeToolName?.let { "Tool: $it" } ?: state.statusDetail,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
                 color = accent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
 
-            val displayText = when {
+            val rawDisplayText = when {
                 state.errorMessage != null -> state.errorMessage
                 state.phase == VoicePhase.LISTENING && state.partialTranscript.isNotBlank() ->
                     "“${state.partialTranscript}”"
@@ -447,24 +591,26 @@ private fun ExpandedHudPanel(
                 state.lastTranscript.isNotBlank() -> "นายท่าน: ${state.lastTranscript}"
                 else -> "พร้อมรับคำสั่งเสียงครับนายท่าน"
             }
+            val cleanDisplayText = MarkdownSanitizer.stripForDisplay(rawDisplayText)
+                .ifBlank { "พร้อมรับคำสั่งเสียงครับนายท่าน" }
 
             Spacer(modifier = Modifier.height(6.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 44.dp, max = 140.dp)
-                    .background(DeepNavySurface.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
-                    .padding(10.dp)
+                    .heightIn(min = 36.dp, max = 92.dp)
+                    .background(DeepNavySurface.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
-                    text = displayText,
+                    text = cleanDisplayText,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (state.errorMessage != null) CrimsonAlert else MaterialTheme.colorScheme.onSurface
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -477,34 +623,36 @@ private fun ExpandedHudPanel(
                 }
                 Button(
                     onClick = onToggleMicOrBargeIn,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = accent,
                         contentColor = ObsidianVoid
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 42.dp)
                 ) {
                     Icon(
                         imageVector = if (state.phase == VoicePhase.LISTENING) Icons.Default.GraphicEq else Icons.Default.Mic,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(primaryLabel)
+                    Text(primaryLabel, style = MaterialTheme.typography.labelLarge)
                 }
 
                 if (state.phase != VoicePhase.IDLE && state.phase != VoicePhase.ERROR) {
                     OutlinedButton(
                         onClick = onStopVoice,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         border = BorderStroke(1.dp, CrimsonAlert),
-                        modifier = Modifier.heightIn(min = 48.dp)
+                        modifier = Modifier.heightIn(min = 42.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Stop,
                             contentDescription = stringResource(R.string.cd_stop_generation),
                             tint = CrimsonAlert,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }

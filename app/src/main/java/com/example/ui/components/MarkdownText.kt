@@ -450,23 +450,53 @@ internal fun parseInlineMarkdown(
 }
 
 object MarkdownSanitizer {
+    private val codeFenceHeaderRegex = Regex("```[a-zA-Z0-9_+-]*\\s*")
     private val codeFenceRegex = Regex("```[\\s\\S]*?```")
     private val unclosedFenceRegex = Regex("```[\\s\\S]*$")
+    private val markdownLinkRegex = Regex("\\[([^\\]]+)]\\([^)]+\\)")
     private val inlineCodeRegex = Regex("`([^`]+)`")
-    private val headingRegex = Regex("(?m)^#{1,6}\\s+")
-    private val bulletRegex = Regex("(?m)^\\s*[-*+]\\s+")
-    private val boldItalicRegex = Regex("\\*\\*|__|\\*")
+    private val headingRegex = Regex("(?m)^\\s*#{1,6}\\s*")
+    private val bulletDashRegex = Regex("(?m)^\\s*[-*+]\\s+")
+    private val blockquoteRegex = Regex("(?m)^\\s*>\\s?")
+    private val italicUnderscoreRegex = Regex("(?<!\\w)_([^_]+)_(?!\\w)")
+    private val horizontalRuleRegex = Regex("(?m)^\\s*(?:---|\\*\\*\\*|___)\\s*$")
+    private val strayMarkdownCharsRegex = Regex("[*`#]")
+    private val multiBlankLinesRegex = Regex("\\n{3,}")
     private val multiSpaceRegex = Regex("\\s+")
+
+    fun stripForDisplay(markdown: String): String {
+        return markdown
+            .replace("\r\n", "\n")
+            .replace(markdownLinkRegex, "$1")
+            .replace(horizontalRuleRegex, "")
+            .replace(codeFenceHeaderRegex, "")
+            .replace("```", "")
+            .replace(inlineCodeRegex, "$1")
+            .replace(headingRegex, "")
+            .replace(bulletDashRegex, "• ")
+            .replace(blockquoteRegex, "")
+            .replace(italicUnderscoreRegex, "$1")
+            .replace("**", "")
+            .replace("__", "")
+            .replace(strayMarkdownCharsRegex, "")
+            .replace(multiBlankLinesRegex, "\n\n")
+            .trim()
+    }
 
     fun stripForSpeech(markdown: String): String {
         return markdown
+            .replace(markdownLinkRegex, "$1")
             .replace(codeFenceRegex, " ")
             .replace(unclosedFenceRegex, " ")
             .replace(inlineCodeRegex, "$1")
             .replace(headingRegex, "")
-            .replace(bulletRegex, "")
-            .replace(boldItalicRegex, "")
-            .replace("> ", "")
+            .replace(bulletDashRegex, " ")
+            .replace(blockquoteRegex, "")
+            .replace(italicUnderscoreRegex, "$1")
+            .replace("**", "")
+            .replace("__", "")
+            .replace(strayMarkdownCharsRegex, "")
+            .replace("•", " ")
             .replace(multiSpaceRegex, " ")
             .trim()
     }

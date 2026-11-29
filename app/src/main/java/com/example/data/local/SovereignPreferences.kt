@@ -55,7 +55,7 @@ data class SovereignSettings(
         get() = resolveEffectiveApiKey().isNotBlank()
 
     companion object {
-        const val DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+        const val DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
     }
 }
 
@@ -76,18 +76,11 @@ class SovereignPreferences(private val context: Context) {
     }
 
     val settingsFlow: Flow<SovereignSettings> = context.sovereignDataStore.data.map { prefs ->
-        val rawModel = prefs[Keys.GEMINI_MODEL_ID]?.trim()?.removePrefix("models/").orEmpty()
-        val resolvedModel = when {
-            rawModel.isBlank() -> SovereignSettings.DEFAULT_GEMINI_MODEL
-            rawModel.startsWith("gemini-2.") || rawModel.startsWith("gemini-1.") ->
-                SovereignSettings.DEFAULT_GEMINI_MODEL
-            else -> rawModel
-        }
         SovereignSettings(
             routingPolicy = prefs[Keys.ROUTING_POLICY]?.let { raw ->
                 RoutingPolicy.entries.firstOrNull { it.name == raw }
             } ?: RoutingPolicy.AUTO,
-            geminiModelId = resolvedModel,
+            geminiModelId = SovereignSettings.DEFAULT_GEMINI_MODEL,
             customGeminiApiKey = prefs[Keys.CUSTOM_GEMINI_KEY] ?: "",
             preferredBackend = prefs[Keys.PREFERRED_BACKEND] ?: "CPU",
             sovereignOverrideEnabled = prefs[Keys.SOVEREIGN_OVERRIDE] ?: true,
@@ -108,11 +101,10 @@ class SovereignPreferences(private val context: Context) {
         context.sovereignDataStore.edit { it[Keys.ROUTING_POLICY] = policy.name }
     }
 
-    suspend fun setGeminiModelId(modelId: String) {
-        val normalized = modelId.trim()
-            .removePrefix("models/")
-            .ifBlank { SovereignSettings.DEFAULT_GEMINI_MODEL }
-        context.sovereignDataStore.edit { it[Keys.GEMINI_MODEL_ID] = normalized }
+    suspend fun setGeminiModelId(@Suppress("UNUSED_PARAMETER") modelId: String) {
+        context.sovereignDataStore.edit {
+            it[Keys.GEMINI_MODEL_ID] = SovereignSettings.DEFAULT_GEMINI_MODEL
+        }
     }
 
     suspend fun setCustomGeminiApiKey(apiKey: String) {

@@ -114,11 +114,11 @@ class GeminiRestClient(
                 }
                 putJsonObject("generationConfig") {
                     put("temperature", 0.7)
-                    put("maxOutputTokens", 2048)
+                    put("maxOutputTokens", MAX_OUTPUT_TOKENS)
                 }
             }.toString()
 
-            val cleanModelId = modelId.trim().removePrefix("models/").ifBlank { "gemini-3.8-flash" }
+            val cleanModelId = DEFAULT_MODEL_ID
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModelId:streamGenerateContent?alt=sse&key=$apiKey"
             val request = Request.Builder()
                 .url(url)
@@ -287,7 +287,7 @@ class GeminiRestClient(
                 }
             }.toString()
 
-            val cleanModelId = modelId.trim().removePrefix("models/").ifBlank { "gemini-3.8-flash" }
+            val cleanModelId = DEFAULT_MODEL_ID
             val request = Request.Builder()
                 .url("https://generativelanguage.googleapis.com/v1beta/models/$cleanModelId:generateContent?key=$apiKey")
                 .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -352,6 +352,8 @@ class GeminiRestClient(
 
     companion object {
         private const val TAG = "GeminiRestClient"
+        const val DEFAULT_MODEL_ID = "gemini-3.5-flash-lite"
+        const val MAX_OUTPUT_TOKENS = 8192
         val RETRY_503_DELAYS_MS = longArrayOf(1200L, 2000L)
     }
 }

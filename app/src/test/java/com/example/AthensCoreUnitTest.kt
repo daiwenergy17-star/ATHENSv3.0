@@ -38,7 +38,7 @@ class AthensCoreUnitTest {
             routingPolicy = RoutingPolicy.AUTO,
             customGeminiApiKey = ""
         )
-        assertEquals("gemini-3.8-flash", placeholderSettings.geminiModelId)
+        assertEquals("gemini-3.5-flash-lite", placeholderSettings.geminiModelId)
         // Unless injected via .env, MY_GEMINI_API_KEY placeholder should not count as valid key
         if (BuildConfig.GEMINI_API_KEY == "MY_GEMINI_API_KEY" || BuildConfig.GEMINI_API_KEY.isBlank()) {
             assertFalse(placeholderSettings.hasValidGeminiKey)
@@ -49,24 +49,36 @@ class AthensCoreUnitTest {
     }
 
     @Test
-    fun `markdown sanitizer strips formatting and code blocks for TTS`() {
+    fun `markdown sanitizer strips formatting and code blocks for HUD and TTS`() {
         val raw = """
             ### สถานะระบบ
-            - **Battery**: `85%` พร้อมใช้งานครับนายท่าน
+            * **Battery**: `85%` _พร้อมใช้งาน_ *ด่วน*
             ```kotlin
             val x = 42
             ```
         """.trimIndent()
+
+        val hudDisplay = MarkdownSanitizer.stripForDisplay(raw)
+        assertFalse(hudDisplay.contains("**"))
+        assertFalse(hudDisplay.contains("*"))
+        assertFalse(hudDisplay.contains("#"))
+        assertFalse(hudDisplay.contains("`"))
+        assertTrue(hudDisplay.contains("• Battery: 85% พร้อมใช้งาน ด่วน"))
+
         val spoken = MarkdownSanitizer.stripForSpeech(raw)
         assertFalse(spoken.contains("**"))
+        assertFalse(spoken.contains("*"))
         assertFalse(spoken.contains("```"))
+        assertFalse(spoken.contains("`"))
         assertFalse(spoken.contains("###"))
         assertTrue(spoken.contains("สถานะระบบ"))
         assertTrue(spoken.contains("Battery: 85%"))
     }
 
     @Test
-    fun `gemini rest client configures two auto retries between 1 and 2 seconds for 503`() {
+    fun `gemini rest client locks gemini-3_5-flash-lite, raises maxOutputTokens, and keeps 503 retries`() {
+        assertEquals("gemini-3.5-flash-lite", GeminiRestClient.DEFAULT_MODEL_ID)
+        assertTrue(GeminiRestClient.MAX_OUTPUT_TOKENS >= 8192)
         assertEquals(2, GeminiRestClient.RETRY_503_DELAYS_MS.size)
         assertTrue(GeminiRestClient.RETRY_503_DELAYS_MS.all { it in 1000L..2500L })
     }

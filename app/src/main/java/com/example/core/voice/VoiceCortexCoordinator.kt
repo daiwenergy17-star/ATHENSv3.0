@@ -426,11 +426,11 @@ class VoiceCortexCoordinator(
                         }
                         is RouterStreamEvent.TextDelta -> {
                             accumulatedText.append(event.chunk)
-                            val preview = accumulatedText.toString()
+                            val cleanPreview = MarkdownSanitizer.stripForDisplay(accumulatedText.toString())
                             _state.update {
                                 it.copy(
                                     phase = if (settings.voiceAutoSpeak) VoicePhase.SPEAKING else VoicePhase.THINKING,
-                                    activeReplyPreview = preview,
+                                    activeReplyPreview = cleanPreview,
                                     activeToolName = null,
                                     statusDetail = if (settings.voiceAutoSpeak) "กำลังพูดตอบกลับ..." else "กำลังสร้างคำตอบ..."
                                 )
@@ -473,7 +473,7 @@ class VoiceCortexCoordinator(
 
                             _state.update {
                                 it.copy(
-                                    activeReplyPreview = event.fullText,
+                                    activeReplyPreview = MarkdownSanitizer.stripForDisplay(event.fullText),
                                     activeToolName = null
                                 )
                             }
