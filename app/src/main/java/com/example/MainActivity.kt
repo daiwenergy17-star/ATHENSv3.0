@@ -118,6 +118,11 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
+    // ChatMessageEntity stores the measured RouterStreamEvent latency for each completed response.
+    // Restrict the dashboard metric to Gemini REST responses and retain the latest successful value.
+    val latestGeminiLatencyMs = chatMessages.lastOrNull {
+        it.role == "model" && it.engineSource == "CLOUD_GEMINI" && it.latencyMs > 0L
+    }?.latencyMs ?: 0L
     val chatStreamState by viewModel.chatStreamState.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
     val models by viewModel.models.collectAsStateWithLifecycle()
@@ -255,19 +260,23 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
             containerColor = ObsidianVoid,
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
-                CenterAlignedTopAppBar(
-                    title = {
-                        Text(
-                            text = "A.T.H.E.N.S.",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = SovereignAmber
+                // The Orb dashboard already carries the ATHENS brand lockup below the orb.
+                // Keep the shared app bar on Chat, Settings, and Audit/Diagnostics only.
+                if (currentDestination?.hasRoute(DashboardRoute::class) != true) {
+                    CenterAlignedTopAppBar(
+                        title = {
+                            Text(
+                                text = "A.T.H.E.N.S.",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = SovereignAmber
+                            )
+                        },
+                        colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                            containerColor = ObsidianVoid,
+                            titleContentColor = SovereignAmber
                         )
-                    },
-                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                        containerColor = ObsidianVoid,
-                        titleContentColor = SovereignAmber
                     )
-                )
+                }
             },
             bottomBar = {
                 if (!useRail) {
@@ -343,6 +352,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             telemetry = telemetry,
                             settings = settings,
                             voiceState = voiceState,
+                            latencyMs = latestGeminiLatencyMs,
                             onOrbClick = { triggerVoiceMicWithPermission() },
                             onToggleAmbientService = ::toggleAmbientServiceAction,
                             onToggleFloatingHud = ::toggleFloatingHudAction
