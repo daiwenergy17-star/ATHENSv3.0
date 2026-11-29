@@ -3,6 +3,7 @@ package com.example.data.repository
 import android.net.Uri
 import com.example.core.ai.AmmsModelManager
 import com.example.core.ai.GeminiRestClient
+import com.example.core.ai.VisionAnalysisResult
 import com.example.core.ai.IntelligenceRouter
 import com.example.core.ai.LocalEngineState
 import com.example.core.ai.LocalInferenceEngine
@@ -86,6 +87,46 @@ class AthensRepository(
                 engineSource = engineSource,
                 toolCallsJson = toolCallsJson,
                 latencyMs = latencyMs
+            )
+        )
+    }
+
+
+    suspend fun analyzeImage(prompt: String, imageBase64: String): Result<VisionAnalysisResult> {
+        val cleanPrompt = prompt.trim().ifBlank { GeminiRestClient.DEFAULT_VISION_PROMPT }
+        val settings = preferences.currentSettings()
+        database.chatDao().insertMessage(
+            ChatMessageEntity(role = "user", content = "📷 $cleanPrompt", engineSource = "SYSTEM")
+        )
+        val result = geminiRestClient.generateContentWithImage(
+            apiKey = settings.resolveEffectiveApiKey(),
+            modelId = settings.geminiModelId,
+            witLevel = settings.witLevel,
+            userPrompt = cleanPrompt,
+            imageBase64 = imageBase64
+        )
+        result.onSuccess { vision ->
+            database.chatDao().insertMessage(
+                ChatMessageEntity(
+                    role = "model",
+                    content = vision.reply,
+                    engineSource = "CLOUD_GEMINI",
+                    latencyMs = vision.latencyMs
+                )
+            )
+        }
+        return result
+    }
+
+    suspend fun recordVisionAudit(actionName: String, success: Boolean, durationMs: Long, details: String) {
+        database.auditLogDao().insertLog(
+            AuditLogEntity(
+                category = "VISION",
+                actionName = actionName.take(120),
+                inputPayload = "",
+                outputPayload = details.take(500),
+                success = success,
+                durationMs = durationMs.coerceAtLeast(0L)
             )
         )
     }
