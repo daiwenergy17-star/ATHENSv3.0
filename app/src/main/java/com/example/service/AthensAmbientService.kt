@@ -203,6 +203,7 @@ class AthensAmbientService : Service() {
         runCatching {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val projection = manager.getMediaProjection(resultCode, resultData)
+                ?: error("MediaProjection unavailable after user consent")
             mediaProjection = projection
             val metrics = resources.displayMetrics
             val width = metrics.widthPixels.coerceAtLeast(1)
