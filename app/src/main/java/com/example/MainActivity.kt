@@ -342,33 +342,10 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                         DashboardScreen(
                             telemetry = telemetry,
                             settings = settings,
-                            localEngineState = localEngineState,
                             voiceState = voiceState,
-                            permissionSnapshot = permissionSnapshot,
-                            connectionTestState = connectionTestState,
-                            onRefreshTelemetry = viewModel::refreshTelemetry,
-                            onSelectRoutingPolicy = viewModel::setRoutingPolicy,
-                            onSelectWitLevel = viewModel::setWitLevel,
-                            onTestGemini = viewModel::testGeminiConnection,
-                            onRunDiagnosticInConsole = { prompt ->
-                                navigateTo(ChatRoute)
-                                viewModel.sendPrompt(prompt)
-                            },
-                            onNavigateToModels = { navigateTo(ModelsRoute) },
-                            onRequestMicPermission = {
-                                pendingMicStartVoice = false
-                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            },
-                            onRequestOverlayPermission = {
-                                pendingOverlayShowHud = false
-                                overlaySettingsLauncher.launch(PermissionHelper.createOverlaySettingsIntent(context))
-                            },
-                            onRequestNotificationPermission = { requestNotificationIfNeeded() },
+                            onOrbClick = { triggerVoiceMicWithPermission() },
                             onToggleAmbientService = { toggleAmbientServiceAction() },
-                            onToggleFloatingHud = { toggleFloatingHudAction() },
-                            onToggleVoiceAutoSpeak = viewModel::setVoiceAutoSpeak,
-                            onToggleHandsFreeBargeIn = viewModel::setHandsFreeBargeIn,
-                            onSelectVoiceLanguage = viewModel::setVoiceLanguageTag
+                            onToggleFloatingHud = { toggleFloatingHudAction() }
                         )
                     }
                     composable<ChatRoute> {
@@ -393,6 +370,24 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             downloadProgress = downloadProgress,
                             ammsFeedback = ammsFeedback,
                             connectionTestState = connectionTestState,
+                            voiceState = voiceState,
+                            permissionSnapshot = permissionSnapshot,
+                            onSelectRoutingPolicy = viewModel::setRoutingPolicy,
+                            onSelectWitLevel = viewModel::setWitLevel,
+                            onRequestMicPermission = {
+                                pendingMicStartVoice = false
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            onRequestOverlayPermission = {
+                                pendingOverlayShowHud = false
+                                overlaySettingsLauncher.launch(PermissionHelper.createOverlaySettingsIntent(context))
+                            },
+                            onRequestNotificationPermission = { requestNotificationIfNeeded() },
+                            onToggleAmbientService = { toggleAmbientServiceAction() },
+                            onToggleFloatingHud = { toggleFloatingHudAction() },
+                            onToggleVoiceAutoSpeak = viewModel::setVoiceAutoSpeak,
+                            onToggleHandsFreeBargeIn = viewModel::setHandsFreeBargeIn,
+                            onSelectVoiceLanguage = viewModel::setVoiceLanguageTag,
                             onSelectGeminiModel = viewModel::setGeminiModelId,
                             onSaveApiKey = viewModel::saveCustomGeminiApiKey,
                             onTestGeminiConnection = viewModel::testGeminiConnection,
