@@ -1,5 +1,12 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -29,6 +36,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
@@ -56,6 +64,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -93,9 +102,24 @@ fun ChatScreen(
     onStopVoice: () -> Unit,
     onClearHistory: () -> Unit,
     onDismissError: () -> Unit,
+    onAnalyzeImage: (String, Bitmap) -> Unit,
+    onCameraAudit: (String, Boolean, Long, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var inputText by rememberSaveable { mutableStateOf("") }
+    var showCameraDialog by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        onCameraAudit(
+            actionName = "camera_permission",
+            success = granted,
+            durationMs = 0L,
+            details = if (granted) "CAMERA permission granted" else "CAMERA permission denied"
+        )
+        if (granted) showCameraDialog = true
+    }
     val listState = rememberLazyListState()
     val isBusy = streamState is ChatStreamUiState.Routing ||
         streamState is ChatStreamUiState.ExecutingTool ||
@@ -323,6 +347,26 @@ fun ChatScreen(
                         .testTag("chat_prompt_input")
                 )
 
+
+                FilledIconButton(
+                    onClick = {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (granted) showCameraDialog = true
+                        else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    },
+                    enabled = !isBusy,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = ElevatedCommandCard,
+                        contentColor = SovereignAmber
+                    ),
+                    modifier = Modifier.size(48.dp).testTag("camera_vision_button")
+                ) {
+                    Icon(Icons.Default.PhotoCamera, contentDescription = "เปิดกล้องวิเคราะห์ภาพ")
+                }
+
                 val micContainerColor = when (voiceState.phase) {
                     VoicePhase.LISTENING -> EmeraldNominal
                     VoicePhase.SPEAKING -> ElectricAzure
@@ -397,7 +441,22 @@ fun ChatScreen(
             }
         }
     }
+
+    if (showCameraDialog) {
+        CameraVisionDialog(
+            onDismiss = { showCameraDialog = false },
+            onCapture = { bitmap ->
+                showCameraDialog = false
+                val prompt = inputText.trim().ifBlank { DEFAULT_VISION_PROMPT }
+                inputText = ""
+                onAnalyzeImage(prompt, bitmap)
+            },
+            onAuditEvent = onCameraAudit
+        )
+    }
 }
+
+private const val DEFAULT_VISION_PROMPT = "วิเคราะห์สิ่งที่เห็นในภาพนี้ให้กระชับครับ"
 
 @Composable
 private fun VoiceCortexBanner(
