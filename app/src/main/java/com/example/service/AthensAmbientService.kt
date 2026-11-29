@@ -125,7 +125,7 @@ class AthensAmbientService : Service() {
         val fgsType = when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
-                    if (micReady) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+                    (if (micReady) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
             }
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
                 if (micReady) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
