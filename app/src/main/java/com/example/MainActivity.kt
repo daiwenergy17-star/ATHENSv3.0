@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -258,12 +259,12 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                         Text(
                             text = "A.T.H.E.N.S.",
                             style = MaterialTheme.typography.titleLarge,
-                            color = HolographicCyan
+                            color = SovereignAmber
                         )
                     },
                     colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                        containerColor = DeepNavySurface,
-                        titleContentColor = HolographicCyan
+                        containerColor = ObsidianVoid,
+                        titleContentColor = SovereignAmber
                     )
                 )
             },
@@ -286,9 +287,9 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                                 },
                                 label = { Text(stringResource(item.labelRes)) },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = HolographicCyan,
-                                    selectedTextColor = HolographicCyan,
-                                    indicatorColor = HolographicCyan.copy(alpha = 0.16f),
+                                    selectedIconColor = SovereignAmber,
+                                    selectedTextColor = SovereignAmber,
+                                    indicatorColor = Color(0x603A3124),
                                     unselectedIconColor = TextSecondary,
                                     unselectedTextColor = TextSecondary
                                 ),
