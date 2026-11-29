@@ -15,6 +15,7 @@ fun DashboardScreen(
     telemetry: DeviceTelemetrySnapshot,
     settings: SovereignSettings,
     voiceState: VoiceCortexState,
+    latencyMs: Long,
     onOrbClick: () -> Unit,
     onToggleAmbientService: () -> Unit,
     onToggleFloatingHud: () -> Unit,
@@ -40,7 +41,7 @@ fun DashboardScreen(
         state = OrbDashboardState(
             networkBars = if (telemetry.isOnline) 4 else 0,
             networkLabel = networkLabel,
-            latencyMs = 0L,
+            latencyMs = latencyMs,
             bottomLeftTitle = "BATTERY",
             bottomLeftValue = "${telemetry.batteryPercent}%",
             modelName = settings.geminiModelId,
