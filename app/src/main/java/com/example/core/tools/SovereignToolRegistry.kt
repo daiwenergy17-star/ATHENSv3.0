@@ -1,6 +1,8 @@
 package com.example.core.tools
 
 import android.os.SystemClock
+import com.example.core.media.MediaPipelineManager
+import com.example.core.media.TrackInfo
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
@@ -40,7 +42,8 @@ class SovereignToolRegistry(
     private val telemetryCollector: DeviceTelemetryCollector,
     private val auditLogDao: AuditLogDao,
     private val localModelDao: LocalModelDao,
-    private val preferences: SovereignPreferences
+    private val preferences: SovereignPreferences,
+    private val mediaPipelineManager: MediaPipelineManager? = null
 ) {
     fun geminiToolDeclarations(): JsonArray = buildJsonArray {
         add(buildJsonObject {
@@ -124,6 +127,31 @@ class SovereignToolRegistry(
                     val query = args["query"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     val limit = args["limit"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.coerceIn(1, 20) ?: 6
                     handleSearchAuditLogs(query, limit)
+                }
+                "search_youtube_music" -> {
+                    val query = args["query"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val manager = mediaPipelineManager ?: error("Media pipeline unavailable")
+                    val tracks = manager.search(query).getOrThrow()
+                    kotlinx.serialization.json.buildJsonArray {
+                        tracks.forEach { track ->
+                            add(buildJsonObject {
+                                put("title", track.title)
+                                put("artist", track.artist)
+                                put("videoId", track.videoId)
+                                put("url", track.canonicalUrl)
+                            })
+                        }
+                    }.toString()
+                }
+                "play_youtube_music" -> {
+                    val id = args["video_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val title = args["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val artist = args["artist"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val manager = mediaPipelineManager ?: error("Media pipeline unavailable")
+                    val opened = manager.play(
+                        TrackInfo(title, artist, null, id, "https://music.youtube.com/watch?v=$id")
+                    )
+                    """{"opened":$opened}"""
                 }
                 "get_model_status" -> handleModelStatus()
                 else -> {

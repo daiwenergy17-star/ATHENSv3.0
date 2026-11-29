@@ -28,7 +28,8 @@ class AthensServiceContainer(application: Application) {
             telemetryCollector = telemetryCollector,
             auditLogDao = database.auditLogDao(),
             localModelDao = database.localModelDao(),
-            preferences = preferences
+            preferences = preferences,
+            mediaPipelineManager = mediaPipelineManager
         )
     }
 
