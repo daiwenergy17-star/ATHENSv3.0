@@ -82,4 +82,59 @@ class AthensCoreUnitTest {
         assertEquals(2, GeminiRestClient.RETRY_503_DELAYS_MS.size)
         assertTrue(GeminiRestClient.RETRY_503_DELAYS_MS.all { it in 1000L..2500L })
     }
+
+    @Test
+    fun `notification filter rejects sensitive OTPs, passwords, self, and ongoing events`() {
+        val otpCandidate = com.example.core.memory.NotificationCandidate(
+            packageName = "com.bank.app",
+            appLabel = "Bank",
+            title = "ยืนยันรายการ",
+            text = "รหัส OTP ของคุณคือ 482910 กรุณาใช้ภายใน 5 นาที"
+        )
+        val otpDecision = com.example.core.memory.NotificationFilter.evaluate(otpCandidate, "com.example")
+        assertTrue(otpDecision is com.example.core.memory.NotificationFilterDecision.Reject)
+        assertTrue((otpDecision as com.example.core.memory.NotificationFilterDecision.Reject).isSensitive)
+
+        val ongoingCandidate = com.example.core.memory.NotificationCandidate(
+            packageName = "com.spotify.music",
+            appLabel = "Spotify",
+            title = "Playing Track",
+            text = "Artist",
+            flags = android.app.Notification.FLAG_ONGOING_EVENT
+        )
+        assertTrue(
+            com.example.core.memory.NotificationFilter.evaluate(ongoingCandidate, "com.example")
+                is com.example.core.memory.NotificationFilterDecision.Reject
+        )
+
+        val validCandidate = com.example.core.memory.NotificationCandidate(
+            packageName = "jp.naver.line.android",
+            appLabel = "LINE",
+            title = "คุณสมชาย",
+            text = "พรุ่งนี้ประชุมสรุปโปรเจกต์เวลา 10:00 น. ครับ",
+            category = android.app.Notification.CATEGORY_MESSAGE
+        )
+        val accepted = com.example.core.memory.NotificationFilter.evaluate(validCandidate, "com.example")
+        assertTrue(accepted is com.example.core.memory.NotificationFilterDecision.Accept)
+        val acceptObj = accepted as com.example.core.memory.NotificationFilterDecision.Accept
+        assertEquals(3, acceptObj.importance)
+        assertTrue(acceptObj.tags.contains("schedule"))
+        assertEquals(32, acceptObj.contentHash.length)
+    }
+
+    @Test
+    fun `compact memory context block obeys strict character cap`() {
+        val entries = (1..10).map { idx ->
+            com.example.data.local.MemoryEntryEntity(
+                id = idx.toLong(),
+                title = "Event $idx",
+                content = "Long detailed reminder payload number $idx ".repeat(4),
+                sourceType = "NOTIFICATION",
+                sourceAppLabel = "Calendar"
+            )
+        }
+        val block = com.example.core.memory.TotalRecallMemoryManager.formatCompactContextBlock(entries, maxChars = 420)
+        assertTrue(block.startsWith("[TOTAL RECALL MEMORY CONTEXT]"))
+        assertTrue(block.length <= 420)
+    }
 }

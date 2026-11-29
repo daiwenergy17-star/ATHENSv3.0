@@ -1,6 +1,7 @@
 package com.example.core.ai
 
 import android.os.SystemClock
+import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.tools.ToolExecutionEvent
 import com.example.data.local.AuditLogDao
@@ -37,7 +38,8 @@ class IntelligenceRouter(
     private val telemetryCollector: DeviceTelemetryCollector,
     private val geminiRestClient: GeminiRestClient,
     private val localInferenceEngine: LocalInferenceEngine,
-    private val auditLogDao: AuditLogDao
+    private val auditLogDao: AuditLogDao,
+    private val totalRecallMemoryManager: TotalRecallMemoryManager? = null
 ) {
     fun decideRoute(
         settings: SovereignSettings,
@@ -127,13 +129,18 @@ class IntelligenceRouter(
         try {
             when (resolvedEngine) {
                 ResolvedEngine.CLOUD_GEMINI -> {
+                    val memoryContext = runCatching {
+                        totalRecallMemoryManager?.buildCompactContextBlock(prompt).orEmpty()
+                    }.getOrDefault("")
+
                     geminiRestClient.streamConversation(
                         apiKey = settings.resolveEffectiveApiKey(),
                         modelId = settings.geminiModelId,
                         witLevel = settings.witLevel,
                         history = history,
                         userPrompt = prompt,
-                        automaticToolCalling = settings.automaticToolCalling
+                        automaticToolCalling = settings.automaticToolCalling,
+                        memoryContext = memoryContext
                     ).collect { ev ->
                         when (ev) {
                             is CloudStreamEvent.Retrying -> emit(

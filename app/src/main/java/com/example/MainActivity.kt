@@ -132,6 +132,8 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
     val auditFilter by viewModel.auditFilter.collectAsStateWithLifecycle()
     val connectionTestState by viewModel.connectionTestState.collectAsStateWithLifecycle()
+    val memoryCount by viewModel.memoryCount.collectAsStateWithLifecycle()
+    val recentMemories by viewModel.recentMemories.collectAsStateWithLifecycle()
 
     var permissionSnapshot by remember { mutableStateOf(PermissionHelper.capture(context)) }
     var pendingMicStartVoice by remember { mutableStateOf(false) }
@@ -409,7 +411,15 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             onLoadModel = viewModel::loadModel,
                             onUnloadModel = viewModel::unloadModel,
                             onDeleteModel = viewModel::deleteLocalModel,
-                            onDismissFeedback = viewModel::clearAmmsFeedback
+                            onDismissFeedback = viewModel::clearAmmsFeedback,
+                            memoryCount = memoryCount,
+                            recentMemories = recentMemories,
+                            onOpenNotificationListenerSettings = {
+                                context.startActivity(
+                                    PermissionHelper.createNotificationListenerSettingsIntent(context)
+                                )
+                            },
+                            onClearMemories = viewModel::clearMemories
                         )
                     }
                     composable<AuditRoute> {

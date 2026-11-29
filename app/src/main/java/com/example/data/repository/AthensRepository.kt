@@ -8,6 +8,8 @@ import com.example.core.ai.LocalEngineState
 import com.example.core.ai.LocalInferenceEngine
 import com.example.core.ai.ModelDownloadProgress
 import com.example.core.ai.RouterStreamEvent
+import com.example.core.memory.MemoryIngestResult
+import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.telemetry.DeviceTelemetrySnapshot
 import com.example.data.local.AthensDatabase
@@ -15,6 +17,7 @@ import com.example.data.local.AuditLogEntity
 import com.example.data.local.BritishWitLevel
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.LocalModelEntity
+import com.example.data.local.MemoryEntryEntity
 import com.example.data.local.RoutingPolicy
 import com.example.data.local.SovereignPreferences
 import com.example.data.local.SovereignSettings
@@ -28,12 +31,15 @@ class AthensRepository(
     private val router: IntelligenceRouter,
     private val ammsModelManager: AmmsModelManager,
     private val localInferenceEngine: LocalInferenceEngine,
-    private val geminiRestClient: GeminiRestClient
+    private val geminiRestClient: GeminiRestClient,
+    private val totalRecallMemoryManager: TotalRecallMemoryManager
 ) {
     val settingsFlow: Flow<SovereignSettings> = preferences.settingsFlow
     val chatMessagesFlow: Flow<List<ChatMessageEntity>> = database.chatDao().observeMessages()
     val modelsFlow: Flow<List<LocalModelEntity>> = ammsModelManager.modelsFlow
     val auditLogsFlow: Flow<List<AuditLogEntity>> = database.auditLogDao().observeAuditLogs()
+    val recentMemoriesFlow: Flow<List<MemoryEntryEntity>> = totalRecallMemoryManager.recentMemoriesFlow
+    val memoryCountFlow: Flow<Int> = totalRecallMemoryManager.memoryCountFlow
     val localEngineState: StateFlow<LocalEngineState> = localInferenceEngine.state
     val downloadProgress: StateFlow<ModelDownloadProgress?> = ammsModelManager.downloadProgress
 
@@ -91,6 +97,18 @@ class AthensRepository(
     }
 
     suspend fun clearChatHistory() = database.chatDao().clearMessages()
+
+    suspend fun searchMemories(query: String, limit: Int = 10): List<MemoryEntryEntity> =
+        totalRecallMemoryManager.searchMemories(query, limit)
+
+    suspend fun saveMemoryNote(title: String, content: String): MemoryIngestResult =
+        totalRecallMemoryManager.saveManualOrSystemMemory(
+            title = title,
+            content = content,
+            sourceType = "MANUAL"
+        )
+
+    suspend fun clearAllMemories() = totalRecallMemoryManager.clearAllMemories()
 
     suspend fun importLocalModel(uri: Uri, expectedSha256: String, backend: String) =
         ammsModelManager.importModelFromUri(uri, expectedSha256, backend)

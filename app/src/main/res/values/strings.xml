@@ -18,4 +18,5 @@
     <string name="cd_hud_minimize">Minimize HUD panel</string>
     <string name="cd_hud_close">Hide Floating HUD</string>
     <string name="cd_hud_open_app">Open ATHENS app</string>
+    <string name="notification_listener_label">ATHENS Total Recall</string>
 </resources>

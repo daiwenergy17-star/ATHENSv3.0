@@ -68,7 +68,8 @@ class GeminiRestClient(
         witLevel: BritishWitLevel,
         history: List<ChatMessageEntity>,
         userPrompt: String,
-        automaticToolCalling: Boolean
+        automaticToolCalling: Boolean,
+        memoryContext: String = ""
     ): Flow<CloudStreamEvent> = flow {
         require(apiKey.isNotBlank()) {
             "ไม่พบ Gemini API Key ครับนายท่าน กรุณาตั้งค่า GEMINI_API_KEY ใน Secrets Panel หรือป้อน Key ในหน้า Model Manager (AMMS)"
@@ -104,7 +105,7 @@ class GeminiRestClient(
                 putJsonObject("systemInstruction") {
                     putJsonArray("parts") {
                         add(buildJsonObject {
-                            put("text", AthensPersona.buildSystemInstruction(witLevel))
+                            put("text", AthensPersona.buildSystemInstruction(witLevel, memoryContext))
                         })
                     }
                 }

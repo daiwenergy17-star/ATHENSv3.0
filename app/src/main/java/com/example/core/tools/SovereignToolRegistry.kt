@@ -1,6 +1,8 @@
 package com.example.core.tools
 
 import android.os.SystemClock
+import com.example.core.memory.MemoryIngestResult
+import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
@@ -40,7 +42,8 @@ class SovereignToolRegistry(
     private val telemetryCollector: DeviceTelemetryCollector,
     private val auditLogDao: AuditLogDao,
     private val localModelDao: LocalModelDao,
-    private val preferences: SovereignPreferences
+    private val preferences: SovereignPreferences,
+    private val memoryManager: TotalRecallMemoryManager? = null
 ) {
     fun geminiToolDeclarations(): JsonArray = buildJsonArray {
         add(buildJsonObject {
@@ -105,6 +108,54 @@ class SovereignToolRegistry(
                         "Inspect AMMS local LiteRT-LM model status, active model name/backend, routing policy, and Cloud Gemini REST API configuration."
                     )
                 })
+                add(buildJsonObject {
+                    put("name", "search_total_recall_memory")
+                    put(
+                        "description",
+                        "Search ATHENS Total Recall Memory database (FTS5 + context graph) for past captured notifications, events, or remembered user notes."
+                    )
+                    putJsonObject("parameters") {
+                        put("type", "OBJECT")
+                        putJsonObject("properties") {
+                            putJsonObject("query") {
+                                put("type", "STRING")
+                                put("description", "Keywords or topic to search; empty returns the most recent memories.")
+                            }
+                            putJsonObject("limit") {
+                                put("type", "INTEGER")
+                                put("description", "Maximum number of memory entries to return (1-15).")
+                            }
+                        }
+                    }
+                })
+                add(buildJsonObject {
+                    put("name", "save_memory_note")
+                    put(
+                        "description",
+                        "Persist an important fact, preference, reminder, or context note from นายท่าน into ATHENS Total Recall Memory."
+                    )
+                    putJsonObject("parameters") {
+                        put("type", "OBJECT")
+                        putJsonObject("properties") {
+                            putJsonObject("title") {
+                                put("type", "STRING")
+                                put("description", "Short title for the memory note.")
+                            }
+                            putJsonObject("content") {
+                                put("type", "STRING")
+                                put("description", "Detailed fact or instruction to remember.")
+                            }
+                            putJsonObject("tags") {
+                                put("type", "STRING")
+                                put("description", "Optional comma-separated tags.")
+                            }
+                        }
+                        putJsonArray("required") {
+                            add(kotlinx.serialization.json.JsonPrimitive("title"))
+                            add(kotlinx.serialization.json.JsonPrimitive("content"))
+                        }
+                    }
+                })
             }
         })
     }
@@ -126,6 +177,17 @@ class SovereignToolRegistry(
                     handleSearchAuditLogs(query, limit)
                 }
                 "get_model_status" -> handleModelStatus()
+                "search_total_recall_memory" -> {
+                    val query = args["query"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val limit = args["limit"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.coerceIn(1, 15) ?: 6
+                    handleSearchMemories(query, limit)
+                }
+                "save_memory_note" -> {
+                    val title = args["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val content = args["content"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val tags = args["tags"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    handleSaveMemory(title, content, tags)
+                }
                 else -> {
                     success = false
                     """{"error":"Unknown sovereign tool: $name"}"""
@@ -194,6 +256,24 @@ class SovereignToolRegistry(
         @Tool(description = "Get current AMMS local model and Cloud Gemini router status.")
         fun get_model_status(): String = executeSync("get_model_status", "{}") {
             handleModelStatus()
+        }
+
+        @Tool(description = "Search ATHENS Total Recall Memory for past notifications or remembered notes.")
+        fun search_total_recall_memory(
+            @ToolParam(description = "Search query or empty string for recent memories.")
+            query: String
+        ): String = executeSync("search_total_recall_memory", """{"query":"$query"}""") {
+            handleSearchMemories(query, 6)
+        }
+
+        @Tool(description = "Save a fact or note into ATHENS Total Recall Memory.")
+        fun save_memory_note(
+            @ToolParam(description = "Short memory title.")
+            title: String,
+            @ToolParam(description = "Details to remember.")
+            content: String
+        ): String = executeSync("save_memory_note", """{"title":"$title"}""") {
+            handleSaveMemory(title, content, "manual")
         }
 
         private fun executeSync(
@@ -345,6 +425,51 @@ class SovereignToolRegistry(
             put("activeLocalModelStatus", activeLocal?.status ?: "UNLOADED")
             put("activeLocalBackend", activeLocal?.backend ?: settings.preferredBackend)
         }.toString()
+    }
+
+    private suspend fun handleSearchMemories(query: String, limit: Int): String {
+        val mgr = memoryManager ?: return """{"error":"Total Recall Memory manager not initialized"}"""
+        val hits = mgr.searchMemories(query, limit)
+        val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+        val arr = buildJsonArray {
+            hits.forEach { m ->
+                add(buildJsonObject {
+                    put("id", m.id)
+                    put("sourceType", m.sourceType)
+                    put("app", m.sourceAppLabel)
+                    put("title", m.title)
+                    put("content", m.content.take(260))
+                    put("tags", m.tags)
+                    put("recordedAt", timeFmt.format(Date(m.createdAt)))
+                })
+            }
+        }
+        return buildJsonObject {
+            put("count", hits.size)
+            put("memories", arr)
+        }.toString()
+    }
+
+    private suspend fun handleSaveMemory(title: String, content: String, tags: String): String {
+        val mgr = memoryManager ?: return """{"error":"Total Recall Memory manager not initialized"}"""
+        return when (
+            val res = mgr.saveManualOrSystemMemory(
+                title = title,
+                content = content,
+                sourceType = "MANUAL",
+                tags = tags.ifBlank { "manual,voice" }
+            )
+        ) {
+            is MemoryIngestResult.Stored -> buildJsonObject {
+                put("saved", true)
+                put("memoryId", res.memoryId)
+                put("linkedCount", res.linkedCount)
+            }.toString()
+            is MemoryIngestResult.Skipped -> buildJsonObject {
+                put("saved", false)
+                put("reason", res.reason)
+            }.toString()
+        }
     }
 
     private fun convertUnits(value: Double, from: String, to: String): Double? {

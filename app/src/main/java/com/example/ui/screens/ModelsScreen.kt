@@ -69,6 +69,7 @@ import com.example.data.local.RoutingPolicy
 import com.example.core.ai.LocalEngineState
 import com.example.core.ai.ModelDownloadProgress
 import com.example.data.local.LocalModelEntity
+import com.example.data.local.MemoryEntryEntity
 import com.example.data.local.SovereignSettings
 import com.example.ui.AmmsFeedback
 import com.example.ui.ConnectionTestState
@@ -115,6 +116,10 @@ fun ModelsScreen(
     onUnloadModel: () -> Unit,
     onDeleteModel: (String) -> Unit,
     onDismissFeedback: () -> Unit,
+    memoryCount: Int = 0,
+    recentMemories: List<MemoryEntryEntity> = emptyList(),
+    onOpenNotificationListenerSettings: () -> Unit = {},
+    onClearMemories: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var apiKeyInput by rememberSaveable(settings.customGeminiApiKey) {
@@ -470,6 +475,16 @@ fun ModelsScreen(
                     onToggleVoiceAutoSpeak = onToggleVoiceAutoSpeak,
                     onToggleHandsFreeBargeIn = onToggleHandsFreeBargeIn,
                     onSelectVoiceLanguage = onSelectVoiceLanguage
+                )
+            }
+
+            item {
+                TotalRecallMemoryCard(
+                    hasListenerPermission = permissionSnapshot.hasNotificationListener,
+                    memoryCount = memoryCount,
+                    recentMemories = recentMemories,
+                    onOpenNotificationListenerSettings = onOpenNotificationListenerSettings,
+                    onClearMemories = onClearMemories
                 )
             }
         }
@@ -914,3 +929,91 @@ private fun AmbientVoiceControlCard(
         }
     }
 }
+
+@Composable
+private fun TotalRecallMemoryCard(
+    hasListenerPermission: Boolean,
+    memoryCount: Int,
+    recentMemories: List<MemoryEntryEntity>,
+    onOpenNotificationListenerSettings: () -> Unit,
+    onClearMemories: () -> Unit
+) {
+    HolographicCard(
+        modifier = Modifier.fillMaxWidth(),
+        isHighlighted = hasListenerPermission,
+        accentColor = if (hasListenerPermission) EmeraldNominal else SovereignAmber
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "TOTAL RECALL MEMORY (FTS5)",
+                style = MaterialTheme.typography.titleSmall,
+                color = SovereignAmber
+            )
+            StatusPill(
+                label = if (hasListenerPermission) "LISTENER ACTIVE" else "ACCESS OFF",
+                color = if (hasListenerPermission) EmeraldNominal else SovereignAmber
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "เก็บความจำระยะยาวและบริบทจากการแจ้งเตือนอัตโนมัติ (กรอง OTP, PIN, รหัสผ่าน และข้อความซ้ำออกอัตโนมัติก่อนบันทึกลง Room FTS5)",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Stored Memories: $memoryCount entries",
+            style = MaterialTheme.typography.labelMedium,
+            color = HolographicCyan
+        )
+
+        if (recentMemories.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                recentMemories.take(3).forEach { entry ->
+                    Text(
+                        text = "• [${entry.sourceAppLabel.ifBlank { entry.sourceType }}] ${entry.title}: ${entry.content.take(72)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(
+                onClick = onOpenNotificationListenerSettings,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SovereignAmber,
+                    contentColor = ObsidianVoid
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("open_notification_listener_settings_button")
+            ) {
+                Text(if (hasListenerPermission) "Notification Access OK" else "Enable Notification Access")
+            }
+            OutlinedButton(
+                onClick = onClearMemories,
+                enabled = memoryCount > 0,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("clear_memories_button")
+            ) {
+                Text("Clear")
+            }
+        }
+    }
+}
+

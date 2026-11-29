@@ -4,7 +4,9 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.RawQuery
 import androidx.room.Update
+import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -68,4 +70,62 @@ interface AuditLogDao {
 
     @Query("DELETE FROM audit_logs")
     suspend fun clearLogs()
+}
+
+@Dao
+interface MemoryDao {
+    @Query("SELECT * FROM memory_entries ORDER BY createdAt DESC, id DESC LIMIT :limit")
+    fun observeRecentMemories(limit: Int = 60): Flow<List<MemoryEntryEntity>>
+
+    @Query("SELECT COUNT(*) FROM memory_entries")
+    fun observeMemoryCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM memory_entries")
+    suspend fun countMemories(): Int
+
+    @Query("SELECT * FROM memory_entries ORDER BY createdAt DESC, id DESC LIMIT :limit")
+    suspend fun getRecentMemories(limit: Int = 8): List<MemoryEntryEntity>
+
+    @Query("SELECT * FROM memory_entries WHERE sourcePackage = :sourcePackage ORDER BY createdAt DESC, id DESC LIMIT :limit")
+    suspend fun getRecentByPackage(sourcePackage: String, limit: Int = 3): List<MemoryEntryEntity>
+
+    @Query("SELECT * FROM memory_entries WHERE contentHash = :contentHash AND createdAt >= :sinceTimestamp ORDER BY createdAt DESC LIMIT 1")
+    suspend fun findRecentDuplicate(contentHash: String, sinceTimestamp: Long): MemoryEntryEntity?
+
+    @Query(
+        """
+        SELECT * FROM memory_entries
+        WHERE title LIKE '%' || :query || '%'
+           OR content LIKE '%' || :query || '%'
+           OR sourceAppLabel LIKE '%' || :query || '%'
+           OR tags LIKE '%' || :query || '%'
+        ORDER BY importance DESC, createdAt DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun searchMemoriesLike(query: String, limit: Int = 8): List<MemoryEntryEntity>
+
+    @RawQuery
+    suspend fun searchMemoriesFtsRaw(query: SupportSQLiteQuery): List<MemoryEntryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMemory(entry: MemoryEntryEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertContextLink(link: ContextLinkEntity): Long
+
+    @Query("SELECT * FROM context_links WHERE fromMemoryId = :memoryId OR toMemoryId = :memoryId ORDER BY weight DESC, createdAt DESC LIMIT :limit")
+    suspend fun getLinksForMemory(memoryId: Long, limit: Int = 10): List<ContextLinkEntity>
+
+    @Query("SELECT * FROM context_links ORDER BY createdAt DESC LIMIT :limit")
+    fun observeRecentLinks(limit: Int = 60): Flow<List<ContextLinkEntity>>
+
+    @Query("DELETE FROM memory_entries WHERE id IN (SELECT id FROM memory_entries ORDER BY importance ASC, createdAt ASC LIMIT :deleteCount)")
+    suspend fun pruneExcessMemories(deleteCount: Int)
+
+    @Query("DELETE FROM context_links")
+    suspend fun clearLinks()
+
+    @Query("DELETE FROM memory_entries")
+    suspend fun clearAllMemories()
 }

@@ -5,6 +5,7 @@ import com.example.core.ai.AmmsModelManager
 import com.example.core.ai.GeminiRestClient
 import com.example.core.ai.IntelligenceRouter
 import com.example.core.ai.LocalInferenceEngine
+import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.telemetry.ResourceGuard
 import com.example.core.tools.SovereignToolRegistry
@@ -23,12 +24,21 @@ class AthensServiceContainer(application: Application) {
     val telemetryCollector: DeviceTelemetryCollector by lazy { DeviceTelemetryCollector(application) }
     val resourceGuard: ResourceGuard by lazy { ResourceGuard(telemetryCollector) }
 
+    val totalRecallMemoryManager: TotalRecallMemoryManager by lazy {
+        TotalRecallMemoryManager(
+            memoryDao = database.memoryDao(),
+            auditLogDao = database.auditLogDao(),
+            selfPackageName = application.packageName
+        )
+    }
+
     val toolRegistry: SovereignToolRegistry by lazy {
         SovereignToolRegistry(
             telemetryCollector = telemetryCollector,
             auditLogDao = database.auditLogDao(),
             localModelDao = database.localModelDao(),
-            preferences = preferences
+            preferences = preferences,
+            memoryManager = totalRecallMemoryManager
         )
     }
 
@@ -62,7 +72,8 @@ class AthensServiceContainer(application: Application) {
             telemetryCollector = telemetryCollector,
             geminiRestClient = geminiRestClient,
             localInferenceEngine = localInferenceEngine,
-            auditLogDao = database.auditLogDao()
+            auditLogDao = database.auditLogDao(),
+            totalRecallMemoryManager = totalRecallMemoryManager
         )
     }
 
@@ -74,7 +85,8 @@ class AthensServiceContainer(application: Application) {
             router = intelligenceRouter,
             ammsModelManager = ammsModelManager,
             localInferenceEngine = localInferenceEngine,
-            geminiRestClient = geminiRestClient
+            geminiRestClient = geminiRestClient,
+            totalRecallMemoryManager = totalRecallMemoryManager
         )
     }
 

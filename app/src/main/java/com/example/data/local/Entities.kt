@@ -1,6 +1,8 @@
 package com.example.data.local
 
 import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "chat_messages")
@@ -34,11 +36,64 @@ data class LocalModelEntity(
 @Entity(tableName = "audit_logs")
 data class AuditLogEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val category: String, // "ROUTER", "TOOL", "AMMS", "CLOUD", "SYSTEM"
+    val category: String, // "ROUTER", "TOOL", "VOICE", "MEMORY", "AMMS", "CLOUD", "SYSTEM"
     val actionName: String,
     val inputPayload: String,
     val outputPayload: String,
     val success: Boolean,
     val durationMs: Long,
     val timestamp: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "memory_entries",
+    indices = [
+        Index(value = ["contentHash"]),
+        Index(value = ["createdAt"]),
+        Index(value = ["sourceType"]),
+        Index(value = ["sourcePackage"])
+    ]
+)
+data class MemoryEntryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val content: String,
+    val sourceType: String, // "NOTIFICATION", "CONVERSATION", "MANUAL", "SYSTEM"
+    val sourcePackage: String = "",
+    val sourceAppLabel: String = "",
+    val tags: String = "",
+    val importance: Int = 2, // 1=low, 2=normal, 3=high
+    val contentHash: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "context_links",
+    foreignKeys = [
+        ForeignKey(
+            entity = MemoryEntryEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["fromMemoryId"],
+            onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = MemoryEntryEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["toMemoryId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["fromMemoryId"]),
+        Index(value = ["toMemoryId"])
+    ]
+)
+data class ContextLinkEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val fromMemoryId: Long,
+    val toMemoryId: Long,
+    val relationType: String, // "SAME_APP", "SHARED_TOPIC", "FOLLOW_UP", "CONVERSATION_CONTEXT"
+    val weight: Float = 1.0f,
+    val createdAt: Long = System.currentTimeMillis()
 )

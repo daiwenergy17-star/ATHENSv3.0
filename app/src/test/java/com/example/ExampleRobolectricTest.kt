@@ -1,12 +1,17 @@
 package com.example
 
+import android.app.Notification
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.core.memory.MemoryIngestResult
+import com.example.core.memory.NotificationCandidate
+import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.telemetry.ResourceGuard
 import com.example.core.tools.SovereignToolRegistry
@@ -40,6 +45,7 @@ class ExampleRobolectricTest {
     fun setup() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         db = Room.inMemoryDatabaseBuilder(context, AthensDatabase::class.java)
+            .addCallback(AthensDatabase.TOTAL_RECALL_CALLBACK)
             .allowMainThreadQueries()
             .build()
     }
@@ -57,15 +63,21 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `sovereign tool registry executes telemetry and persists audit log`() = runTest {
+    fun `sovereign tool registry executes telemetry, memory tools, and persists audit log`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val telemetry = DeviceTelemetryCollector(context)
         val prefs = SovereignPreferences(context)
+        val memoryManager = TotalRecallMemoryManager(
+            memoryDao = db.memoryDao(),
+            auditLogDao = db.auditLogDao(),
+            selfPackageName = context.packageName
+        )
         val registry = SovereignToolRegistry(
             telemetryCollector = telemetry,
             auditLogDao = db.auditLogDao(),
             localModelDao = db.localModelDao(),
-            preferences = prefs
+            preferences = prefs,
+            memoryManager = memoryManager
         )
 
         val toolEvent = registry.executeCloudTool("get_device_telemetry", buildJsonObject {})
@@ -79,9 +91,174 @@ class ExampleRobolectricTest {
         assertTrue(mathEvent.success)
         assertTrue(mathEvent.resultJson.contains("52.0"))
 
+        val saveMemEvent = registry.executeCloudTool(
+            "save_memory_note",
+            buildJsonObject {
+                put("title", "Home Server IP")
+                put("content", "Tailscale node 100.64.0.12 runs Ubuntu")
+                put("tags", "server,mesh")
+            }
+        )
+        assertTrue(saveMemEvent.success)
+        assertTrue(saveMemEvent.resultJson.contains("\"saved\":true"))
+
+        val searchMemEvent = registry.executeCloudTool(
+            "search_total_recall_memory",
+            buildJsonObject { put("query", "Tailscale") }
+        )
+        assertTrue(searchMemEvent.success)
+        assertTrue(searchMemEvent.resultJson.contains("Home Server IP"))
+
         val logs = db.auditLogDao().observeAuditLogs().first()
-        assertEquals(2, logs.size)
-        assertEquals("TOOL", logs.first().category)
+        assertTrue(logs.any { it.category == "TOOL" && it.actionName == "save_memory_note" })
+    }
+
+    @Test
+    fun `total recall memory ingests, deduplicates, links same-app context, and searches`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manager = TotalRecallMemoryManager(
+            memoryDao = db.memoryDao(),
+            auditLogDao = db.auditLogDao(),
+            selfPackageName = context.packageName
+        )
+
+        val first = manager.ingestNotification(
+            NotificationCandidate(
+                packageName = "com.google.android.gm",
+                appLabel = "Gmail",
+                title = "Architecture Review",
+                text = "Meeting scheduled for Friday 14:00",
+                category = Notification.CATEGORY_EMAIL
+            )
+        )
+        assertTrue(first is MemoryIngestResult.Stored)
+
+        val duplicate = manager.ingestNotification(
+            NotificationCandidate(
+                packageName = "com.google.android.gm",
+                appLabel = "Gmail",
+                title = "Architecture Review",
+                text = "Meeting scheduled for Friday 14:00",
+                category = Notification.CATEGORY_EMAIL
+            )
+        )
+        assertTrue(duplicate is MemoryIngestResult.Skipped)
+
+        val sensitive = manager.ingestNotification(
+            NotificationCandidate(
+                packageName = "com.bank.kplus",
+                appLabel = "Bank",
+                title = "Security Alert",
+                text = "Your verification code OTP is 931042"
+            )
+        )
+        assertTrue(sensitive is MemoryIngestResult.Skipped)
+
+        val followUp = manager.ingestNotification(
+            NotificationCandidate(
+                packageName = "com.google.android.gm",
+                appLabel = "Gmail",
+                title = "Room Changed",
+                text = "Architecture Review moved to Room B2",
+                category = Notification.CATEGORY_EMAIL
+            )
+        )
+        assertTrue(followUp is MemoryIngestResult.Stored)
+        assertTrue((followUp as MemoryIngestResult.Stored).linkedCount >= 1)
+
+        val searchHits = manager.searchMemories("Architecture", limit = 5)
+        assertEquals(2, searchHits.size)
+
+        val compact = manager.buildCompactContextBlock("Architecture Friday")
+        assertTrue(compact.contains("TOTAL RECALL MEMORY CONTEXT"))
+        assertTrue(compact.contains("Gmail"))
+    }
+
+    @Test
+    fun `room migration 1 to 2 preserves existing v1 rows and enables total recall tables`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "athens_migration_test_${System.currentTimeMillis()}.db"
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+        if (dbFile.exists()) dbFile.delete()
+
+        val legacySqlite = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        legacySqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `chat_messages` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `role` TEXT NOT NULL,
+                `content` TEXT NOT NULL,
+                `engineSource` TEXT NOT NULL,
+                `toolCallsJson` TEXT NOT NULL,
+                `latencyMs` INTEGER NOT NULL,
+                `timestamp` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        legacySqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `local_models` (
+                `id` TEXT NOT NULL PRIMARY KEY,
+                `name` TEXT NOT NULL,
+                `description` TEXT NOT NULL,
+                `downloadUrl` TEXT NOT NULL,
+                `filePath` TEXT NOT NULL,
+                `fileSizeBytes` INTEGER NOT NULL,
+                `expectedSha256` TEXT NOT NULL,
+                `actualSha256` TEXT NOT NULL,
+                `backend` TEXT NOT NULL,
+                `status` TEXT NOT NULL,
+                `isActive` INTEGER NOT NULL,
+                `errorMessage` TEXT NOT NULL,
+                `updatedAt` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        legacySqlite.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `audit_logs` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `category` TEXT NOT NULL,
+                `actionName` TEXT NOT NULL,
+                `inputPayload` TEXT NOT NULL,
+                `outputPayload` TEXT NOT NULL,
+                `success` INTEGER NOT NULL,
+                `durationMs` INTEGER NOT NULL,
+                `timestamp` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        legacySqlite.execSQL(
+            "INSERT INTO `chat_messages` (`role`, `content`, `engineSource`, `toolCallsJson`, `latencyMs`, `timestamp`) VALUES ('user', 'Legacy greeting', 'SYSTEM', '', 0, 1700000000000)"
+        )
+        legacySqlite.version = 1
+        legacySqlite.close()
+
+        val migratedDb = Room.databaseBuilder(context, AthensDatabase::class.java, dbName)
+            .addMigrations(AthensDatabase.MIGRATION_1_2)
+            .addCallback(AthensDatabase.TOTAL_RECALL_CALLBACK)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val preservedMessages = migratedDb.chatDao().getRecentMessages(5)
+            assertEquals(1, preservedMessages.size)
+            assertEquals("Legacy greeting", preservedMessages.first().content)
+
+            val mgr = TotalRecallMemoryManager(
+                memoryDao = migratedDb.memoryDao(),
+                auditLogDao = migratedDb.auditLogDao(),
+                selfPackageName = context.packageName
+            )
+            val saved = mgr.saveManualOrSystemMemory("Migrated Note", "FTS5 memory ready after v1->v2")
+            assertTrue(saved is MemoryIngestResult.Stored)
+            val found = mgr.searchMemories("FTS5", limit = 5)
+            assertEquals(1, found.size)
+        } finally {
+            migratedDb.close()
+            dbFile.delete()
+        }
     }
 
     @Test
@@ -124,5 +301,6 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("nav_audit").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("audit_filter_all").assertIsDisplayed()
+        composeRule.onNodeWithTag("audit_filter_memory").assertIsDisplayed()
     }
 }

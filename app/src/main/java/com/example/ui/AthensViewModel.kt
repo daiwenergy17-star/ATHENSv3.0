@@ -16,6 +16,7 @@ import com.example.data.local.AuditLogEntity
 import com.example.data.local.BritishWitLevel
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.LocalModelEntity
+import com.example.data.local.MemoryEntryEntity
 import com.example.data.local.RoutingPolicy
 import com.example.data.local.SovereignSettings
 import com.example.data.repository.AthensRepository
@@ -81,6 +82,12 @@ class AthensViewModel(
 
     val localEngineState: StateFlow<LocalEngineState> = repository.localEngineState
     val downloadProgress: StateFlow<ModelDownloadProgress?> = repository.downloadProgress
+
+    val recentMemories: StateFlow<List<MemoryEntryEntity>> = repository.recentMemoriesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val memoryCount: StateFlow<Int> = repository.memoryCountFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     private val _auditFilter = MutableStateFlow("ALL")
     val auditFilter: StateFlow<String> = _auditFilter.asStateFlow()
@@ -322,6 +329,13 @@ class AthensViewModel(
 
     fun clearAuditLogs() {
         viewModelScope.launch { repository.clearAuditLogs() }
+    }
+
+    fun clearMemories() {
+        viewModelScope.launch {
+            repository.clearAllMemories()
+            _ammsFeedback.value = AmmsFeedback("ล้างข้อมูล Total Recall Memory แล้วครับนายท่าน", false)
+        }
     }
 
     companion object {

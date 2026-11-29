@@ -1,0 +1,320 @@
+package com.example.core.memory
+
+import android.util.Log
+import androidx.sqlite.db.SimpleSQLiteQuery
+import com.example.data.local.AuditLogDao
+import com.example.data.local.AuditLogEntity
+import com.example.data.local.ContextLinkEntity
+import com.example.data.local.MemoryDao
+import com.example.data.local.MemoryEntryEntity
+import kotlinx.coroutines.flow.Flow
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+sealed interface MemoryIngestResult {
+    data class Stored(val memoryId: Long, val linkedCount: Int) : MemoryIngestResult
+    data class Skipped(val reason: String) : MemoryIngestResult
+}
+
+class TotalRecallMemoryManager(
+    private val memoryDao: MemoryDao,
+    private val auditLogDao: AuditLogDao,
+    private val selfPackageName: String
+) {
+    val recentMemoriesFlow: Flow<List<MemoryEntryEntity>> = memoryDao.observeRecentMemories(60)
+    val memoryCountFlow: Flow<Int> = memoryDao.observeMemoryCount()
+
+    suspend fun ingestNotification(candidate: NotificationCandidate): MemoryIngestResult {
+        return when (val decision = NotificationFilter.evaluate(candidate, selfPackageName)) {
+            is NotificationFilterDecision.Reject -> {
+                if (decision.isSensitive) {
+                    runCatching {
+                        auditLogDao.insertLog(
+                            AuditLogEntity(
+                                category = "MEMORY",
+                                actionName = "notification_filtered_sensitive",
+                                inputPayload = candidate.packageName.take(80),
+                                outputPayload = "Skipped sensitive notification (OTP/credential pattern excluded)",
+                                success = true,
+                                durationMs = 1L
+                            )
+                        )
+                    }
+                }
+                MemoryIngestResult.Skipped(decision.reason)
+            }
+
+            is NotificationFilterDecision.Accept -> {
+                val now = System.currentTimeMillis()
+                val duplicate = memoryDao.findRecentDuplicate(
+                    contentHash = decision.contentHash,
+                    sinceTimestamp = now - DEDUP_WINDOW_MS
+                )
+                if (duplicate != null) {
+                    return MemoryIngestResult.Skipped("Duplicate notification within dedup window")
+                }
+
+                val entry = MemoryEntryEntity(
+                    title = decision.cleanTitle,
+                    content = decision.cleanContent,
+                    sourceType = "NOTIFICATION",
+                    sourcePackage = candidate.packageName,
+                    sourceAppLabel = decision.cleanAppLabel,
+                    tags = decision.tags,
+                    importance = decision.importance,
+                    contentHash = decision.contentHash,
+                    createdAt = now,
+                    updatedAt = now
+                )
+                val insertedId = memoryDao.insertMemory(entry)
+                val linkedCount = linkRelatedMemories(insertedId, entry, now)
+                pruneIfNeeded()
+
+                runCatching {
+                    auditLogDao.insertLog(
+                        AuditLogEntity(
+                            category = "MEMORY",
+                            actionName = "ingest_notification",
+                            inputPayload = "${decision.cleanAppLabel} (${candidate.packageName})".take(180),
+                            outputPayload = "${decision.cleanTitle}: ${decision.cleanContent}".take(220),
+                            success = true,
+                            durationMs = 1L
+                        )
+                    )
+                }
+
+                MemoryIngestResult.Stored(insertedId, linkedCount)
+            }
+        }
+    }
+
+    suspend fun saveManualOrSystemMemory(
+        title: String,
+        content: String,
+        sourceType: String = "MANUAL",
+        sourceAppLabel: String = "ATHENS",
+        tags: String = "manual",
+        importance: Int = 3
+    ): MemoryIngestResult {
+        val cleanTitle = title.trim().take(120)
+        val cleanContent = content.trim().take(600)
+        if (cleanTitle.isBlank() && cleanContent.isBlank()) {
+            return MemoryIngestResult.Skipped("Empty memory payload")
+        }
+        if (NotificationFilter.containsSensitiveData("$cleanTitle $cleanContent")) {
+            return MemoryIngestResult.Skipped("Sensitive credential pattern excluded from Total Recall")
+        }
+
+        val now = System.currentTimeMillis()
+        val finalTitle = cleanTitle.ifBlank { cleanContent.take(48) }
+        val finalContent = cleanContent.ifBlank { finalTitle }
+        val hash = NotificationFilter.computeContentHash(sourceType, finalTitle, finalContent)
+        val duplicate = memoryDao.findRecentDuplicate(hash, now - DEDUP_WINDOW_MS)
+        if (duplicate != null) {
+            return MemoryIngestResult.Skipped("Duplicate memory entry")
+        }
+
+        val entry = MemoryEntryEntity(
+            title = finalTitle,
+            content = finalContent,
+            sourceType = sourceType,
+            sourcePackage = selfPackageName,
+            sourceAppLabel = sourceAppLabel.take(48),
+            tags = tags.trim().take(160),
+            importance = importance.coerceIn(1, 3),
+            contentHash = hash,
+            createdAt = now,
+            updatedAt = now
+        )
+        val insertedId = memoryDao.insertMemory(entry)
+        val linkedCount = linkRelatedMemories(insertedId, entry, now)
+        pruneIfNeeded()
+
+        runCatching {
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "MEMORY",
+                    actionName = "save_memory_${sourceType.lowercase(Locale.US)}",
+                    inputPayload = finalTitle.take(160),
+                    outputPayload = finalContent.take(220),
+                    success = true,
+                    durationMs = 1L
+                )
+            )
+        }
+        return MemoryIngestResult.Stored(insertedId, linkedCount)
+    }
+
+    suspend fun searchMemories(query: String, limit: Int = 6): List<MemoryEntryEntity> {
+        val cleanQuery = query.trim()
+        val safeLimit = limit.coerceIn(1, 20)
+        if (cleanQuery.isBlank()) {
+            return memoryDao.getRecentMemories(safeLimit)
+        }
+
+        val results = linkedMapOf<Long, MemoryEntryEntity>()
+        val ftsMatchExpression = buildFtsMatchExpression(cleanQuery)
+        if (ftsMatchExpression != null) {
+            runCatching {
+                val sql = SimpleSQLiteQuery(
+                    """
+                    SELECT m.* FROM memory_entries m
+                    INNER JOIN memory_entries_fts f ON m.id = f.rowid
+                    WHERE memory_entries_fts MATCH ?
+                    ORDER BY bm25(memory_entries_fts), m.createdAt DESC
+                    LIMIT ?
+                    """.trimIndent(),
+                    arrayOf<Any>(ftsMatchExpression, safeLimit)
+                )
+                memoryDao.searchMemoriesFtsRaw(sql)
+            }.onSuccess { ftsHits ->
+                ftsHits.forEach { results[it.id] = it }
+            }.onFailure { err ->
+                Log.d(TAG, "FTS5 query skipped/fallback: ${err.message}")
+            }
+        }
+
+        if (results.size < safeLimit) {
+            val remaining = safeLimit - results.size
+            // Try full phrase LIKE first, then individual tokens (useful for Thai/mixed phrases)
+            memoryDao.searchMemoriesLike(cleanQuery, remaining).forEach { results[it.id] = it }
+            if (results.size < safeLimit) {
+                extractQueryTokens(cleanQuery).forEach { token ->
+                    if (results.size >= safeLimit) return@forEach
+                    memoryDao.searchMemoriesLike(token, safeLimit - results.size).forEach {
+                        results[it.id] = it
+                    }
+                }
+            }
+        }
+
+        return results.values.take(safeLimit)
+    }
+
+    suspend fun buildCompactContextBlock(userPrompt: String, maxChars: Int = 680): String {
+        val total = memoryDao.countMemories()
+        if (total == 0) return ""
+
+        val matched = if (userPrompt.isNotBlank()) searchMemories(userPrompt, limit = 4) else emptyList()
+        val recent = memoryDao.getRecentMemories(limit = 4)
+
+        val combined = linkedMapOf<Long, MemoryEntryEntity>()
+        matched.forEach { combined[it.id] = it }
+        recent.forEach {
+            if (combined.size < 6) combined[it.id] = it
+        }
+
+        return formatCompactContextBlock(combined.values.toList(), maxChars)
+    }
+
+    suspend fun clearAllMemories() {
+        memoryDao.clearLinks()
+        memoryDao.clearAllMemories()
+        runCatching {
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "MEMORY",
+                    actionName = "clear_total_recall",
+                    inputPayload = "Owner cleared memory_entries & context_links",
+                    outputPayload = "Total Recall Memory store cleared",
+                    success = true,
+                    durationMs = 1L
+                )
+            )
+        }
+    }
+
+    private suspend fun linkRelatedMemories(
+        newMemoryId: Long,
+        newEntry: MemoryEntryEntity,
+        now: Long
+    ): Int {
+        var linksCreated = 0
+        if (newEntry.sourcePackage.isNotBlank()) {
+            val sameApp = memoryDao.getRecentByPackage(newEntry.sourcePackage, limit = 3)
+                .firstOrNull { it.id != newMemoryId && (now - it.createdAt) <= LINK_WINDOW_MS }
+            if (sameApp != null) {
+                memoryDao.insertContextLink(
+                    ContextLinkEntity(
+                        fromMemoryId = newMemoryId,
+                        toMemoryId = sameApp.id,
+                        relationType = "SAME_APP",
+                        weight = 0.85f,
+                        createdAt = now
+                    )
+                )
+                linksCreated++
+            }
+        }
+
+        val keywords = extractQueryTokens(newEntry.title).take(2)
+        if (keywords.isNotEmpty()) {
+            val topicHit = memoryDao.searchMemoriesLike(keywords.first(), limit = 4)
+                .firstOrNull { it.id != newMemoryId && it.sourcePackage != newEntry.sourcePackage }
+            if (topicHit != null) {
+                memoryDao.insertContextLink(
+                    ContextLinkEntity(
+                        fromMemoryId = newMemoryId,
+                        toMemoryId = topicHit.id,
+                        relationType = "SHARED_TOPIC",
+                        weight = 0.7f,
+                        createdAt = now
+                    )
+                )
+                linksCreated++
+            }
+        }
+        return linksCreated
+    }
+
+    private suspend fun pruneIfNeeded() {
+        val count = memoryDao.countMemories()
+        if (count > MAX_STORED_MEMORIES) {
+            memoryDao.pruneExcessMemories(count - MAX_STORED_MEMORIES)
+        }
+    }
+
+    companion object {
+        private const val TAG = "TotalRecallMemoryMgr"
+        private const val DEDUP_WINDOW_MS = 10 * 60 * 1000L
+        private const val LINK_WINDOW_MS = 6 * 60 * 60 * 1000L
+        private const val MAX_STORED_MEMORIES = 1000
+
+        internal fun buildFtsMatchExpression(rawQuery: String): String? {
+            val tokens = extractQueryTokens(rawQuery).take(5)
+            if (tokens.isEmpty()) return null
+            return tokens.joinToString(" OR ") { token ->
+                val escaped = token.replace("\"", "")
+                "\"$escaped\"*"
+            }
+        }
+
+        internal fun extractQueryTokens(raw: String): List<String> {
+            return raw
+                .split(Regex("""[\s,.;:!?/\\|()\[\]{}"'`~@#$%^&*+=<>-]+"""))
+                .map { it.trim() }
+                .filter { it.length >= 2 }
+                .distinct()
+        }
+
+        fun formatCompactContextBlock(
+            entries: List<MemoryEntryEntity>,
+            maxChars: Int = 680
+        ): String {
+            if (entries.isEmpty()) return ""
+            val timeFormat = SimpleDateFormat("dd/MM HH:mm", Locale.US)
+            val sb = StringBuilder("[TOTAL RECALL MEMORY CONTEXT]\n")
+            for (entry in entries) {
+                val timeStr = timeFormat.format(Date(entry.createdAt))
+                val label = entry.sourceAppLabel.ifBlank { entry.sourceType }
+                val snippet = entry.content.replace('\n', ' ').trim().take(120)
+                val line = "- [${entry.sourceType} • $label • $timeStr] ${entry.title}: $snippet\n"
+                if (sb.length + line.length > maxChars) break
+                sb.append(line)
+            }
+            val result = sb.toString().trim()
+            return if (result == "[TOTAL RECALL MEMORY CONTEXT]") "" else result
+        }
+    }
+}

@@ -58,7 +58,7 @@ fun AuditLogScreen(
     onClearLogs: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val categories = listOf("ALL", "TOOL", "ROUTER", "VOICE", "AMMS", "CLOUD")
+    val categories = listOf("ALL", "TOOL", "ROUTER", "VOICE", "MEMORY", "AMMS", "CLOUD")
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -150,6 +150,7 @@ private fun AuditLogRowCard(log: AuditLogEntity) {
         "TOOL" -> SovereignAmber
         "ROUTER" -> HolographicCyan
         "VOICE" -> EmeraldNominal
+        "MEMORY" -> SovereignAmber
         "AMMS" -> ElectricAzure
         else -> TextSecondary
     }
