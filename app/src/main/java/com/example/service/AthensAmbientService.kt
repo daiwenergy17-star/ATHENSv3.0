@@ -237,6 +237,7 @@ class AthensAmbientService : Service() {
             captureHandler.postDelayed(captureTimeout, SCREEN_CAPTURE_TIMEOUT_MS)
             recordScreenAudit("SCREEN_CAPTURE_STARTED", true, 0L, "Consent granted; awaiting frame")
         }.onFailure { error ->
+            recordScreenAudit("SCREEN_CAPTURE_SETUP", false, System.currentTimeMillis() - captureStartedAtMs, error.javaClass.simpleName)
             finishScreenCapture(null, "SETUP_ERROR:" + error.javaClass.simpleName)
         }
     }
@@ -281,7 +282,9 @@ class AthensAmbientService : Service() {
         mediaProjection = null
         runCatching { projection?.stop() }
         mediaProjectionActive = false
-        runCatching { promoteToForeground(voiceCortex.state.value) }
+        if (status != "SERVICE_DESTROYED") {
+            runCatching { promoteToForeground(voiceCortex.state.value) }
+        }
         recordScreenAudit("SCREEN_CAPTURE_" + status, bitmap != null, captureDurationMs, status)
         if (bitmap != null) {
             serviceScope.launch(Dispatchers.IO) {
