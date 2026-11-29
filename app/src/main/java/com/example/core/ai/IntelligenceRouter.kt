@@ -20,6 +20,7 @@ enum class ResolvedEngine {
 
 sealed interface RouterStreamEvent {
     data class RouteSelected(val engine: ResolvedEngine, val reason: String) : RouterStreamEvent
+    data class Retrying(val attempt: Int, val maxRetries: Int, val message: String) : RouterStreamEvent
     data class ToolExecuted(val event: ToolExecutionEvent) : RouterStreamEvent
     data class TextDelta(val chunk: String) : RouterStreamEvent
     data class Completed(
@@ -135,6 +136,9 @@ class IntelligenceRouter(
                         automaticToolCalling = settings.automaticToolCalling
                     ).collect { ev ->
                         when (ev) {
+                            is CloudStreamEvent.Retrying -> emit(
+                                RouterStreamEvent.Retrying(ev.attempt, ev.maxRetries, ev.message)
+                            )
                             is CloudStreamEvent.TextDelta -> emit(RouterStreamEvent.TextDelta(ev.chunk))
                             is CloudStreamEvent.ToolInvoked -> emit(RouterStreamEvent.ToolExecuted(ev.event))
                             is CloudStreamEvent.Completed -> {

@@ -48,6 +48,10 @@ class AthensRepository(
     suspend fun setCustomGeminiApiKey(apiKey: String) = preferences.setCustomGeminiApiKey(apiKey)
     suspend fun setPreferredBackend(backend: String) = preferences.setPreferredBackend(backend)
     suspend fun setWitLevel(level: BritishWitLevel) = preferences.setWitLevel(level)
+    suspend fun setVoiceAutoSpeak(enabled: Boolean) = preferences.setVoiceAutoSpeak(enabled)
+    suspend fun setHandsFreeBargeIn(enabled: Boolean) = preferences.setHandsFreeBargeIn(enabled)
+    suspend fun setVoiceLanguageTag(tag: String) = preferences.setVoiceLanguageTag(tag)
+    suspend fun setFloatingHudEnabled(enabled: Boolean) = preferences.setFloatingHudEnabled(enabled)
 
     suspend fun testGeminiConnection(): Result<String> {
         val settings = preferences.currentSettings()

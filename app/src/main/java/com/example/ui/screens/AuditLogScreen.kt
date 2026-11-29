@@ -58,7 +58,7 @@ fun AuditLogScreen(
     onClearLogs: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val categories = listOf("ALL", "TOOL", "ROUTER", "AMMS", "CLOUD")
+    val categories = listOf("ALL", "TOOL", "ROUTER", "VOICE", "AMMS", "CLOUD")
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -149,6 +149,7 @@ private fun AuditLogRowCard(log: AuditLogEntity) {
     val catColor = when (log.category) {
         "TOOL" -> SovereignAmber
         "ROUTER" -> HolographicCyan
+        "VOICE" -> EmeraldNominal
         "AMMS" -> ElectricAzure
         else -> TextSecondary
     }

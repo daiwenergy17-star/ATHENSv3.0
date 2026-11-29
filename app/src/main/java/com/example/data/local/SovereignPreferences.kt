@@ -35,7 +35,13 @@ data class SovereignSettings(
     val preferredBackend: String = "CPU",
     val sovereignOverrideEnabled: Boolean = true,
     val automaticToolCalling: Boolean = true,
-    val witLevel: BritishWitLevel = BritishWitLevel.DRY_SARCASM
+    val witLevel: BritishWitLevel = BritishWitLevel.DRY_SARCASM,
+    val voiceAutoSpeak: Boolean = true,
+    val handsFreeBargeIn: Boolean = false,
+    val voiceLanguageTag: String = "th-TH",
+    val ttsSpeechRate: Float = 1.05f,
+    val ttsPitch: Float = 0.95f,
+    val floatingHudEnabled: Boolean = false
 ) {
     fun resolveEffectiveApiKey(): String {
         val custom = customGeminiApiKey.trim()
@@ -63,6 +69,10 @@ class SovereignPreferences(private val context: Context) {
         val SOVEREIGN_OVERRIDE = booleanPreferencesKey("sovereign_override_enabled")
         val AUTOMATIC_TOOL_CALLING = booleanPreferencesKey("automatic_tool_calling")
         val WIT_LEVEL = stringPreferencesKey("british_wit_level")
+        val VOICE_AUTO_SPEAK = booleanPreferencesKey("voice_auto_speak")
+        val HANDS_FREE_BARGE_IN = booleanPreferencesKey("hands_free_barge_in")
+        val VOICE_LANGUAGE_TAG = stringPreferencesKey("voice_language_tag")
+        val FLOATING_HUD_ENABLED = booleanPreferencesKey("floating_hud_enabled")
     }
 
     val settingsFlow: Flow<SovereignSettings> = context.sovereignDataStore.data.map { prefs ->
@@ -84,7 +94,11 @@ class SovereignPreferences(private val context: Context) {
             automaticToolCalling = prefs[Keys.AUTOMATIC_TOOL_CALLING] ?: true,
             witLevel = prefs[Keys.WIT_LEVEL]?.let { raw ->
                 BritishWitLevel.entries.firstOrNull { it.name == raw }
-            } ?: BritishWitLevel.DRY_SARCASM
+            } ?: BritishWitLevel.DRY_SARCASM,
+            voiceAutoSpeak = prefs[Keys.VOICE_AUTO_SPEAK] ?: true,
+            handsFreeBargeIn = prefs[Keys.HANDS_FREE_BARGE_IN] ?: false,
+            voiceLanguageTag = prefs[Keys.VOICE_LANGUAGE_TAG] ?: "th-TH",
+            floatingHudEnabled = prefs[Keys.FLOATING_HUD_ENABLED] ?: false
         )
     }
 
@@ -111,5 +125,21 @@ class SovereignPreferences(private val context: Context) {
 
     suspend fun setWitLevel(level: BritishWitLevel) {
         context.sovereignDataStore.edit { it[Keys.WIT_LEVEL] = level.name }
+    }
+
+    suspend fun setVoiceAutoSpeak(enabled: Boolean) {
+        context.sovereignDataStore.edit { it[Keys.VOICE_AUTO_SPEAK] = enabled }
+    }
+
+    suspend fun setHandsFreeBargeIn(enabled: Boolean) {
+        context.sovereignDataStore.edit { it[Keys.HANDS_FREE_BARGE_IN] = enabled }
+    }
+
+    suspend fun setVoiceLanguageTag(tag: String) {
+        context.sovereignDataStore.edit { it[Keys.VOICE_LANGUAGE_TAG] = tag }
+    }
+
+    suspend fun setFloatingHudEnabled(enabled: Boolean) {
+        context.sovereignDataStore.edit { it[Keys.FLOATING_HUD_ENABLED] = enabled }
     }
 }

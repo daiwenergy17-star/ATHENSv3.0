@@ -1,9 +1,13 @@
 package com.example
 
+import android.Manifest
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -34,12 +38,20 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -48,6 +60,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.core.permissions.PermissionHelper
+import com.example.service.AthensAmbientService
 import com.example.ui.AthensViewModel
 import com.example.ui.navigation.AuditRoute
 import com.example.ui.navigation.ChatRoute
@@ -71,7 +85,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             AthensTheme {
                 val viewModel: AthensViewModel = viewModel(
-                    factory = AthensViewModel.provideFactory(app.container.repository)
+                    factory = AthensViewModel.provideFactory(
+                        repository = app.container.repository,
+                        voiceCortexCoordinator = app.container.voiceCortexCoordinator
+                    )
                 )
                 AthensCommandShell(viewModel = viewModel)
             }
@@ -90,6 +107,8 @@ private data class NavItem(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AthensCommandShell(viewModel: AthensViewModel) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
@@ -98,6 +117,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val chatStreamState by viewModel.chatStreamState.collectAsStateWithLifecycle()
+    val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
     val models by viewModel.models.collectAsStateWithLifecycle()
     val localEngineState by viewModel.localEngineState.collectAsStateWithLifecycle()
     val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
@@ -105,6 +125,84 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
     val auditFilter by viewModel.auditFilter.collectAsStateWithLifecycle()
     val connectionTestState by viewModel.connectionTestState.collectAsStateWithLifecycle()
+
+    var permissionSnapshot by remember { mutableStateOf(PermissionHelper.capture(context)) }
+    var pendingMicStartVoice by remember { mutableStateOf(false) }
+    var pendingOverlayShowHud by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                permissionSnapshot = PermissionHelper.capture(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        permissionSnapshot = PermissionHelper.capture(context)
+        if (granted && pendingMicStartVoice) {
+            viewModel.toggleVoiceInput()
+        }
+        pendingMicStartVoice = false
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        permissionSnapshot = PermissionHelper.capture(context)
+    }
+
+    val overlaySettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        permissionSnapshot = PermissionHelper.capture(context)
+        if (pendingOverlayShowHud && PermissionHelper.hasOverlayPermission(context)) {
+            AthensAmbientService.startAmbient(context, showHud = true)
+        }
+        pendingOverlayShowHud = false
+    }
+
+    fun requestNotificationIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !PermissionHelper.hasNotificationPermission(context)
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    fun toggleAmbientServiceAction() {
+        if (voiceState.isServiceRunning) {
+            AthensAmbientService.sendAction(context, AthensAmbientService.ACTION_STOP_SERVICE)
+        } else {
+            requestNotificationIfNeeded()
+            AthensAmbientService.startAmbient(context, showHud = false)
+        }
+    }
+
+    fun toggleFloatingHudAction() {
+        if (voiceState.isHudVisible) {
+            AthensAmbientService.sendAction(context, AthensAmbientService.ACTION_HIDE_HUD)
+        } else if (!PermissionHelper.hasOverlayPermission(context)) {
+            pendingOverlayShowHud = true
+            overlaySettingsLauncher.launch(PermissionHelper.createOverlaySettingsIntent(context))
+        } else {
+            requestNotificationIfNeeded()
+            AthensAmbientService.startAmbient(context, showHud = true)
+        }
+    }
+
+    fun triggerVoiceMicWithPermission() {
+        if (PermissionHelper.hasRecordAudioPermission(context)) {
+            viewModel.toggleVoiceInput()
+        } else {
+            pendingMicStartVoice = true
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     val navItems = listOf(
         NavItem(
@@ -243,6 +341,8 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             telemetry = telemetry,
                             settings = settings,
                             localEngineState = localEngineState,
+                            voiceState = voiceState,
+                            permissionSnapshot = permissionSnapshot,
                             connectionTestState = connectionTestState,
                             onRefreshTelemetry = viewModel::refreshTelemetry,
                             onSelectRoutingPolicy = viewModel::setRoutingPolicy,
@@ -252,16 +352,33 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                                 navigateTo(ChatRoute)
                                 viewModel.sendPrompt(prompt)
                             },
-                            onNavigateToModels = { navigateTo(ModelsRoute) }
+                            onNavigateToModels = { navigateTo(ModelsRoute) },
+                            onRequestMicPermission = {
+                                pendingMicStartVoice = false
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            onRequestOverlayPermission = {
+                                pendingOverlayShowHud = false
+                                overlaySettingsLauncher.launch(PermissionHelper.createOverlaySettingsIntent(context))
+                            },
+                            onRequestNotificationPermission = { requestNotificationIfNeeded() },
+                            onToggleAmbientService = { toggleAmbientServiceAction() },
+                            onToggleFloatingHud = { toggleFloatingHudAction() },
+                            onToggleVoiceAutoSpeak = viewModel::setVoiceAutoSpeak,
+                            onToggleHandsFreeBargeIn = viewModel::setHandsFreeBargeIn,
+                            onSelectVoiceLanguage = viewModel::setVoiceLanguageTag
                         )
                     }
                     composable<ChatRoute> {
                         ChatScreen(
                             messages = chatMessages,
                             streamState = chatStreamState,
+                            voiceState = voiceState,
                             settings = settings,
                             onSendPrompt = viewModel::sendPrompt,
                             onStopGeneration = viewModel::stopGeneration,
+                            onToggleVoiceMic = { triggerVoiceMicWithPermission() },
+                            onStopVoice = viewModel::stopVoiceActivity,
                             onClearHistory = viewModel::clearChatHistory,
                             onDismissError = viewModel::dismissChatError
                         )

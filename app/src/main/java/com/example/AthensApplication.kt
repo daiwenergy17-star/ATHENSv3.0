@@ -8,6 +8,7 @@ import com.example.core.ai.LocalInferenceEngine
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.telemetry.ResourceGuard
 import com.example.core.tools.SovereignToolRegistry
+import com.example.core.voice.VoiceCortexCoordinator
 import com.example.data.local.AthensDatabase
 import com.example.data.local.SovereignPreferences
 import com.example.data.repository.AthensRepository
@@ -74,6 +75,15 @@ class AthensServiceContainer(application: Application) {
             ammsModelManager = ammsModelManager,
             localInferenceEngine = localInferenceEngine,
             geminiRestClient = geminiRestClient
+        )
+    }
+
+    val voiceCortexCoordinator: VoiceCortexCoordinator by lazy {
+        VoiceCortexCoordinator(
+            context = application,
+            preferences = preferences,
+            repository = repository,
+            auditLogDao = database.auditLogDao()
         )
     }
 }

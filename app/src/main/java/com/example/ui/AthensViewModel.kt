@@ -10,6 +10,8 @@ import com.example.core.ai.ResolvedEngine
 import com.example.core.ai.RouterStreamEvent
 import com.example.core.telemetry.DeviceTelemetrySnapshot
 import com.example.core.tools.ToolExecutionEvent
+import com.example.core.voice.VoiceCortexCoordinator
+import com.example.core.voice.VoiceCortexState
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.BritishWitLevel
 import com.example.data.local.ChatMessageEntity
@@ -56,8 +58,11 @@ data class AmmsFeedback(
 )
 
 class AthensViewModel(
-    private val repository: AthensRepository
+    private val repository: AthensRepository,
+    private val voiceCortexCoordinator: VoiceCortexCoordinator
 ) : ViewModel() {
+
+    val voiceState: StateFlow<VoiceCortexState> = voiceCortexCoordinator.state
 
     private var activeGenerationJob: Job? = null
     private var activeDownloadJob: Job? = null
@@ -136,6 +141,26 @@ class AthensViewModel(
         viewModelScope.launch { repository.setWitLevel(level) }
     }
 
+    fun setVoiceAutoSpeak(enabled: Boolean) {
+        viewModelScope.launch { repository.setVoiceAutoSpeak(enabled) }
+    }
+
+    fun setHandsFreeBargeIn(enabled: Boolean) {
+        viewModelScope.launch { repository.setHandsFreeBargeIn(enabled) }
+    }
+
+    fun setVoiceLanguageTag(tag: String) {
+        viewModelScope.launch { repository.setVoiceLanguageTag(tag) }
+    }
+
+    fun toggleVoiceInput() {
+        voiceCortexCoordinator.toggleVoiceInput()
+    }
+
+    fun stopVoiceActivity() {
+        voiceCortexCoordinator.stopAllVoiceActivity()
+    }
+
     fun testGeminiConnection() {
         viewModelScope.launch {
             _connectionTestState.value = ConnectionTestState.Testing
@@ -152,6 +177,7 @@ class AthensViewModel(
         if (trimmed.isEmpty()) return
 
         activeGenerationJob?.cancel()
+        voiceCortexCoordinator.stopSpeakingOnly()
         activeGenerationJob = viewModelScope.launch {
             _chatStreamState.value = ChatStreamUiState.Routing("กำลังประเมิน Intelligence Router...")
             val toolsUsed = mutableListOf<ToolExecutionEvent>()
@@ -164,6 +190,9 @@ class AthensViewModel(
                         is RouterStreamEvent.RouteSelected -> {
                             resolvedEngine = event.engine
                             _chatStreamState.value = ChatStreamUiState.Routing(event.reason)
+                        }
+                        is RouterStreamEvent.Retrying -> {
+                            _chatStreamState.value = ChatStreamUiState.Routing(event.message)
                         }
                         is RouterStreamEvent.ToolExecuted -> {
                             toolsUsed.add(event.event)
@@ -296,11 +325,14 @@ class AthensViewModel(
     }
 
     companion object {
-        fun provideFactory(repository: AthensRepository): ViewModelProvider.Factory {
+        fun provideFactory(
+            repository: AthensRepository,
+            voiceCortexCoordinator: VoiceCortexCoordinator
+        ): ViewModelProvider.Factory {
             return object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return AthensViewModel(repository) as T
+                    return AthensViewModel(repository, voiceCortexCoordinator) as T
                 }
             }
         }

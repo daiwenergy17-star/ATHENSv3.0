@@ -1,9 +1,11 @@
 package com.example
 
+import com.example.core.ai.GeminiRestClient
 import com.example.core.ai.Sha256Verifier
 import com.example.core.tools.MathExpressionEvaluator
 import com.example.data.local.RoutingPolicy
 import com.example.data.local.SovereignSettings
+import com.example.ui.components.MarkdownSanitizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -44,5 +46,28 @@ class AthensCoreUnitTest {
         val customSettings = placeholderSettings.copy(customGeminiApiKey = "AIzaSyTestKey123")
         assertTrue(customSettings.hasValidGeminiKey)
         assertEquals("AIzaSyTestKey123", customSettings.resolveEffectiveApiKey())
+    }
+
+    @Test
+    fun `markdown sanitizer strips formatting and code blocks for TTS`() {
+        val raw = """
+            ### สถานะระบบ
+            - **Battery**: `85%` พร้อมใช้งานครับนายท่าน
+            ```kotlin
+            val x = 42
+            ```
+        """.trimIndent()
+        val spoken = MarkdownSanitizer.stripForSpeech(raw)
+        assertFalse(spoken.contains("**"))
+        assertFalse(spoken.contains("```"))
+        assertFalse(spoken.contains("###"))
+        assertTrue(spoken.contains("สถานะระบบ"))
+        assertTrue(spoken.contains("Battery: 85%"))
+    }
+
+    @Test
+    fun `gemini rest client configures two auto retries between 1 and 2 seconds for 503`() {
+        assertEquals(2, GeminiRestClient.RETRY_503_DELAYS_MS.size)
+        assertTrue(GeminiRestClient.RETRY_503_DELAYS_MS.all { it in 1000L..2500L })
     }
 }

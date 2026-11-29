@@ -30,7 +30,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,6 +41,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -58,10 +62,13 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.tools.ToolExecutionEvent
+import com.example.core.voice.VoiceCortexState
+import com.example.core.voice.VoicePhase
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.SovereignSettings
 import com.example.ui.ChatStreamUiState
 import com.example.ui.components.HolographicCard
+import com.example.ui.components.MarkdownText
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.BorderHologram
 import com.example.ui.theme.CrimsonAlert
@@ -78,9 +85,12 @@ import com.example.ui.theme.TextSecondary
 fun ChatScreen(
     messages: List<ChatMessageEntity>,
     streamState: ChatStreamUiState,
+    voiceState: VoiceCortexState,
     settings: SovereignSettings,
     onSendPrompt: (String) -> Unit,
     onStopGeneration: () -> Unit,
+    onToggleVoiceMic: () -> Unit,
+    onStopVoice: () -> Unit,
     onClearHistory: () -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier
@@ -242,6 +252,13 @@ fun ChatScreen(
                 }
             }
 
+            AnimatedVisibility(visible = voiceState.phase != VoicePhase.IDLE) {
+                VoiceCortexBanner(
+                    voiceState = voiceState,
+                    onStopVoice = onStopVoice
+                )
+            }
+
             AnimatedVisibility(visible = !isBusy) {
                 Row(
                     modifier = Modifier
@@ -306,6 +323,37 @@ fun ChatScreen(
                         .testTag("chat_prompt_input")
                 )
 
+                val micContainerColor = when (voiceState.phase) {
+                    VoicePhase.LISTENING -> EmeraldNominal
+                    VoicePhase.SPEAKING -> ElectricAzure
+                    VoicePhase.ERROR -> CrimsonAlert
+                    else -> ElevatedCommandCard
+                }
+                val micContentColor = when (voiceState.phase) {
+                    VoicePhase.LISTENING, VoicePhase.SPEAKING, VoicePhase.ERROR -> ObsidianVoid
+                    else -> HolographicCyan
+                }
+                val micIcon = when (voiceState.phase) {
+                    VoicePhase.LISTENING -> Icons.Default.GraphicEq
+                    VoicePhase.SPEAKING -> Icons.Default.RecordVoiceOver
+                    else -> Icons.Default.Mic
+                }
+                FilledIconButton(
+                    onClick = onToggleVoiceMic,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = micContainerColor,
+                        contentColor = micContentColor
+                    ),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("voice_mic_button")
+                ) {
+                    Icon(
+                        imageVector = micIcon,
+                        contentDescription = stringResource(R.string.cd_voice_mic)
+                    )
+                }
+
                 if (isBusy) {
                     FilledIconButton(
                         onClick = onStopGeneration,
@@ -346,6 +394,78 @@ fun ChatScreen(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceCortexBanner(
+    voiceState: VoiceCortexState,
+    onStopVoice: () -> Unit
+) {
+    val accent = when (voiceState.phase) {
+        VoicePhase.LISTENING -> EmeraldNominal
+        VoicePhase.THINKING, VoicePhase.RETRYING_CLOUD -> SovereignAmber
+        VoicePhase.SPEAKING -> ElectricAzure
+        VoicePhase.ERROR -> CrimsonAlert
+        VoicePhase.IDLE -> HolographicCyan
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = accent.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, accent),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    StatusPill(label = voiceState.phase.name, color = accent)
+                    Text(
+                        text = voiceState.errorMessage ?: voiceState.statusDetail,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accent
+                    )
+                }
+                TextButton(onClick = onStopVoice) {
+                    Text(
+                        text = if (voiceState.phase == VoicePhase.SPEAKING) "Mute" else "Stop",
+                        color = CrimsonAlert
+                    )
+                }
+            }
+            if (voiceState.phase == VoicePhase.LISTENING) {
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { voiceState.rmsNormalized.coerceIn(0.05f, 1f) },
+                    color = EmeraldNominal,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (voiceState.partialTranscript.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "“${voiceState.partialTranscript}”",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            } else if (voiceState.phase == VoicePhase.SPEAKING) {
+                Text(
+                    text = "แตะปุ่ม Mic เพื่อพูดแทรก (Barge-in) ได้ทันทีครับนายท่าน",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
             }
         }
     }
@@ -425,11 +545,19 @@ private fun ChatBubble(message: ChatMessageEntity) {
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = message.content,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                if (isUser) {
+                    Text(
+                        text = message.content,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                } else {
+                    MarkdownText(
+                        markdown = message.content,
+                        baseStyle = MaterialTheme.typography.bodyLarge,
+                        textColor = MaterialTheme.colorScheme.onSurface
+                    )
+                }
             }
         }
     }
@@ -506,10 +634,10 @@ private fun StreamingAssistantBubble(
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = partialText,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface
+        MarkdownText(
+            markdown = partialText,
+            baseStyle = MaterialTheme.typography.bodyLarge,
+            textColor = MaterialTheme.colorScheme.onSurface
         )
     }
 }

@@ -10,6 +10,7 @@ import com.example.data.local.BritishWitLevel
 import com.example.data.local.ChatMessageEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -38,6 +39,12 @@ import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 
 sealed interface CloudStreamEvent {
+    data class Retrying(
+        val attempt: Int,
+        val maxRetries: Int,
+        val delayMs: Long,
+        val message: String
+    ) : CloudStreamEvent
     data class TextDelta(val chunk: String) : CloudStreamEvent
     data class ToolInvoked(val event: ToolExecutionEvent) : CloudStreamEvent
     data class Completed(val fullText: String, val toolsUsed: List<ToolExecutionEvent>) : CloudStreamEvent
@@ -122,61 +129,100 @@ class GeminiRestClient(
             val modelPartsAccumulator = mutableListOf<JsonObject>()
             val hopText = StringBuilder()
 
-            withTimeout(60_000L) {
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        val errBody = response.body?.string().orEmpty().take(300)
-                        val msg = parseGeminiError(response.code, errBody)
-                        auditLogDao.insertLog(
-                            AuditLogEntity(
-                                category = "CLOUD",
-                                actionName = "gemini:$cleanModelId",
-                                inputPayload = userPrompt.take(200),
-                                outputPayload = msg,
-                                success = false,
-                                durationMs = 0L
+            var attemptIndex = 0
+            while (true) {
+                var shouldRetry503 = false
+                var retryDelayMs = 0L
+
+                withTimeout(60_000L) {
+                    client.newCall(request).execute().use { response ->
+                        if (response.code == 503 && attemptIndex < RETRY_503_DELAYS_MS.size) {
+                            retryDelayMs = RETRY_503_DELAYS_MS[attemptIndex]
+                            shouldRetry503 = true
+                            val errSnippet = response.body?.string().orEmpty().take(180)
+                            auditLogDao.insertLog(
+                                AuditLogEntity(
+                                    category = "CLOUD",
+                                    actionName = "retry_503:$cleanModelId",
+                                    inputPayload = userPrompt.take(200),
+                                    outputPayload = "HTTP 503 High Demand; auto-retry ${attemptIndex + 1}/${RETRY_503_DELAYS_MS.size} in ${retryDelayMs}ms ($errSnippet)",
+                                    success = true,
+                                    durationMs = retryDelayMs
+                                )
                             )
-                        )
-                        throw IllegalStateException(msg)
-                    }
+                            return@use
+                        }
 
-                    val body = response.body ?: throw IllegalStateException("Empty response stream from Gemini.")
-                    val reader = BufferedReader(InputStreamReader(body.byteStream()))
-                    var line: String?
-                    while (reader.readLine().also { line = it } != null) {
-                        val currentLine = line?.trim() ?: continue
-                        if (!currentLine.startsWith("data:")) continue
-                        val dataPayload = currentLine.removePrefix("data:").trim()
-                        if (dataPayload.isEmpty() || dataPayload == "[DONE]") continue
+                        if (!response.isSuccessful) {
+                            val errBody = response.body?.string().orEmpty().take(300)
+                            val msg = parseGeminiError(response.code, errBody)
+                            auditLogDao.insertLog(
+                                AuditLogEntity(
+                                    category = "CLOUD",
+                                    actionName = "gemini:$cleanModelId",
+                                    inputPayload = userPrompt.take(200),
+                                    outputPayload = msg,
+                                    success = false,
+                                    durationMs = 0L
+                                )
+                            )
+                            throw IllegalStateException(msg)
+                        }
 
-                        val parsed = runCatching { json.parseToJsonElement(dataPayload).jsonObject }.getOrNull()
-                            ?: continue
+                        val body = response.body ?: throw IllegalStateException("Empty response stream from Gemini.")
+                        val reader = BufferedReader(InputStreamReader(body.byteStream()))
+                        var line: String?
+                        while (reader.readLine().also { line = it } != null) {
+                            val currentLine = line?.trim() ?: continue
+                            if (!currentLine.startsWith("data:")) continue
+                            val dataPayload = currentLine.removePrefix("data:").trim()
+                            if (dataPayload.isEmpty() || dataPayload == "[DONE]") continue
 
-                        val candidates = parsed["candidates"]?.jsonArray ?: continue
-                        val firstCandidate = candidates.firstOrNull()?.jsonObject ?: continue
-                        val content = firstCandidate["content"]?.jsonObject ?: continue
-                        val parts = content["parts"]?.jsonArray ?: continue
+                            val parsed = runCatching { json.parseToJsonElement(dataPayload).jsonObject }.getOrNull()
+                                ?: continue
 
-                        for (partEl in parts) {
-                            val partObj = partEl.jsonObject
-                            val textVal = partObj["text"]?.jsonPrimitive?.contentOrNull
-                            if (!textVal.isNullOrEmpty()) {
-                                hopText.append(textVal)
-                                finalAnswerBuilder.append(textVal)
-                                emit(CloudStreamEvent.TextDelta(textVal))
-                            }
-                            val fc = partObj["functionCall"]?.jsonObject
-                            if (fc != null) {
-                                val fnName = fc["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                                val fnArgs = fc["args"]?.jsonObject ?: buildJsonObject {}
-                                if (fnName.isNotEmpty()) {
-                                    pendingCalls.add(fnName to fnArgs)
-                                    modelPartsAccumulator.add(partObj)
+                            val candidates = parsed["candidates"]?.jsonArray ?: continue
+                            val firstCandidate = candidates.firstOrNull()?.jsonObject ?: continue
+                            val content = firstCandidate["content"]?.jsonObject ?: continue
+                            val parts = content["parts"]?.jsonArray ?: continue
+
+                            for (partEl in parts) {
+                                val partObj = partEl.jsonObject
+                                val textVal = partObj["text"]?.jsonPrimitive?.contentOrNull
+                                if (!textVal.isNullOrEmpty()) {
+                                    hopText.append(textVal)
+                                    finalAnswerBuilder.append(textVal)
+                                    emit(CloudStreamEvent.TextDelta(textVal))
+                                }
+                                val fc = partObj["functionCall"]?.jsonObject
+                                if (fc != null) {
+                                    val fnName = fc["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                                    val fnArgs = fc["args"]?.jsonObject ?: buildJsonObject {}
+                                    if (fnName.isNotEmpty()) {
+                                        pendingCalls.add(fnName to fnArgs)
+                                        modelPartsAccumulator.add(partObj)
+                                    }
                                 }
                             }
                         }
                     }
                 }
+
+                if (shouldRetry503) {
+                    val nextAttempt = attemptIndex + 1
+                    emit(
+                        CloudStreamEvent.Retrying(
+                            attempt = nextAttempt,
+                            maxRetries = RETRY_503_DELAYS_MS.size,
+                            delayMs = retryDelayMs,
+                            message = "เซิร์ฟเวอร์ Gemini กำลังหนาแน่น (503) กำลังลองใหม่อัตโนมัติ ($nextAttempt/${RETRY_503_DELAYS_MS.size})..."
+                        )
+                    )
+                    attemptIndex++
+                    delay(retryDelayMs)
+                    continue
+                }
+                break
             }
 
             if (pendingCalls.isEmpty() || !automaticToolCalling) {
@@ -247,23 +293,41 @@ class GeminiRestClient(
                 .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
 
-            withTimeout(30_000L) {
-                client.newCall(request).execute().use { response ->
-                    val raw = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        return@withTimeout Result.failure(IllegalStateException(parseGeminiError(response.code, raw)))
+            var attemptIndex = 0
+            while (true) {
+                var shouldRetry503 = false
+                var retryDelayMs = 0L
+                val result: Result<String>? = withTimeout(30_000L) {
+                    client.newCall(request).execute().use { response ->
+                        if (response.code == 503 && attemptIndex < RETRY_503_DELAYS_MS.size) {
+                            retryDelayMs = RETRY_503_DELAYS_MS[attemptIndex]
+                            shouldRetry503 = true
+                            return@use null
+                        }
+                        val raw = response.body?.string().orEmpty()
+                        if (!response.isSuccessful) {
+                            return@use Result.failure(IllegalStateException(parseGeminiError(response.code, raw)))
+                        }
+                        val parsed = json.parseToJsonElement(raw).jsonObject
+                        val reply = parsed["candidates"]?.jsonArray
+                            ?.firstOrNull()?.jsonObject
+                            ?.get("content")?.jsonObject
+                            ?.get("parts")?.jsonArray
+                            ?.firstOrNull()?.jsonObject
+                            ?.get("text")?.jsonPrimitive?.contentOrNull
+                            ?: "Connected ($cleanModelId)"
+                        Result.success(reply.trim())
                     }
-                    val parsed = json.parseToJsonElement(raw).jsonObject
-                    val reply = parsed["candidates"]?.jsonArray
-                        ?.firstOrNull()?.jsonObject
-                        ?.get("content")?.jsonObject
-                        ?.get("parts")?.jsonArray
-                        ?.firstOrNull()?.jsonObject
-                        ?.get("text")?.jsonPrimitive?.contentOrNull
-                        ?: "Connected ($cleanModelId)"
-                    Result.success(reply.trim())
                 }
+                if (shouldRetry503) {
+                    attemptIndex++
+                    delay(retryDelayMs)
+                    continue
+                }
+                return@withContext result ?: Result.failure(IllegalStateException("Gemini HTTP 503 High Demand"))
             }
+            @Suppress("UNREACHABLE_CODE")
+            Result.failure(IllegalStateException("Unexpected end of retry loop"))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -281,11 +345,13 @@ class GeminiRestClient(
             401, 403 -> "Gemini Auth Error ($code): API Key ไม่ถูกต้องหรือยังไม่มีสิทธิ์ใช้งาน (${messageFromJson ?: "Unauthorized"})"
             404 -> "Gemini 404 Not Found: ไม่พบโมเดลที่เลือก (${messageFromJson ?: "Model unavailable"})"
             429 -> "Gemini 429 Quota Exceeded: เกินโควต้าการใช้งานชั่วคราว กรุณารอสักครู่"
+            503 -> "Gemini 503 High Demand: เซิร์ฟเวอร์หนาแน่นชั่วคราว ลองใหม่อัตโนมัติแล้ว (${messageFromJson ?: "Service unavailable"})"
             else -> "Gemini HTTP $code: ${messageFromJson ?: rawBody.ifBlank { "Unknown server error" }}"
         }
     }
 
     companion object {
         private const val TAG = "GeminiRestClient"
+        val RETRY_503_DELAYS_MS = longArrayOf(1200L, 2000L)
     }
 }

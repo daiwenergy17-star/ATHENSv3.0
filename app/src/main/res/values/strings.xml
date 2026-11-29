@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">ATHENS</string>
-    <string name="app_subtitle">Sovereign Command OS • Phase 1</string>
+    <string name="app_subtitle">Sovereign Command OS • Phase 2</string>
     <string name="nav_dashboard">Command</string>
     <string name="nav_chat">Console</string>
     <string name="nav_models">AMMS</string>
@@ -12,4 +12,10 @@
     <string name="cd_clear_logs">Clear audit logs</string>
     <string name="cd_clear_chat">Clear conversation history</string>
     <string name="cd_toggle_key_visibility">Toggle API key visibility</string>
+    <string name="cd_voice_mic">Toggle voice command or barge-in</string>
+    <string name="cd_copy_code">Copy code block</string>
+    <string name="cd_hud_orb">ATHENS Floating Holographic HUD Orb</string>
+    <string name="cd_hud_minimize">Minimize HUD panel</string>
+    <string name="cd_hud_close">Hide Floating HUD</string>
+    <string name="cd_hud_open_app">Open ATHENS app</string>
 </resources>
