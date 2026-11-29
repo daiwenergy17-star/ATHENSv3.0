@@ -76,6 +76,7 @@ import com.example.ui.theme.AthensTheme
 import com.example.ui.theme.DeepNavySurface
 import com.example.ui.theme.HolographicCyan
 import com.example.ui.theme.ObsidianVoid
+import com.example.ui.theme.SovereignAmber
 import com.example.ui.theme.TextSecondary
 
 class MainActivity : ComponentActivity() {
