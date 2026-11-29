@@ -5,6 +5,10 @@ import com.example.core.ai.AmmsModelManager
 import com.example.core.ai.GeminiRestClient
 import com.example.core.ai.IntelligenceRouter
 import com.example.core.ai.LocalInferenceEngine
+import com.example.core.media.MediaPipelineManager
+import com.example.core.media.YouTubeApiKeyStore
+import com.example.core.media.YouTubeDataSource
+import com.example.core.media.YouTubeMusicLauncher
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.telemetry.ResourceGuard
 import com.example.core.tools.SovereignToolRegistry
@@ -22,6 +26,19 @@ class AthensServiceContainer(application: Application) {
     val preferences: SovereignPreferences by lazy { SovereignPreferences(application) }
     val telemetryCollector: DeviceTelemetryCollector by lazy { DeviceTelemetryCollector(application) }
     val resourceGuard: ResourceGuard by lazy { ResourceGuard(telemetryCollector) }
+
+    // YouTube media credentials are encrypted with a dedicated Android Keystore key.
+    // This is independent of the APK signing keystore.
+    val mediaApiKeyStore: YouTubeApiKeyStore by lazy { YouTubeApiKeyStore(application) }
+
+    val mediaPipelineManager: MediaPipelineManager by lazy {
+        MediaPipelineManager(
+            context = application,
+            dataSource = YouTubeDataSource(mediaApiKeyStore),
+            launcher = YouTubeMusicLauncher(application),
+            auditLogDao = database.auditLogDao()
+        )
+    }
 
     val toolRegistry: SovereignToolRegistry by lazy {
         SovereignToolRegistry(
