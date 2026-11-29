@@ -1,10 +1,10 @@
 <resources>
     <string name="app_name">ATHENS</string>
     <string name="app_subtitle">Sovereign Command OS • Phase 2</string>
-    <string name="nav_dashboard">Command</string>
-    <string name="nav_chat">Console</string>
-    <string name="nav_models">AMMS</string>
-    <string name="nav_audit">Audit</string>
+    <string name="nav_dashboard">หน้าหลัก</string>
+    <string name="nav_chat">สนทนา</string>
+    <string name="nav_models">ตั้งค่า</string>
+    <string name="nav_audit">วินิจฉัย</string>
     <string name="cd_core_banner">ATHENS holographic neural core visualization</string>
     <string name="cd_send_command">Send command to ATHENS</string>
     <string name="cd_stop_generation">Stop active generation</string>
