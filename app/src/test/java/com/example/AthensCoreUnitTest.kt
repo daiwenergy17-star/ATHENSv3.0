@@ -64,6 +64,8 @@ class AthensCoreUnitTest {
         assertFalse(hudDisplay.contains("#"))
         assertFalse(hudDisplay.contains("`"))
         assertTrue(hudDisplay.contains("• Battery: 85% พร้อมใช้งาน ด่วน"))
+        assertFalse(hudDisplay.contains("kotlin"))
+        assertFalse(hudDisplay.contains("val x"))
 
         val spoken = MarkdownSanitizer.stripForSpeech(raw)
         assertFalse(spoken.contains("**"))
