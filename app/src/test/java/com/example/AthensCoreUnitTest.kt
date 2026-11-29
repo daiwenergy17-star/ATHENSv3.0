@@ -134,8 +134,18 @@ class AthensCoreUnitTest {
             )
         }
         val block = com.example.core.memory.TotalRecallMemoryManager.formatCompactContextBlock(entries, maxChars = 420)
-        assertTrue(block.startsWith("[TOTAL RECALL MEMORY CONTEXT]"))
+        assertTrue(block.startsWith("[CROSS-CONTEXT RECALL]"))
         assertTrue(block.length <= 420)
+
+        val crossBlock = com.example.core.memory.TotalRecallMemoryManager.formatCrossContextBlock(
+            entries = entries,
+            activeVisualSummary = "Android Studio showing Kotlin coroutine code",
+            pendingVisualSource = "CAMERA",
+            maxChars = 480
+        )
+        assertTrue(crossBlock.contains("[LIVE SENSORY]"))
+        assertTrue(crossBlock.contains("[LAST VISUAL]"))
+        assertTrue(crossBlock.length <= 480)
     }
 
     @Test
@@ -146,5 +156,21 @@ class AthensCoreUnitTest {
         val gbLocale = com.example.core.voice.VoiceCortexCoordinator.resolvePreferredLocale("en-GB")
         assertEquals("en", gbLocale.language)
         assertEquals("GB", gbLocale.country)
+    }
+
+    @Test
+    fun `youtube music launcher builds native, search, and playlist URIs`() {
+        assertEquals(
+            "vnd.youtube.music://",
+            com.example.core.media.YouTubeMusicLauncher.buildTargetUriString("", isPlaylist = false)
+        )
+        assertEquals(
+            "https://music.youtube.com/search?q=Nujabes",
+            com.example.core.media.YouTubeMusicLauncher.buildTargetUriString("Nujabes", isPlaylist = false)
+        )
+        assertEquals(
+            "https://music.youtube.com/search?q=Coding+playlist",
+            com.example.core.media.YouTubeMusicLauncher.buildTargetUriString("Coding", isPlaylist = true)
+        )
     }
 }

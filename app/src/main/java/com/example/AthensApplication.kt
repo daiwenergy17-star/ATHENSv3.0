@@ -5,10 +5,13 @@ import com.example.core.ai.AmmsModelManager
 import com.example.core.ai.GeminiRestClient
 import com.example.core.ai.IntelligenceRouter
 import com.example.core.ai.LocalInferenceEngine
+import com.example.core.media.MediaPipelineManager
 import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.telemetry.ResourceGuard
 import com.example.core.tools.SovereignToolRegistry
+import com.example.core.vision.ScreenCaptureController
+import com.example.core.vision.SensoryCortexManager
 import com.example.core.voice.VoiceCortexCoordinator
 import com.example.data.local.AthensDatabase
 import com.example.data.local.SovereignPreferences
@@ -32,6 +35,28 @@ class AthensServiceContainer(application: Application) {
         )
     }
 
+    val mediaPipelineManager: MediaPipelineManager by lazy {
+        MediaPipelineManager(
+            context = application,
+            auditLogDao = database.auditLogDao(),
+            memoryManager = totalRecallMemoryManager
+        )
+    }
+
+    val sensoryCortexManager: SensoryCortexManager by lazy {
+        SensoryCortexManager(
+            auditLogDao = database.auditLogDao(),
+            memoryManager = totalRecallMemoryManager
+        )
+    }
+
+    val screenCaptureController: ScreenCaptureController by lazy {
+        ScreenCaptureController(
+            context = application,
+            sensoryCortexManager = sensoryCortexManager
+        )
+    }
+
     val toolRegistry: SovereignToolRegistry by lazy {
         SovereignToolRegistry(
             telemetryCollector = telemetryCollector,
@@ -39,6 +64,7 @@ class AthensServiceContainer(application: Application) {
             localModelDao = database.localModelDao(),
             preferences = preferences,
             memoryManager = totalRecallMemoryManager,
+            mediaPipelineManager = mediaPipelineManager,
             context = application
         )
     }
@@ -74,7 +100,8 @@ class AthensServiceContainer(application: Application) {
             geminiRestClient = geminiRestClient,
             localInferenceEngine = localInferenceEngine,
             auditLogDao = database.auditLogDao(),
-            totalRecallMemoryManager = totalRecallMemoryManager
+            totalRecallMemoryManager = totalRecallMemoryManager,
+            sensoryCortexManager = sensoryCortexManager
         )
     }
 
@@ -87,7 +114,8 @@ class AthensServiceContainer(application: Application) {
             ammsModelManager = ammsModelManager,
             localInferenceEngine = localInferenceEngine,
             geminiRestClient = geminiRestClient,
-            totalRecallMemoryManager = totalRecallMemoryManager
+            totalRecallMemoryManager = totalRecallMemoryManager,
+            sensoryCortexManager = sensoryCortexManager
         )
     }
 

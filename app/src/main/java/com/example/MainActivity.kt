@@ -62,6 +62,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.core.permissions.PermissionHelper
+import com.example.core.vision.CameraXCaptureActivity
 import com.example.service.AthensAmbientService
 import com.example.ui.AthensViewModel
 import com.example.ui.navigation.AuditRoute
@@ -134,6 +135,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     val connectionTestState by viewModel.connectionTestState.collectAsStateWithLifecycle()
     val memoryCount by viewModel.memoryCount.collectAsStateWithLifecycle()
     val recentMemories by viewModel.recentMemories.collectAsStateWithLifecycle()
+    val sensorySnapshot by viewModel.sensorySnapshot.collectAsStateWithLifecycle()
 
     var permissionSnapshot by remember { mutableStateOf(PermissionHelper.capture(context)) }
     var pendingMicStartVoice by remember { mutableStateOf(false) }
@@ -160,6 +162,12 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        permissionSnapshot = PermissionHelper.capture(context)
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
         permissionSnapshot = PermissionHelper.capture(context)
@@ -371,7 +379,21 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             onToggleVoiceMic = { triggerVoiceMicWithPermission() },
                             onStopVoice = viewModel::stopVoiceActivity,
                             onClearHistory = viewModel::clearChatHistory,
-                            onDismissError = viewModel::dismissChatError
+                            onDismissError = viewModel::dismissChatError,
+                            sensorySnapshot = sensorySnapshot,
+                            onLaunchCameraX = {
+                                context.startActivity(
+                                    CameraXCaptureActivity.createIntent(context, autoAnalyze = true)
+                                )
+                            },
+                            onCaptureScreen = {
+                                requestNotificationIfNeeded()
+                                AthensAmbientService.captureScreenOrRequestConsent(
+                                    context = context,
+                                    autoAnalyze = true
+                                )
+                            },
+                            onClearVisualAttachment = viewModel::clearPendingVisualAttachment
                         )
                     }
                     composable<ModelsRoute> {
@@ -419,7 +441,10 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                                     PermissionHelper.createNotificationListenerSettingsIntent(context)
                                 )
                             },
-                            onClearMemories = viewModel::clearMemories
+                            onClearMemories = viewModel::clearMemories,
+                            onRequestCameraPermission = {
+                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            }
                         )
                     }
                     composable<AuditRoute> {

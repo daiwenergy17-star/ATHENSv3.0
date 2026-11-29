@@ -120,6 +120,7 @@ fun ModelsScreen(
     recentMemories: List<MemoryEntryEntity> = emptyList(),
     onOpenNotificationListenerSettings: () -> Unit = {},
     onClearMemories: () -> Unit = {},
+    onRequestCameraPermission: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var apiKeyInput by rememberSaveable(settings.customGeminiApiKey) {
@@ -470,6 +471,7 @@ fun ModelsScreen(
                     onRequestMicPermission = onRequestMicPermission,
                     onRequestOverlayPermission = onRequestOverlayPermission,
                     onRequestNotificationPermission = onRequestNotificationPermission,
+                    onRequestCameraPermission = onRequestCameraPermission,
                     onToggleAmbientService = onToggleAmbientService,
                     onToggleFloatingHud = onToggleFloatingHud,
                     onToggleVoiceAutoSpeak = onToggleVoiceAutoSpeak,
@@ -813,6 +815,7 @@ private fun AmbientVoiceControlCard(
     onRequestMicPermission: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
+    onRequestCameraPermission: () -> Unit,
     onToggleAmbientService: () -> Unit,
     onToggleFloatingHud: () -> Unit,
     onToggleVoiceAutoSpeak: (Boolean) -> Unit,
@@ -865,6 +868,12 @@ private fun AmbientVoiceControlCard(
                 onClick = { if (!permissions.hasNotifications) onRequestNotificationPermission() },
                 label = { Text(if (permissions.hasNotifications) "NOTIF: GRANTED" else "GRANT NOTIF") },
                 modifier = Modifier.minimumInteractiveComponentSize().testTag("perm_notif_chip")
+            )
+            FilterChip(
+                selected = permissions.hasCamera,
+                onClick = { if (!permissions.hasCamera) onRequestCameraPermission() },
+                label = { Text(if (permissions.hasCamera) "CAMERA: GRANTED" else "GRANT CAMERA") },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("perm_camera_chip")
             )
         }
         Spacer(modifier = Modifier.height(10.dp))

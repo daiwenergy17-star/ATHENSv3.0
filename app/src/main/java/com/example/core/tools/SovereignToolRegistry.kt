@@ -1,10 +1,10 @@
 package com.example.core.tools
 
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.SystemClock
+import com.example.core.media.MediaPipelineManager
+import com.example.core.media.YouTubeMusicLauncher
 import com.example.core.memory.MemoryIngestResult
 import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.telemetry.DeviceTelemetryCollector
@@ -50,7 +50,8 @@ class SovereignToolRegistry(
     private val localModelDao: LocalModelDao,
     private val preferences: SovereignPreferences,
     private val memoryManager: TotalRecallMemoryManager? = null,
-    private val context: Context? = null
+    private val context: Context? = null,
+    private val mediaPipelineManager: MediaPipelineManager? = null
 ) {
     fun geminiToolDeclarations(): JsonArray = buildJsonArray {
         add(buildJsonObject {
@@ -187,6 +188,26 @@ class SovereignToolRegistry(
                         }
                     }
                 })
+                add(buildJsonObject {
+                    put("name", "summarize_recent_context")
+                    put(
+                        "description",
+                        "Gather and correlate recent Cross-Context Recall memories across Notifications, CameraX/Screen Vision summaries, Media playback, and Manual notes for accurate summarization."
+                    )
+                    putJsonObject("parameters") {
+                        put("type", "OBJECT")
+                        putJsonObject("properties") {
+                            putJsonObject("topic") {
+                                put("type", "STRING")
+                                put("description", "Optional topic or keyword to focus the cross-context digest; empty returns the latest events.")
+                            }
+                            putJsonObject("limit") {
+                                put("type", "INTEGER")
+                                put("description", "Maximum entries to gather (1-12).")
+                            }
+                        }
+                    }
+                })
             }
         })
     }
@@ -223,6 +244,11 @@ class SovereignToolRegistry(
                     val query = args["query"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     val isPlaylist = args["is_playlist"]?.jsonPrimitive?.booleanOrNull ?: false
                     handlePlayYouTubeMusic(query, isPlaylist)
+                }
+                "summarize_recent_context" -> {
+                    val topic = args["topic"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val limit = args["limit"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.coerceIn(1, 12) ?: 8
+                    handleSummarizeRecentContext(topic, limit)
                 }
                 else -> {
                     success = false
@@ -320,6 +346,14 @@ class SovereignToolRegistry(
             is_playlist: Boolean
         ): String = executeSync("play_youtube_music", """{"query":"$query","is_playlist":$is_playlist}""") {
             handlePlayYouTubeMusic(query, is_playlist)
+        }
+
+        @Tool(description = "Gather recent cross-context memories across notifications, vision, and notes.")
+        fun summarize_recent_context(
+            @ToolParam(description = "Topic keyword or empty for latest context.")
+            topic: String
+        ): String = executeSync("summarize_recent_context", """{"topic":"$topic"}""") {
+            handleSummarizeRecentContext(topic, 8)
         }
 
         private fun executeSync(
@@ -522,82 +556,57 @@ class SovereignToolRegistry(
         query: String,
         isPlaylist: Boolean,
         preferNativePackage: Boolean = true
-    ): Intent {
-        val cleanQuery = query.trim()
-        val targetUri = when {
-            cleanQuery.isEmpty() && !isPlaylist -> Uri.parse("vnd.youtube.music://")
-            cleanQuery.isEmpty() -> Uri.parse("https://music.youtube.com")
-            isPlaylist -> {
-                val playlistQuery = if (cleanQuery.contains("playlist", ignoreCase = true)) {
-                    cleanQuery
-                } else {
-                    "$cleanQuery playlist"
-                }
-                Uri.parse("https://music.youtube.com/search?q=" + URLEncoder.encode(playlistQuery, "UTF-8"))
-            }
-            else -> Uri.parse("https://music.youtube.com/search?q=" + URLEncoder.encode(cleanQuery, "UTF-8"))
-        }
+    ): Intent = YouTubeMusicLauncher.buildIntent(query, isPlaylist, preferNativePackage)
 
-        return Intent(Intent.ACTION_VIEW, targetUri).apply {
-            if (preferNativePackage) {
-                setPackage(YOUTUBE_MUSIC_PACKAGE)
-            }
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        }
-    }
-
-    private fun handlePlayYouTubeMusic(query: String, isPlaylist: Boolean): String {
-        val appContext = context
-            ?: throw IllegalStateException("Android Context is unavailable for launching YouTube Music Intent.")
-
-        val cleanQuery = query.trim()
-        val nativeIntent = buildYouTubeMusicIntent(cleanQuery, isPlaylist, preferNativePackage = true)
-        val fallbackIntent = buildYouTubeMusicIntent(cleanQuery, isPlaylist, preferNativePackage = false)
-
-        val pm = appContext.packageManager
-
-        val (launchedIntent, resolvedTarget) = if (pm.resolveActivity(nativeIntent, 0) != null) {
-            appContext.startActivity(nativeIntent)
-            nativeIntent to YOUTUBE_MUSIC_PACKAGE
+    private suspend fun handlePlayYouTubeMusic(query: String, isPlaylist: Boolean): String {
+        val result = if (mediaPipelineManager != null) {
+            mediaPipelineManager.playYouTubeMusic(query, isPlaylist)
         } else {
-            try {
-                appContext.startActivity(fallbackIntent)
-                fallbackIntent to "ACTION_VIEW_FALLBACK"
-            } catch (ex: ActivityNotFoundException) {
-                // Final fallback to HTTPS YouTube Music web URL if custom vnd scheme is unhandled
-                val webIntent = Intent(
-                    Intent.ACTION_VIEW,
-                    Uri.parse(
-                        if (cleanQuery.isBlank()) "https://music.youtube.com"
-                        else "https://music.youtube.com/search?q=" + URLEncoder.encode(cleanQuery, "UTF-8")
-                    )
-                ).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                }
-                appContext.startActivity(webIntent)
-                webIntent to "HTTPS_WEB_FALLBACK"
-            }
+            val appContext = context
+                ?: throw IllegalStateException("Android Context is unavailable for launching YouTube Music Intent.")
+            YouTubeMusicLauncher.launch(appContext, query, isPlaylist)
         }
 
         return buildJsonObject {
-            put("launched", true)
-            put("query", cleanQuery)
-            put("is_playlist", isPlaylist)
-            put("target", resolvedTarget)
-            put("uri", launchedIntent.dataString.orEmpty())
-            put(
-                "confirmation",
-                if (cleanQuery.isBlank()) {
-                    "เปิดแอป YouTube Music เรียบร้อยแล้วครับนายท่าน"
-                } else {
-                    "ส่งคำสั่งเปิด YouTube Music สำหรับ '$cleanQuery' (${if (isPlaylist) "Playlist" else "Music"}) เรียบร้อยแล้วครับนายท่าน"
-                }
-            )
+            put("launched", result.launched)
+            put("query", result.query)
+            put("is_playlist", result.isPlaylist)
+            put("target", result.target)
+            put("uri", result.uri)
+            put("confirmation", result.confirmationMessage)
+        }.toString()
+    }
+
+    private suspend fun handleSummarizeRecentContext(topic: String, limit: Int): String {
+        val mgr = memoryManager ?: return """{"error":"Total Recall Memory manager not initialized"}"""
+        val items = mgr.summarizeRecentContext(topic, limit)
+        val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+        val modalities = items.map { it.memory.sourceType }.distinct()
+        val arr = buildJsonArray {
+            items.forEach { item ->
+                val m = item.memory
+                add(buildJsonObject {
+                    put("id", m.id)
+                    put("sourceType", m.sourceType)
+                    put("app", m.sourceAppLabel)
+                    put("title", m.title)
+                    put("content", m.content.take(260))
+                    put("tags", m.tags)
+                    put("linkedEdges", item.relatedLinksCount)
+                    put("recordedAt", timeFmt.format(Date(m.createdAt)))
+                })
+            }
+        }
+        return buildJsonObject {
+            put("topic", topic)
+            put("count", items.size)
+            put("modalities", modalities.joinToString(","))
+            put("entries", arr)
         }.toString()
     }
 
     companion object {
-        const val YOUTUBE_MUSIC_PACKAGE = "com.google.android.apps.youtube.music"
+        const val YOUTUBE_MUSIC_PACKAGE = YouTubeMusicLauncher.YOUTUBE_MUSIC_PACKAGE
     }
 
     private fun convertUnits(value: Double, from: String, to: String): Double? {

@@ -4,6 +4,7 @@ import android.util.Log
 import com.example.core.persona.AthensPersona
 import com.example.core.tools.SovereignToolRegistry
 import com.example.core.tools.ToolExecutionEvent
+import com.example.core.vision.VisualContextAttachment
 import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.BritishWitLevel
@@ -69,7 +70,8 @@ class GeminiRestClient(
         history: List<ChatMessageEntity>,
         userPrompt: String,
         automaticToolCalling: Boolean,
-        memoryContext: String = ""
+        memoryContext: String = "",
+        visualAttachment: VisualContextAttachment? = null
     ): Flow<CloudStreamEvent> = flow {
         require(apiKey.isNotBlank()) {
             "ไม่พบ Gemini API Key ครับนายท่าน กรุณาตั้งค่า GEMINI_API_KEY ใน Secrets Panel หรือป้อน Key ในหน้า Model Manager (AMMS)"
@@ -91,6 +93,14 @@ class GeminiRestClient(
             put("role", "user")
             putJsonArray("parts") {
                 add(buildJsonObject { put("text", userPrompt) })
+                if (visualAttachment != null && visualAttachment.imageBase64.isNotBlank()) {
+                    add(buildJsonObject {
+                        putJsonObject("inlineData") {
+                            put("mimeType", visualAttachment.mimeType)
+                            put("data", visualAttachment.imageBase64)
+                        }
+                    })
+                }
             }
         })
 

@@ -1,5 +1,6 @@
 package com.example.service
 
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -13,10 +14,15 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import com.example.AthensApplication
 import com.example.MainActivity
 import com.example.R
 import com.example.core.permissions.PermissionHelper
+import com.example.core.vision.CameraXCaptureActivity
+import com.example.core.vision.ScreenCaptureConsentActivity
+import com.example.core.vision.ScreenCaptureController
+import com.example.core.vision.SensoryCortexManager
 import com.example.core.voice.VoiceCortexCoordinator
 import com.example.core.voice.VoiceCortexState
 import com.example.core.voice.VoicePhase
@@ -25,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -32,20 +39,26 @@ class AthensAmbientService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var voiceCortex: VoiceCortexCoordinator
+    private lateinit var sensoryCortexManager: SensoryCortexManager
+    private lateinit var screenCaptureController: ScreenCaptureController
     private lateinit var notificationManager: NotificationManager
     private var hudOverlay: FloatingHudOverlay? = null
     private var observerJob: Job? = null
+    private var mediaProjectionFgsRequested = false
 
     override fun onCreate() {
         super.onCreate()
         val app = application as AthensApplication
         voiceCortex = app.container.voiceCortexCoordinator
+        sensoryCortexManager = app.container.sensoryCortexManager
+        screenCaptureController = app.container.screenCaptureController
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         ensureNotificationChannel()
 
         hudOverlay = FloatingHudOverlay(
             context = this,
             voiceStateFlow = voiceCortex.state,
+            sensoryStateFlow = sensoryCortexManager.snapshot,
             onToggleMicOrBargeIn = { voiceCortex.toggleVoiceInput() },
             onStopVoice = { voiceCortex.stopAllVoiceActivity() },
             onSetExpanded = { expanded -> voiceCortex.setHudExpanded(expanded) },
@@ -55,6 +68,13 @@ class AthensAmbientService : Service() {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 }
                 startActivity(openIntent)
+            },
+            onLaunchCameraX = { launchCameraXScreen(autoAnalyze = true) },
+            onCaptureScreen = {
+                handleScreenCaptureRequest(
+                    autoAnalyze = true,
+                    prompt = ScreenCaptureConsentActivity.DEFAULT_SCREEN_PROMPT
+                )
             }
         )
 
@@ -63,6 +83,9 @@ class AthensAmbientService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_ATTACH_MEDIA_PROJECTION) {
+            mediaProjectionFgsRequested = true
+        }
         promoteToForeground(voiceCortex.state.value)
 
         when (intent?.action) {
@@ -79,7 +102,46 @@ class AthensAmbientService : Service() {
             }
             ACTION_VOICE_LISTEN -> voiceCortex.toggleVoiceInput()
             ACTION_VOICE_STOP -> voiceCortex.stopAllVoiceActivity()
+            ACTION_LAUNCH_CAMERAX -> {
+                val autoAnalyze = intent.getBooleanExtra(EXTRA_AUTO_ANALYZE, true)
+                launchCameraXScreen(autoAnalyze)
+            }
+            ACTION_CAPTURE_SCREEN -> {
+                val autoAnalyze = intent.getBooleanExtra(EXTRA_AUTO_ANALYZE, true)
+                val prompt = intent.getStringExtra(EXTRA_PROMPT)
+                    ?: ScreenCaptureConsentActivity.DEFAULT_SCREEN_PROMPT
+                handleScreenCaptureRequest(autoAnalyze = autoAnalyze, prompt = prompt)
+            }
+            ACTION_ATTACH_MEDIA_PROJECTION -> {
+                val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+                val projectionData = IntentCompat.getParcelableExtra(
+                    intent,
+                    EXTRA_PROJECTION_DATA,
+                    Intent::class.java
+                )
+                val autoAnalyze = intent.getBooleanExtra(EXTRA_AUTO_ANALYZE, true)
+                val prompt = intent.getStringExtra(EXTRA_PROMPT)
+                    ?: ScreenCaptureConsentActivity.DEFAULT_SCREEN_PROMPT
+                if (resultCode == Activity.RESULT_OK && projectionData != null) {
+                    val attached = screenCaptureController.attachProjection(resultCode, projectionData)
+                    if (attached) {
+                        captureAndAnalyzeScreenFrame(
+                            initialDelayMs = 200L,
+                            autoAnalyze = autoAnalyze,
+                            prompt = prompt
+                        )
+                    } else {
+                        mediaProjectionFgsRequested = false
+                        promoteToForeground(voiceCortex.state.value)
+                    }
+                } else {
+                    mediaProjectionFgsRequested = false
+                    promoteToForeground(voiceCortex.state.value)
+                }
+            }
             ACTION_STOP_SERVICE -> {
+                mediaProjectionFgsRequested = false
+                screenCaptureController.release()
                 voiceCortex.stopAllVoiceActivity()
                 hideHudOverlay()
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -96,6 +158,70 @@ class AthensAmbientService : Service() {
             voiceCortex.state.collectLatest { state ->
                 promoteToForeground(state)
                 notificationManager.notify(NOTIFICATION_ID, buildNotification(state))
+            }
+        }
+    }
+
+    private fun launchCameraXScreen(autoAnalyze: Boolean) {
+        if (hudOverlay?.isShowing == true) {
+            voiceCortex.setHudExpanded(false)
+        }
+        startActivity(CameraXCaptureActivity.createIntent(this, autoAnalyze = autoAnalyze))
+    }
+
+    private fun handleScreenCaptureRequest(autoAnalyze: Boolean, prompt: String) {
+        if (screenCaptureController.isActive) {
+            captureAndAnalyzeScreenFrame(
+                initialDelayMs = 80L,
+                autoAnalyze = autoAnalyze,
+                prompt = prompt
+            )
+        } else {
+            if (hudOverlay?.isShowing == true) {
+                voiceCortex.setHudExpanded(false)
+            }
+            startActivity(
+                ScreenCaptureConsentActivity.createIntent(
+                    context = this,
+                    autoAnalyze = autoAnalyze,
+                    prompt = prompt
+                )
+            )
+        }
+    }
+
+    private fun captureAndAnalyzeScreenFrame(
+        initialDelayMs: Long,
+        autoAnalyze: Boolean,
+        prompt: String
+    ) {
+        serviceScope.launch {
+            val wasHudVisible = hudOverlay?.isShowing == true
+            if (wasHudVisible) {
+                hudOverlay?.hide()
+            }
+            if (initialDelayMs > 0L) {
+                delay(initialDelayMs)
+            }
+            val bitmap = screenCaptureController.captureSingleFrame()
+            if (wasHudVisible) {
+                hudOverlay?.show()
+            }
+            if (bitmap != null) {
+                try {
+                    sensoryCortexManager.attachCapturedBitmap(
+                        bitmap = bitmap,
+                        sourceType = "SCREEN",
+                        label = "MediaProjection Screen Frame"
+                    )
+                } finally {
+                    if (!bitmap.isRecycled) {
+                        bitmap.recycle()
+                    }
+                }
+                if (autoAnalyze) {
+                    voiceCortex.dispatchVoicePrompt(prompt)
+                }
             }
         }
     }
@@ -118,17 +244,23 @@ class AthensAmbientService : Service() {
     }
 
     private fun promoteToForeground(state: VoiceCortexState) {
-        // HUD visibility alone must never request the microphone foreground-service type.
+        // HUD visibility alone must never request microphone or mediaProjection foreground-service types.
         val micActive = state.phase == VoicePhase.LISTENING || state.phase == VoicePhase.SPEAKING
         val micReady = micActive && PermissionHelper.hasRecordAudioPermission(this)
+        val projectionReady = mediaProjectionFgsRequested || screenCaptureController.isActive
 
         val fgsType = when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
-                    (if (micReady) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
+                    (if (micReady) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0) or
+                    (if (projectionReady) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0)
             }
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
-                if (micReady) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+                (if (micReady) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0) or
+                    (if (projectionReady) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0)
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                if (projectionReady) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
             }
             else -> 0
         }
@@ -175,6 +307,7 @@ class AthensAmbientService : Service() {
         val statusSummary = buildString {
             append(state.statusDetail)
             if (state.isHudVisible) append(" • HUD Active")
+            if (screenCaptureController.isActive) append(" • Screen Live")
         }
 
         val listenLabel = when (state.phase) {
@@ -213,6 +346,8 @@ class AthensAmbientService : Service() {
 
     override fun onDestroy() {
         observerJob?.cancel()
+        mediaProjectionFgsRequested = false
+        screenCaptureController.release()
         hudOverlay?.hide()
         voiceCortex.setHudVisible(false)
         voiceCortex.setServiceRunning(false)
@@ -232,8 +367,15 @@ class AthensAmbientService : Service() {
         const val ACTION_TOGGLE_HUD = "com.example.action.TOGGLE_HUD"
         const val ACTION_VOICE_LISTEN = "com.example.action.VOICE_LISTEN"
         const val ACTION_VOICE_STOP = "com.example.action.VOICE_STOP"
+        const val ACTION_LAUNCH_CAMERAX = "com.example.action.LAUNCH_CAMERAX"
+        const val ACTION_CAPTURE_SCREEN = "com.example.action.CAPTURE_SCREEN"
+        const val ACTION_ATTACH_MEDIA_PROJECTION = "com.example.action.ATTACH_MEDIA_PROJECTION"
         const val ACTION_STOP_SERVICE = "com.example.action.STOP_SERVICE"
         const val EXTRA_SHOW_HUD = "extra_show_hud"
+        const val EXTRA_RESULT_CODE = "extra_result_code"
+        const val EXTRA_PROJECTION_DATA = "extra_projection_data"
+        const val EXTRA_AUTO_ANALYZE = "extra_auto_analyze"
+        const val EXTRA_PROMPT = "extra_prompt"
 
         fun startAmbient(context: Context, showHud: Boolean = false) {
             val intent = Intent(context, AthensAmbientService::class.java).apply {
@@ -250,6 +392,44 @@ class AthensAmbientService : Service() {
             } else {
                 ContextCompat.startForegroundService(context, intent)
             }
+        }
+
+        fun launchCameraX(context: Context, autoAnalyze: Boolean = true) {
+            val intent = Intent(context, AthensAmbientService::class.java).apply {
+                action = ACTION_LAUNCH_CAMERAX
+                putExtra(EXTRA_AUTO_ANALYZE, autoAnalyze)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun captureScreenOrRequestConsent(
+            context: Context,
+            autoAnalyze: Boolean = true,
+            prompt: String = ScreenCaptureConsentActivity.DEFAULT_SCREEN_PROMPT
+        ) {
+            val intent = Intent(context, AthensAmbientService::class.java).apply {
+                action = ACTION_CAPTURE_SCREEN
+                putExtra(EXTRA_AUTO_ANALYZE, autoAnalyze)
+                putExtra(EXTRA_PROMPT, prompt)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun attachMediaProjection(
+            context: Context,
+            resultCode: Int,
+            projectionData: Intent,
+            autoAnalyze: Boolean = true,
+            prompt: String = ScreenCaptureConsentActivity.DEFAULT_SCREEN_PROMPT
+        ) {
+            val intent = Intent(context, AthensAmbientService::class.java).apply {
+                action = ACTION_ATTACH_MEDIA_PROJECTION
+                putExtra(EXTRA_RESULT_CODE, resultCode)
+                putExtra(EXTRA_PROJECTION_DATA, projectionData)
+                putExtra(EXTRA_AUTO_ANALYZE, autoAnalyze)
+                putExtra(EXTRA_PROMPT, prompt)
+            }
+            ContextCompat.startForegroundService(context, intent)
         }
     }
 }

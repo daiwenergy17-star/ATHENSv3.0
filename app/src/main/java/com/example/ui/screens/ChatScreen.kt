@@ -29,11 +29,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.ScreenshotMonitor
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,6 +51,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,6 +66,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.tools.ToolExecutionEvent
+import com.example.core.vision.SensoryCortexSnapshot
 import com.example.core.voice.VoiceCortexState
 import com.example.core.voice.VoicePhase
 import com.example.data.local.ChatMessageEntity
@@ -93,6 +98,10 @@ fun ChatScreen(
     onStopVoice: () -> Unit,
     onClearHistory: () -> Unit,
     onDismissError: () -> Unit,
+    sensorySnapshot: SensoryCortexSnapshot = SensoryCortexSnapshot(),
+    onLaunchCameraX: () -> Unit = {},
+    onCaptureScreen: () -> Unit = {},
+    onClearVisualAttachment: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var inputText by rememberSaveable { mutableStateOf("") }
@@ -259,6 +268,47 @@ fun ChatScreen(
                 )
             }
 
+            val pendingVisual = sensorySnapshot.pendingAttachment
+            AnimatedVisibility(visible = pendingVisual != null) {
+                if (pendingVisual != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = SovereignAmber.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, SovereignAmber.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .testTag("chat_visual_attachment_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Sensory Attached: ${pendingVisual.label.ifBlank { pendingVisual.sourceType }}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SovereignAmber,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = onClearVisualAttachment,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .testTag("clear_visual_attachment_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = stringResource(R.string.cd_clear_visual),
+                                    tint = SovereignAmber,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             AnimatedVisibility(visible = !isBusy) {
                 Row(
                     modifier = Modifier
@@ -271,7 +321,8 @@ fun ChatScreen(
                         "เช็คสถานะแบตเตอรี่และ RAM ตอนนี้",
                         "ตอนนี้เวลาและวันที่เท่าไหร่",
                         "แปลงอุณหภูมิ 39.5 C to F",
-                        "ตรวจสอบ Audit Log ล่าสุด"
+                        "ตรวจสอบ Audit Log ล่าสุด",
+                        "สรุปบริบทล่าสุดและแจ้งเตือนสำคัญให้หน่อย"
                     )
                     quickPrompts.forEachIndexed { idx, promptText ->
                         AssistChip(
@@ -289,7 +340,7 @@ fun ChatScreen(
                     .background(DeepNavySurface)
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 OutlinedTextField(
                     value = inputText,
@@ -338,6 +389,40 @@ fun ChatScreen(
                     VoicePhase.SPEAKING -> Icons.Default.RecordVoiceOver
                     else -> Icons.Default.Mic
                 }
+                FilledIconButton(
+                    onClick = onLaunchCameraX,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = ElevatedCommandCard,
+                        contentColor = SovereignAmber
+                    ),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("chat_camerax_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PhotoCamera,
+                        contentDescription = stringResource(R.string.cd_chat_camerax)
+                    )
+                }
+
+                FilledIconButton(
+                    onClick = onCaptureScreen,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = ElevatedCommandCard,
+                        contentColor = if (sensorySnapshot.isScreenProjectionActive) EmeraldNominal else HolographicCyan
+                    ),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("chat_screen_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ScreenshotMonitor,
+                        contentDescription = stringResource(R.string.cd_chat_screen)
+                    )
+                }
+
                 FilledIconButton(
                     onClick = onToggleVoiceMic,
                     colors = IconButtonDefaults.filledIconButtonColors(

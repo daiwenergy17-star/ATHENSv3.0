@@ -9,17 +9,23 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import android.graphics.Bitmap
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.core.media.MediaPipelineManager
 import com.example.core.memory.MemoryIngestResult
 import com.example.core.memory.NotificationCandidate
 import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.telemetry.ResourceGuard
 import com.example.core.tools.SovereignToolRegistry
+import com.example.core.vision.SensoryCortexManager
 import com.example.data.local.AthensDatabase
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.SovereignPreferences
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
@@ -74,12 +80,18 @@ class ExampleRobolectricTest {
             auditLogDao = db.auditLogDao(),
             selfPackageName = context.packageName
         )
+        val mediaPipelineManager = MediaPipelineManager(
+            context = context,
+            auditLogDao = db.auditLogDao(),
+            memoryManager = memoryManager
+        )
         val registry = SovereignToolRegistry(
             telemetryCollector = telemetry,
             auditLogDao = db.auditLogDao(),
             localModelDao = db.localModelDao(),
             preferences = prefs,
             memoryManager = memoryManager,
+            mediaPipelineManager = mediaPipelineManager,
             context = context
         )
 
@@ -114,6 +126,17 @@ class ExampleRobolectricTest {
 
         val declJson = registry.geminiToolDeclarations().toString()
         assertTrue(declJson.contains("play_youtube_music"))
+        assertTrue(declJson.contains("summarize_recent_context"))
+
+        val summarizeEvent = registry.executeCloudTool(
+            "summarize_recent_context",
+            buildJsonObject {
+                put("topic", "Tailscale")
+                put("limit", 5)
+            }
+        )
+        assertTrue(summarizeEvent.success)
+        assertTrue(summarizeEvent.resultJson.contains("Home Server IP"))
 
         val musicEvent = registry.executeCloudTool(
             "play_youtube_music",
@@ -206,8 +229,58 @@ class ExampleRobolectricTest {
         assertEquals(2, searchHits.size)
 
         val compact = manager.buildCompactContextBlock("Architecture Friday")
-        assertTrue(compact.contains("TOTAL RECALL MEMORY CONTEXT"))
+        assertTrue(compact.contains("CROSS-CONTEXT RECALL"))
         assertTrue(compact.contains("Gmail"))
+    }
+
+    @Test
+    fun `sensory cortex attaches one-shot jpeg frame and persists vision recall summary`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val memoryManager = TotalRecallMemoryManager(
+            memoryDao = db.memoryDao(),
+            auditLogDao = db.auditLogDao(),
+            selfPackageName = context.packageName
+        )
+        val sensory = SensoryCortexManager(
+            auditLogDao = db.auditLogDao(),
+            memoryManager = memoryManager
+        )
+
+        val sampleBitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        val attached = sensory.attachCapturedBitmap(
+            bitmap = sampleBitmap,
+            sourceType = "SCREEN",
+            label = "Test Frame"
+        )
+        sampleBitmap.recycle()
+
+        assertEquals("SCREEN", attached.sourceType)
+        assertTrue(attached.imageBase64.isNotBlank())
+        assertNotNull(sensory.snapshot.value.pendingAttachment)
+
+        val consumed = sensory.consumePendingAttachment()
+        assertNotNull(consumed)
+        assertNull(sensory.consumePendingAttachment())
+
+        sensory.recordVisualAnalysisSummary(
+            sourceType = "SCREEN",
+            userPrompt = "สรุปหน้าจอ",
+            modelSummary = "พบหน้าต่างโค้ด ATHENS และแจ้งเตือน LINE จากคุณสมชาย"
+        )
+
+        val visionMemories = memoryManager.searchMemories("ATHENS", limit = 5)
+        assertTrue(visionMemories.any { it.sourceType == "VISION" })
+
+        val crossBlock = memoryManager.buildCrossContextBlock(
+            userPrompt = "ATHENS",
+            activeVisualSummary = sensory.snapshot.value.lastVisualSummary,
+            pendingVisualSource = null
+        )
+        assertTrue(crossBlock.contains("CROSS-CONTEXT RECALL"))
+        assertTrue(crossBlock.contains("VISION"))
+
+        val visionAuditLogs = db.auditLogDao().observeByCategory("VISION").first()
+        assertTrue(visionAuditLogs.isNotEmpty())
     }
 
     @Test
@@ -353,6 +426,8 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("nav_chat").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat_prompt_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_camerax_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_screen_button").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_models").performClick()
         composeRule.waitForIdle()
@@ -361,6 +436,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("nav_audit").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("audit_filter_all").assertIsDisplayed()
-        composeRule.onNodeWithTag("audit_filter_memory").assertIsDisplayed()
+        composeRule.onNodeWithTag("audit_filter_memory").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("audit_filter_vision").performScrollTo().assertIsDisplayed()
     }
 }

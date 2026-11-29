@@ -10,6 +10,7 @@ import com.example.core.ai.ResolvedEngine
 import com.example.core.ai.RouterStreamEvent
 import com.example.core.telemetry.DeviceTelemetrySnapshot
 import com.example.core.tools.ToolExecutionEvent
+import com.example.core.vision.SensoryCortexSnapshot
 import com.example.core.voice.VoiceCortexCoordinator
 import com.example.core.voice.VoiceCortexState
 import com.example.data.local.AuditLogEntity
@@ -88,6 +89,8 @@ class AthensViewModel(
 
     val memoryCount: StateFlow<Int> = repository.memoryCountFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val sensorySnapshot: StateFlow<SensoryCortexSnapshot> = repository.sensorySnapshot
 
     private val _auditFilter = MutableStateFlow("ALL")
     val auditFilter: StateFlow<String> = _auditFilter.asStateFlow()
@@ -336,6 +339,10 @@ class AthensViewModel(
             repository.clearAllMemories()
             _ammsFeedback.value = AmmsFeedback("ล้างข้อมูล Total Recall Memory แล้วครับนายท่าน", false)
         }
+    }
+
+    fun clearPendingVisualAttachment() {
+        repository.clearPendingVisualAttachment()
     }
 
     companion object {

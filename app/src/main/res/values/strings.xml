@@ -18,5 +18,8 @@
     <string name="cd_hud_minimize">Minimize HUD panel</string>
     <string name="cd_hud_close">Hide Floating HUD</string>
     <string name="cd_hud_open_app">Open ATHENS app</string>
+    <string name="cd_chat_camerax">Open CameraX live capture</string>
+    <string name="cd_chat_screen">Capture screen via MediaProjection</string>
+    <string name="cd_clear_visual">Clear attached visual frame</string>
     <string name="notification_listener_label">ATHENS Total Recall</string>
 </resources>

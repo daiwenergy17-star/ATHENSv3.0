@@ -16,7 +16,8 @@ data class PermissionSnapshot(
     val hasRecordAudio: Boolean,
     val hasOverlay: Boolean,
     val hasNotifications: Boolean,
-    val hasNotificationListener: Boolean = false
+    val hasNotificationListener: Boolean = false,
+    val hasCamera: Boolean = false
 )
 
 object PermissionHelper {
@@ -26,7 +27,8 @@ object PermissionHelper {
             hasRecordAudio = hasRecordAudioPermission(context),
             hasOverlay = hasOverlayPermission(context),
             hasNotifications = hasNotificationPermission(context),
-            hasNotificationListener = hasNotificationListenerPermission(context)
+            hasNotificationListener = hasNotificationListenerPermission(context),
+            hasCamera = hasCameraPermission(context)
         )
     }
 
@@ -34,6 +36,13 @@ object PermissionHelper {
         return ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasCameraPermission(context: Context): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
     }
 

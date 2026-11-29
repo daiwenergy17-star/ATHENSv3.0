@@ -12,6 +12,8 @@ import com.example.core.memory.MemoryIngestResult
 import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.telemetry.DeviceTelemetrySnapshot
+import com.example.core.vision.SensoryCortexManager
+import com.example.core.vision.SensoryCortexSnapshot
 import com.example.data.local.AthensDatabase
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.BritishWitLevel
@@ -22,7 +24,9 @@ import com.example.data.local.RoutingPolicy
 import com.example.data.local.SovereignPreferences
 import com.example.data.local.SovereignSettings
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class AthensRepository(
     private val database: AthensDatabase,
@@ -32,7 +36,8 @@ class AthensRepository(
     private val ammsModelManager: AmmsModelManager,
     private val localInferenceEngine: LocalInferenceEngine,
     private val geminiRestClient: GeminiRestClient,
-    private val totalRecallMemoryManager: TotalRecallMemoryManager
+    private val totalRecallMemoryManager: TotalRecallMemoryManager,
+    private val sensoryCortexManager: SensoryCortexManager? = null
 ) {
     val settingsFlow: Flow<SovereignSettings> = preferences.settingsFlow
     val chatMessagesFlow: Flow<List<ChatMessageEntity>> = database.chatDao().observeMessages()
@@ -40,6 +45,8 @@ class AthensRepository(
     val auditLogsFlow: Flow<List<AuditLogEntity>> = database.auditLogDao().observeAuditLogs()
     val recentMemoriesFlow: Flow<List<MemoryEntryEntity>> = totalRecallMemoryManager.recentMemoriesFlow
     val memoryCountFlow: Flow<Int> = totalRecallMemoryManager.memoryCountFlow
+    val sensorySnapshot: StateFlow<SensoryCortexSnapshot> = sensoryCortexManager?.snapshot
+        ?: MutableStateFlow(SensoryCortexSnapshot()).asStateFlow()
     val localEngineState: StateFlow<LocalEngineState> = localInferenceEngine.state
     val downloadProgress: StateFlow<ModelDownloadProgress?> = ammsModelManager.downloadProgress
 
@@ -109,6 +116,10 @@ class AthensRepository(
         )
 
     suspend fun clearAllMemories() = totalRecallMemoryManager.clearAllMemories()
+
+    fun clearPendingVisualAttachment() {
+        sensoryCortexManager?.clearPendingAttachment()
+    }
 
     suspend fun importLocalModel(uri: Uri, expectedSha256: String, backend: String) =
         ammsModelManager.importModelFromUri(uri, expectedSha256, backend)

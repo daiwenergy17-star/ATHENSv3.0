@@ -17,6 +17,11 @@ sealed interface MemoryIngestResult {
     data class Skipped(val reason: String) : MemoryIngestResult
 }
 
+data class CrossContextDigestItem(
+    val memory: MemoryEntryEntity,
+    val relatedLinksCount: Int
+)
+
 class TotalRecallMemoryManager(
     private val memoryDao: MemoryDao,
     private val auditLogDao: AuditLogDao,
@@ -193,11 +198,23 @@ class TotalRecallMemoryManager(
     }
 
     suspend fun buildCompactContextBlock(userPrompt: String, maxChars: Int = 680): String {
-        val total = memoryDao.countMemories()
-        if (total == 0) return ""
+        return buildCrossContextBlock(
+            userPrompt = userPrompt,
+            activeVisualSummary = "",
+            pendingVisualSource = null,
+            maxChars = maxChars
+        )
+    }
 
-        val matched = if (userPrompt.isNotBlank()) searchMemories(userPrompt, limit = 4) else emptyList()
-        val recent = memoryDao.getRecentMemories(limit = 4)
+    suspend fun buildCrossContextBlock(
+        userPrompt: String,
+        activeVisualSummary: String = "",
+        pendingVisualSource: String? = null,
+        maxChars: Int = 720
+    ): String {
+        val total = memoryDao.countMemories()
+        val matched = if (total > 0 && userPrompt.isNotBlank()) searchMemories(userPrompt, limit = 4) else emptyList()
+        val recent = if (total > 0) memoryDao.getRecentMemories(limit = 4) else emptyList()
 
         val combined = linkedMapOf<Long, MemoryEntryEntity>()
         matched.forEach { combined[it.id] = it }
@@ -205,7 +222,24 @@ class TotalRecallMemoryManager(
             if (combined.size < 6) combined[it.id] = it
         }
 
-        return formatCompactContextBlock(combined.values.toList(), maxChars)
+        return formatCrossContextBlock(
+            entries = combined.values.toList(),
+            activeVisualSummary = activeVisualSummary,
+            pendingVisualSource = pendingVisualSource,
+            maxChars = maxChars
+        )
+    }
+
+    suspend fun summarizeRecentContext(topic: String, limit: Int = 8): List<CrossContextDigestItem> {
+        val entries = if (topic.isBlank()) {
+            memoryDao.getRecentMemories(limit.coerceIn(1, 15))
+        } else {
+            searchMemories(topic, limit.coerceIn(1, 15))
+        }
+        return entries.map { entry ->
+            val links = runCatching { memoryDao.getLinksForMemory(entry.id, limit = 5).size }.getOrDefault(0)
+            CrossContextDigestItem(memory = entry, relatedLinksCount = links)
+        }
     }
 
     suspend fun clearAllMemories() {
@@ -302,19 +336,45 @@ class TotalRecallMemoryManager(
             entries: List<MemoryEntryEntity>,
             maxChars: Int = 680
         ): String {
-            if (entries.isEmpty()) return ""
+            return formatCrossContextBlock(
+                entries = entries,
+                activeVisualSummary = "",
+                pendingVisualSource = null,
+                maxChars = maxChars
+            )
+        }
+
+        fun formatCrossContextBlock(
+            entries: List<MemoryEntryEntity>,
+            activeVisualSummary: String = "",
+            pendingVisualSource: String? = null,
+            maxChars: Int = 720
+        ): String {
+            if (entries.isEmpty() && activeVisualSummary.isBlank() && pendingVisualSource.isNullOrBlank()) {
+                return ""
+            }
             val timeFormat = SimpleDateFormat("dd/MM HH:mm", Locale.US)
-            val sb = StringBuilder("[TOTAL RECALL MEMORY CONTEXT]\n")
+            val sb = StringBuilder("[CROSS-CONTEXT RECALL]\n")
+            if (!pendingVisualSource.isNullOrBlank()) {
+                sb.append("- [LIVE SENSORY] Attached fresh $pendingVisualSource frame with this turn.\n")
+            }
+            val cleanVisual = activeVisualSummary.replace('\n', ' ').trim().take(150)
+            if (cleanVisual.isNotEmpty() && entries.none { it.sourceType == "VISION" && it.content.contains(cleanVisual.take(24)) }) {
+                val visualLine = "- [LAST VISUAL] $cleanVisual\n"
+                if (sb.length + visualLine.length <= maxChars) {
+                    sb.append(visualLine)
+                }
+            }
             for (entry in entries) {
                 val timeStr = timeFormat.format(Date(entry.createdAt))
                 val label = entry.sourceAppLabel.ifBlank { entry.sourceType }
-                val snippet = entry.content.replace('\n', ' ').trim().take(120)
+                val snippet = entry.content.replace('\n', ' ').trim().take(115)
                 val line = "- [${entry.sourceType} • $label • $timeStr] ${entry.title}: $snippet\n"
                 if (sb.length + line.length > maxChars) break
                 sb.append(line)
             }
             val result = sb.toString().trim()
-            return if (result == "[TOTAL RECALL MEMORY CONTEXT]") "" else result
+            return if (result == "[CROSS-CONTEXT RECALL]") "" else result
         }
     }
 }

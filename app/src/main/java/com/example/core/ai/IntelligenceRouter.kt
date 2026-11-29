@@ -4,6 +4,7 @@ import android.os.SystemClock
 import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.tools.ToolExecutionEvent
+import com.example.core.vision.SensoryCortexManager
 import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.ChatMessageEntity
@@ -39,7 +40,8 @@ class IntelligenceRouter(
     private val geminiRestClient: GeminiRestClient,
     private val localInferenceEngine: LocalInferenceEngine,
     private val auditLogDao: AuditLogDao,
-    private val totalRecallMemoryManager: TotalRecallMemoryManager? = null
+    private val totalRecallMemoryManager: TotalRecallMemoryManager? = null,
+    private val sensoryCortexManager: SensoryCortexManager? = null
 ) {
     fun decideRoute(
         settings: SovereignSettings,
@@ -129,8 +131,14 @@ class IntelligenceRouter(
         try {
             when (resolvedEngine) {
                 ResolvedEngine.CLOUD_GEMINI -> {
+                    val pendingVisual = sensoryCortexManager?.consumePendingAttachment()
+                    val lastVisualSummary = sensoryCortexManager?.snapshot?.value?.lastVisualSummary.orEmpty()
                     val memoryContext = runCatching {
-                        totalRecallMemoryManager?.buildCompactContextBlock(prompt).orEmpty()
+                        totalRecallMemoryManager?.buildCrossContextBlock(
+                            userPrompt = prompt,
+                            activeVisualSummary = lastVisualSummary,
+                            pendingVisualSource = pendingVisual?.sourceType
+                        ).orEmpty()
                     }.getOrDefault("")
 
                     geminiRestClient.streamConversation(
@@ -140,7 +148,8 @@ class IntelligenceRouter(
                         history = history,
                         userPrompt = prompt,
                         automaticToolCalling = settings.automaticToolCalling,
-                        memoryContext = memoryContext
+                        memoryContext = memoryContext,
+                        visualAttachment = pendingVisual
                     ).collect { ev ->
                         when (ev) {
                             is CloudStreamEvent.Retrying -> emit(
@@ -149,6 +158,13 @@ class IntelligenceRouter(
                             is CloudStreamEvent.TextDelta -> emit(RouterStreamEvent.TextDelta(ev.chunk))
                             is CloudStreamEvent.ToolInvoked -> emit(RouterStreamEvent.ToolExecuted(ev.event))
                             is CloudStreamEvent.Completed -> {
+                                if (pendingVisual != null) {
+                                    sensoryCortexManager.recordVisualAnalysisSummary(
+                                        sourceType = pendingVisual.sourceType,
+                                        userPrompt = prompt,
+                                        modelSummary = ev.fullText
+                                    )
+                                }
                                 val elapsed = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
                                 emit(
                                     RouterStreamEvent.Completed(

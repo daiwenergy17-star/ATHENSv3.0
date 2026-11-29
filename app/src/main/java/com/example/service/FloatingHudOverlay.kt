@@ -45,7 +45,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.ScreenshotMonitor
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,6 +67,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,6 +85,7 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.R
 import com.example.core.permissions.PermissionHelper
+import com.example.core.vision.SensoryCortexSnapshot
 import com.example.core.voice.VoiceCortexState
 import com.example.core.voice.VoicePhase
 import com.example.ui.components.MarkdownSanitizer
@@ -95,6 +99,7 @@ import com.example.ui.theme.HolographicCyan
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.SovereignAmber
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -102,11 +107,14 @@ import kotlin.math.roundToInt
 class FloatingHudOverlay(
     private val context: Context,
     private val voiceStateFlow: StateFlow<VoiceCortexState>,
+    private val sensoryStateFlow: StateFlow<SensoryCortexSnapshot> = MutableStateFlow(SensoryCortexSnapshot()),
     private val onToggleMicOrBargeIn: () -> Unit,
     private val onStopVoice: () -> Unit,
     private val onSetExpanded: (Boolean) -> Unit,
     private val onCloseHud: () -> Unit,
-    private val onOpenApp: () -> Unit
+    private val onOpenApp: () -> Unit,
+    private val onLaunchCameraX: () -> Unit = {},
+    private val onCaptureScreen: () -> Unit = {}
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var rootContainer: DraggableOverlayContainer? = null
@@ -170,8 +178,10 @@ class FloatingHudOverlay(
             setContent {
                 AthensTheme {
                     val voiceState by voiceStateFlow.collectAsStateWithLifecycle()
+                    val sensoryState by sensoryStateFlow.collectAsStateWithLifecycle()
                     FloatingHudRoot(
                         state = voiceState,
+                        sensoryState = sensoryState,
                         onTapOrb = {
                             onSetExpanded(true)
                         },
@@ -179,7 +189,9 @@ class FloatingHudOverlay(
                         onStopVoice = onStopVoice,
                         onMinimize = { onSetExpanded(false) },
                         onCloseHud = onCloseHud,
-                        onOpenApp = onOpenApp
+                        onOpenApp = onOpenApp,
+                        onLaunchCameraX = onLaunchCameraX,
+                        onCaptureScreen = onCaptureScreen
                     )
                 }
             }
@@ -406,12 +418,15 @@ class FloatingHudOverlay(
 @Composable
 private fun FloatingHudRoot(
     state: VoiceCortexState,
+    sensoryState: SensoryCortexSnapshot,
     onTapOrb: () -> Unit,
     onToggleMicOrBargeIn: () -> Unit,
     onStopVoice: () -> Unit,
     onMinimize: () -> Unit,
     onCloseHud: () -> Unit,
-    onOpenApp: () -> Unit
+    onOpenApp: () -> Unit,
+    onLaunchCameraX: () -> Unit,
+    onCaptureScreen: () -> Unit
 ) {
     val accent = when (state.phase) {
         VoicePhase.LISTENING -> EmeraldNominal
@@ -436,12 +451,15 @@ private fun FloatingHudRoot(
         } else {
             ExpandedHudPanel(
                 state = state,
+                sensoryState = sensoryState,
                 accent = accent,
                 onToggleMicOrBargeIn = onToggleMicOrBargeIn,
                 onStopVoice = onStopVoice,
                 onMinimize = onMinimize,
                 onCloseHud = onCloseHud,
-                onOpenApp = onOpenApp
+                onOpenApp = onOpenApp,
+                onLaunchCameraX = onLaunchCameraX,
+                onCaptureScreen = onCaptureScreen
             )
         }
     }
@@ -518,19 +536,22 @@ private fun CollapsedHudOrb(
 @Composable
 private fun ExpandedHudPanel(
     state: VoiceCortexState,
+    sensoryState: SensoryCortexSnapshot,
     accent: Color,
     onToggleMicOrBargeIn: () -> Unit,
     onStopVoice: () -> Unit,
     onMinimize: () -> Unit,
     onCloseHud: () -> Unit,
-    onOpenApp: () -> Unit
+    onOpenApp: () -> Unit,
+    onLaunchCameraX: () -> Unit,
+    onCaptureScreen: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = ObsidianVoid.copy(alpha = 0.92f),
         border = BorderStroke(1.2.dp, accent),
         shadowElevation = 10.dp,
-        modifier = Modifier.widthIn(min = 232.dp, max = 264.dp)
+        modifier = Modifier.widthIn(min = 248.dp, max = 280.dp)
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             Row(
@@ -597,6 +618,19 @@ private fun ExpandedHudPanel(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (sensoryState.pendingAttachment != null || sensoryState.isScreenProjectionActive) {
+                Text(
+                    text = if (sensoryState.pendingAttachment != null) {
+                        "Sensory: ${sensoryState.pendingAttachment.sourceType} frame attached"
+                    } else {
+                        "Sensory: MediaProjection ready"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SovereignAmber,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
             val rawDisplayText = when {
                 state.errorMessage != null -> state.errorMessage
@@ -670,6 +704,64 @@ private fun ExpandedHudPanel(
                             modifier = Modifier.size(16.dp)
                         )
                     }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onLaunchCameraX,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    border = BorderStroke(1.dp, SovereignAmber.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 38.dp)
+                        .testTag("hud_camerax_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PhotoCamera,
+                        contentDescription = null,
+                        tint = SovereignAmber,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "CameraX",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = SovereignAmber,
+                        maxLines = 1
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onCaptureScreen,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (sensoryState.isScreenProjectionActive) EmeraldNominal else HolographicCyan.copy(alpha = 0.7f)
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 38.dp)
+                        .testTag("hud_screen_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ScreenshotMonitor,
+                        contentDescription = null,
+                        tint = if (sensoryState.isScreenProjectionActive) EmeraldNominal else HolographicCyan,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = if (sensoryState.isScreenProjectionActive) "Screen Live" else "Screen",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (sensoryState.isScreenProjectionActive) EmeraldNominal else HolographicCyan,
+                        maxLines = 1
+                    )
                 }
             }
         }
