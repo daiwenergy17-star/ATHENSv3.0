@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import com.example.core.bridge.HttpWebhookBridge
 import com.example.core.bridge.TermuxSshBridge
+import com.example.core.automation.CrossAppAutomationController
 import com.example.core.media.MediaPipelineManager
 import com.example.core.media.YouTubeMusicLauncher
 import com.example.core.memory.TotalRecallMemoryManager
@@ -43,7 +44,8 @@ class ProtocolEngine(
     private val mediaPipelineManager: MediaPipelineManager,
     private val httpWebhookBridge: HttpWebhookBridge,
     private val termuxSshBridge: TermuxSshBridge,
-    private val onSpeakSummary: (String) -> Unit = {}
+    private val onSpeakSummary: (String) -> Unit = {},
+    private val automationController: CrossAppAutomationController? = null
 ) {
     val protocolsFlow: Flow<List<ProtocolEntity>> = protocolDao.observeProtocols()
 
@@ -325,6 +327,23 @@ class ProtocolEngine(
                         }.toString(),
                         res.durationMs
                     )
+                }
+
+                ProtocolActionType.CROSS_APP_AUTOMATION -> {
+                    val controller = automationController
+                    if (controller == null) {
+                        ProtocolStepResult(step.type, label, false, "Cross-App Automation is unavailable", """{"available":false}""", 1L)
+                    } else {
+                        val result = controller.performAction(
+                            action = step.automationAction,
+                            query = step.automationQuery,
+                            text = step.automationText,
+                            packageName = step.automationPackageName
+                        )
+                        val output = result.getOrElse { """{"success":false,"error":"${it.localizedMessage ?: "Automation failed"}"}""" }
+                        val ok = result.isSuccess && !output.contains("\"success\":false") && !output.contains("\"available\":false")
+                        ProtocolStepResult(step.type, label, ok, if (ok) "ดำเนินการข้ามแอปแล้ว" else "คำสั่งข้ามแอปไม่สำเร็จ", output.take(900), (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L))
+                    }
                 }
 
                 ProtocolActionType.SPEAK_SUMMARY -> {
