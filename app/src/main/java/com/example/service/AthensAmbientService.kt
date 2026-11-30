@@ -18,7 +18,9 @@ import androidx.core.content.IntentCompat
 import com.example.AthensApplication
 import com.example.MainActivity
 import com.example.R
-import com.example.core.permissions.PermissionHelper\nimport com.example.core.proactive.ProactiveAlertBus\nimport kotlinx.coroutines.flow.MutableStateFlow
+import com.example.core.permissions.PermissionHelper
+import com.example.core.proactive.ProactiveAlertBus
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.example.core.vision.CameraXCaptureActivity
 import com.example.core.vision.ScreenCaptureConsentActivity
 import com.example.core.vision.ScreenCaptureController
@@ -44,7 +46,8 @@ class AthensAmbientService : Service() {
     private lateinit var notificationManager: NotificationManager
     private var hudOverlay: FloatingHudOverlay? = null
     private var observerJob: Job? = null
-    private var mediaProjectionFgsRequested = false\n    private val proactiveAlertText = MutableStateFlow<String?>(null)
+    private var mediaProjectionFgsRequested = false
+    private val proactiveAlertText = MutableStateFlow<String?>(null)
 
     override fun onCreate() {
         super.onCreate()
@@ -58,7 +61,8 @@ class AthensAmbientService : Service() {
         hudOverlay = FloatingHudOverlay(
             context = this,
             voiceStateFlow = voiceCortex.state,
-            sensoryStateFlow = sensoryCortexManager.snapshot,\n            proactiveAlertFlow = proactiveAlertText,
+            sensoryStateFlow = sensoryCortexManager.snapshot,
+            proactiveAlertFlow = proactiveAlertText,
             onToggleMicOrBargeIn = { voiceCortex.toggleVoiceInput() },
             onStopVoice = { voiceCortex.stopAllVoiceActivity() },
             onSetExpanded = { expanded -> voiceCortex.setHudExpanded(expanded) },
@@ -79,6 +83,15 @@ class AthensAmbientService : Service() {
         )
 
         voiceCortex.setServiceRunning(true)
+        serviceScope.launch {
+            ProactiveAlertBus.alerts.collectLatest { alert ->
+                val settings = (application as AthensApplication).container.preferences.currentSettings()
+                if (settings.proactiveAlertsEnabled) {
+                    proactiveAlertText.value = alert.message
+                    if (alert.speak && settings.voiceAutoSpeak) voiceCortex.speakAnnouncement(alert.message)
+                }
+            }
+        }
         startStateObserver()
     }
 
