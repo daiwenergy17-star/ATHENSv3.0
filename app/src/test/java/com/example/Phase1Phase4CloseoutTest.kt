@@ -3,7 +3,6 @@ package com.example
 import android.content.Intent
 import android.provider.AlarmClock
 import android.provider.CalendarContract
-import androidx.test.core.app.ApplicationProvider
 import com.example.core.automation.SystemIntentFactory
 import com.example.core.bridge.MqttIoTBridge
 import com.example.core.bridge.MqttPacketCodec
@@ -158,13 +157,14 @@ class Phase1Phase4CloseoutTest {
     @Test
     fun `MQTT bridge rejects invalid request without opening a network socket`() {
         val bridge = MqttIoTBridge(object : com.example.data.local.AuditLogDao {
-            override suspend fun insertLog(log: com.example.data.local.AuditLogEntity): Long = 1L
+            override fun observeAuditLogs(): kotlinx.coroutines.flow.Flow<List<com.example.data.local.AuditLogEntity>> =
+                kotlinx.coroutines.flow.flowOf(emptyList())
+            override fun observeByCategory(category: String): kotlinx.coroutines.flow.Flow<List<com.example.data.local.AuditLogEntity>> =
+                kotlinx.coroutines.flow.flowOf(emptyList())
             override suspend fun getLatestLogs(limit: Int): List<com.example.data.local.AuditLogEntity> = emptyList()
             override suspend fun searchLogs(query: String, limit: Int): List<com.example.data.local.AuditLogEntity> = emptyList()
-            override fun observeLatestLogs(limit: Int): kotlinx.coroutines.flow.Flow<List<com.example.data.local.AuditLogEntity>> =
-                kotlinx.coroutines.flow.flowOf(emptyList())
-            override suspend fun clearAll() = Unit
-            override suspend fun countLogs(): Int = 0
+            override suspend fun insertLog(log: com.example.data.local.AuditLogEntity): Long = 1L
+            override suspend fun clearLogs() = Unit
         })
         val invalid = com.example.core.bridge.MqttPublishRequest(
             host = "localhost", port = 1883, topic = "", payload = "no network",
