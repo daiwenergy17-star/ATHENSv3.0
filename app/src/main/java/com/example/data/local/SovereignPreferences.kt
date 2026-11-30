@@ -43,6 +43,7 @@ data class SovereignSettings(
     val ttsSpeechRate: Float = 1.05f,
     val ttsPitch: Float = 0.95f,
     val floatingHudEnabled: Boolean = false,
+    val proactiveAlertsEnabled: Boolean = true,
     val defaultWebhookBaseUrl: String = "",
     val defaultWebhookToken: String = "",
     val defaultSshHost: String = "",
@@ -84,6 +85,7 @@ class SovereignPreferences(private val context: Context) {
         val HANDS_FREE_BARGE_IN = booleanPreferencesKey("hands_free_barge_in")
         val VOICE_LANGUAGE_TAG = stringPreferencesKey("voice_language_tag")
         val FLOATING_HUD_ENABLED = booleanPreferencesKey("floating_hud_enabled")
+        val PROACTIVE_ALERTS_ENABLED = booleanPreferencesKey("proactive_alerts_enabled")
         val DEFAULT_WEBHOOK_BASE_URL = stringPreferencesKey("default_webhook_base_url")
         val DEFAULT_WEBHOOK_TOKEN = stringPreferencesKey("default_webhook_token")
         val DEFAULT_SSH_HOST = stringPreferencesKey("default_ssh_host")
@@ -110,6 +112,7 @@ class SovereignPreferences(private val context: Context) {
             handsFreeBargeIn = prefs[Keys.HANDS_FREE_BARGE_IN] ?: false,
             voiceLanguageTag = prefs[Keys.VOICE_LANGUAGE_TAG] ?: "th-TH",
             floatingHudEnabled = prefs[Keys.FLOATING_HUD_ENABLED] ?: false,
+            proactiveAlertsEnabled = prefs[Keys.PROACTIVE_ALERTS_ENABLED] ?: true,
             defaultWebhookBaseUrl = prefs[Keys.DEFAULT_WEBHOOK_BASE_URL] ?: "",
             defaultWebhookToken = prefs[Keys.DEFAULT_WEBHOOK_TOKEN] ?: "",
             defaultSshHost = prefs[Keys.DEFAULT_SSH_HOST] ?: "",
@@ -158,6 +161,10 @@ class SovereignPreferences(private val context: Context) {
 
     suspend fun setFloatingHudEnabled(enabled: Boolean) {
         context.sovereignDataStore.edit { it[Keys.FLOATING_HUD_ENABLED] = enabled }
+    }
+
+    suspend fun setProactiveAlertsEnabled(enabled: Boolean) {
+        context.sovereignDataStore.edit { it[Keys.PROACTIVE_ALERTS_ENABLED] = enabled }
     }
 
     suspend fun setWebhookBridgeConfig(baseUrl: String, bearerToken: String) {
