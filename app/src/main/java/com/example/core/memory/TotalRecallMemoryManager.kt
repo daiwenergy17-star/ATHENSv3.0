@@ -260,7 +260,8 @@ class TotalRecallMemoryManager(
         }
         val entities = matches.values.toList()
         if (entities.isEmpty()) return "ไม่พบ Entity ที่ตรงกับคำค้นใน Knowledge Graph"
-        return entities.joinToString("\\n") { entity ->
+        val entitySummaries = mutableListOf<String>()
+        for (entity in entities) {
             val relations = dao.getRelations(entity.id, 6)
             val related = dao.getRelatedEntities(entity.id, 6).associateBy { it.id }
             val edges = relations.mapNotNull { edge ->
@@ -270,8 +271,10 @@ class TotalRecallMemoryManager(
                     "${edge.relationType} → ${other.name} (weight=${"%.2f".format(Locale.US, edge.weight)}, at=$relationTime)"
                 }
             }
-            "${entity.name} [${entity.entityType}]" + if (edges.isEmpty()) "" else ": " + edges.joinToString("; ")
-        }.take(2400)
+            entitySummaries += "${entity.name} [${entity.entityType}]" +
+                if (edges.isEmpty()) "" else ": " + edges.joinToString("; ")
+        }
+        return entitySummaries.joinToString("\\n").take(2400)
     }
 
     private fun knowledgeEntity(name: String): KnowledgeEntity {
