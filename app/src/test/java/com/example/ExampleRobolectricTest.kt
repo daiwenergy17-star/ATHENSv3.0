@@ -642,7 +642,8 @@ class ExampleRobolectricTest {
                         type = com.example.core.protocol.ProtocolActionType.HTTP_WEBHOOK,
                         url = webhookUrl,
                         httpMethod = "POST",
-                        bodyJson = """{"power":true}"""
+                        bodyJson = """{"power":true}""",
+                        timeoutMs = 5_000
                     ),
                     com.example.core.protocol.ProtocolStep(
                         type = com.example.core.protocol.ProtocolActionType.YOUTUBE_MUSIC,
