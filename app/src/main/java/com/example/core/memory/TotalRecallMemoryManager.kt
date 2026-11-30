@@ -10,6 +10,7 @@ import com.example.data.local.MemoryEntryEntity
 import com.example.data.local.KnowledgeGraphDao
 import com.example.data.local.KnowledgeEntity
 import com.example.data.local.KnowledgeEdgeEntity
+import com.example.core.proactive.ProactiveAlertBus
 import kotlinx.coroutines.flow.Flow
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -77,6 +78,13 @@ class TotalRecallMemoryManager(
                 )
                 val insertedId = memoryDao.insertMemory(entry)
                 val linkedCount = linkRelatedMemories(insertedId, entry, now)
+                if (decision.importance >= 3) {
+                    ProactiveAlertBus.publish(
+                        key = "important-notification:${candidate.packageName}",
+                        message = "มีการแจ้งเตือนสำคัญจาก ${decision.cleanAppLabel}: ${decision.cleanTitle}",
+                        cooldownMs = 15L * 60L * 1000L
+                    )
+                }
                 pruneIfNeeded()
 
                 runCatching {
