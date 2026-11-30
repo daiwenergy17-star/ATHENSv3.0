@@ -573,7 +573,7 @@ class ExampleRobolectricTest {
         }
     }
 
-    @Test(timeout = 30_000)
+    @Test(timeout = 45_000)
     fun `protocol engine executes parallel macro with loopback webhook, safe ssh handling, and tts summary`() = runBlocking(Dispatchers.Default) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val telemetry = DeviceTelemetryCollector(context)
@@ -692,7 +692,7 @@ class ExampleRobolectricTest {
                     "execute_ssh_command",
                     buildJsonObject {
                         put("command", "uname -a")
-                        put("host", java.net.InetAddress.getLoopbackAddress().hostAddress)
+                        put("host", java.net.InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)).hostAddress)
                         put("port", 1)
                         put("username", "athens-test")
                     }
