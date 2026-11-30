@@ -478,7 +478,7 @@ class SovereignToolRegistry(
         val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
         val argsStr = if (name == "input_ui_text") """{"text":"[REDACTED]","label":"${args["label"]?.jsonPrimitive?.contentOrNull.orEmpty()}"}""" else args.toString()
         if (name in setOf("read_screen_ui", "click_ui_element", "input_ui_text", "scroll_screen", "global_nav_action", "open_app") &&
-            (resultString.contains("\\\"success\\\":false") || resultString.contains("\\\"available\\\":false"))) {
+            (resultString.contains("\\"success\\":false") || resultString.contains("\\"available\\":false"))) {
             success = false
         }
         auditLogDao.insertLog(
