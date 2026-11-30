@@ -50,6 +50,8 @@ class Phase3ProactiveKnowledgeGraphTest {
             )
             val result = manager.upsertKnowledgeRelation("ATHENS", "ASSISTANT_FOR", "นายท่าน", 0.9f)
             assertTrue(result.contains("บันทึกความสัมพันธ์"))
+            manager.upsertKnowledgeRelation("ATHENS", "ASSISTANT_FOR", "นายท่าน", 0.6f)
+            assertEquals(1, db.knowledgeGraphDao().getRelations("".let { com.example.core.memory.NotificationFilter.computeContentHash("KG", "athens", "") }).size)
             val graph = manager.queryKnowledgeGraph("ATHENS")
             assertTrue(graph.contains("ATHENS"))
             assertTrue(graph.contains("นายท่าน"))
