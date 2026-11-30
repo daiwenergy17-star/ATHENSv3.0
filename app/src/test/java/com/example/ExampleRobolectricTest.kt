@@ -283,7 +283,7 @@ class ExampleRobolectricTest {
         assertTrue(visionAuditLogs.isNotEmpty())
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `room migration 1 to 2 preserves existing v1 rows and enables total recall tables`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbName = "athens_migration_test_${System.currentTimeMillis()}.db"
@@ -506,7 +506,7 @@ class ExampleRobolectricTest {
         sourceTemp.delete()
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `room migration 2 to 3 preserves v2 rows and enables protocols table`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbName = "athens_migration_2_3_test_${System.currentTimeMillis()}.db"
@@ -551,7 +551,7 @@ class ExampleRobolectricTest {
         }
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `protocol engine executes parallel macro with live loopback webhook, safe ssh handling, and tts summary`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val telemetry = DeviceTelemetryCollector(context)
