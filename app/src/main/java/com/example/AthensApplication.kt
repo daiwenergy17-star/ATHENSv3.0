@@ -49,7 +49,8 @@ class AthensServiceContainer(application: Application) {
         TotalRecallMemoryManager(
             memoryDao = database.memoryDao(),
             auditLogDao = database.auditLogDao(),
-            selfPackageName = application.packageName
+            selfPackageName = application.packageName,
+            knowledgeGraphDao = database.knowledgeGraphDao()
         )
     }
 
