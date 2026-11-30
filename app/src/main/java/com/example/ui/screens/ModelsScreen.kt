@@ -180,7 +180,7 @@ fun ModelsScreen(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "เปิดสิทธิ์ด้วยตนเองก่อนใช้งาน หากติดตั้ง APK บน Android 13–17 แล้วระบบบล็อก ให้ไปที่ข้อมูลแอป ATHENS > เมนู ⋮ > Allow restricted settings แล้วกลับมาเปิด Accessibility อีกครั้ง",
+                        "เปิดสิทธิ์ด้วยตนเองก่อนใช้งาน หากติดตั้ง APK บน Android 13–17 แล้วระบบบล็อก ให้ไปที่ข้อมูลแอป ATHENS > เมนู ⋮ > Allow restricted settings แล้วกลับมาเปิด Accessibility อีกครั้ง เนื้อหาหน้าจอที่อ่านได้อาจถูกส่งให้ AI Engine ปัจจุบันเมื่อสั่งงาน ควรหลีกเลี่ยงหน้าจอข้อมูลอ่อนไหว",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
