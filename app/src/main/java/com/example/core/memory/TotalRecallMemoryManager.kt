@@ -256,7 +256,8 @@ class TotalRecallMemoryManager(
             val edges = relations.mapNotNull { edge ->
                 val otherId = if (edge.fromEntityId == entity.id) edge.toEntityId else edge.fromEntityId
                 related[otherId]?.let { other ->
-                    "${edge.relationType} → ${other.name} (weight=${"%.2f".format(Locale.US, edge.weight)})"
+                    val relationTime = SimpleDateFormat("dd/MM HH:mm", Locale.US).format(Date(edge.validAt))
+                    "${edge.relationType} → ${other.name} (weight=${"%.2f".format(Locale.US, edge.weight)}, at=$relationTime)"
                 }
             }
             "${entity.name} [${entity.entityType}]" + if (edges.isEmpty()) "" else ": " + edges.joinToString("; ")
