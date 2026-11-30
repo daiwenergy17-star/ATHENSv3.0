@@ -139,6 +139,7 @@ abstract class AthensDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_knowledge_edges_fromEntityId` ON `knowledge_edges` (`fromEntityId`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_knowledge_edges_toEntityId` ON `knowledge_edges` (`toEntityId`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_knowledge_edges_relationType` ON `knowledge_edges` (`relationType`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_knowledge_edges_fromEntityId_toEntityId_relationType` ON `knowledge_edges` (`fromEntityId`, `toEntityId`, `relationType`)")
             }
         }
 
