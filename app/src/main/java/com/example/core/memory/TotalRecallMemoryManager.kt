@@ -248,7 +248,17 @@ class TotalRecallMemoryManager(
     suspend fun queryKnowledgeGraph(query: String, limit: Int = 8): String {
         val dao = knowledgeGraphDao ?: return "Knowledge Graph ยังไม่พร้อมใช้งาน"
         val clean = query.trim().take(120)
-        val entities = dao.searchEntities(clean, limit.coerceIn(1, 20))
+        val safeLimit = limit.coerceIn(1, 20)
+        val matches = linkedMapOf<String, KnowledgeEntity>()
+        dao.searchEntities(clean, safeLimit).forEach { matches[it.id] = it }
+        if (matches.size < safeLimit) {
+            extractQueryTokens(clean).take(5).forEach { token ->
+                if (matches.size < safeLimit) {
+                    dao.searchEntities(token, safeLimit - matches.size).forEach { matches[it.id] = it }
+                }
+            }
+        }
+        val entities = matches.values.toList()
         if (entities.isEmpty()) return "ไม่พบ Entity ที่ตรงกับคำค้นใน Knowledge Graph"
         return entities.joinToString("\\n") { entity ->
             val relations = dao.getRelations(entity.id, 6)
