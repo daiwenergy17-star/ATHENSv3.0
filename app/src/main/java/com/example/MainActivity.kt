@@ -439,7 +439,11 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             onToggleAmbientService = ::toggleAmbientServiceAction,
                             onToggleFloatingHud = ::toggleFloatingHudAction,
                             onToggleVoiceAutoSpeak = viewModel::setVoiceAutoSpeak,
-                            onToggleHandsFreeBargeIn = viewModel::setHandsFreeBargeIn,\n                            onToggleProactiveAlerts = viewModel::setProactiveAlertsEnabled,\n                            onRequestContextPermissions = {\n                                contextPermissionLauncher.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.ACCESS_COARSE_LOCATION))\n                            },
+                            onToggleHandsFreeBargeIn = viewModel::setHandsFreeBargeIn,
+                            onToggleProactiveAlerts = viewModel::setProactiveAlertsEnabled,
+                            onRequestContextPermissions = {
+                                contextPermissionLauncher.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.ACCESS_COARSE_LOCATION))
+                            },
                             onSelectVoiceLanguage = viewModel::setVoiceLanguageTag,
                             onSelectGeminiModel = viewModel::setGeminiModelId,
                             onSaveApiKey = viewModel::saveCustomGeminiApiKey,
