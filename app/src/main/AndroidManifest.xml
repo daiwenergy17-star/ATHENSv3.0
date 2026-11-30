@@ -83,6 +83,20 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <service
+            android:name=".service.AthensAccessibilityService"
+            android:enabled="true"
+            android:exported="true"
+            android:label="@string/athens_accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/athens_accessibility_config" />
+        </service>
+
+        <service
             android:name=".service.AthensNotificationListenerService"
             android:exported="true"
             android:label="@string/notification_listener_label"
