@@ -180,6 +180,12 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
         permissionSnapshot = PermissionHelper.capture(context)
     }
 
+    val contextPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        permissionSnapshot = PermissionHelper.capture(context)
+    }
+
     val overlaySettingsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
@@ -433,7 +439,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             onToggleAmbientService = ::toggleAmbientServiceAction,
                             onToggleFloatingHud = ::toggleFloatingHudAction,
                             onToggleVoiceAutoSpeak = viewModel::setVoiceAutoSpeak,
-                            onToggleHandsFreeBargeIn = viewModel::setHandsFreeBargeIn,\n                            onToggleProactiveAlerts = viewModel::setProactiveAlertsEnabled,
+                            onToggleHandsFreeBargeIn = viewModel::setHandsFreeBargeIn,\n                            onToggleProactiveAlerts = viewModel::setProactiveAlertsEnabled,\n                            onRequestContextPermissions = {\n                                contextPermissionLauncher.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.ACCESS_COARSE_LOCATION))\n                            },
                             onSelectVoiceLanguage = viewModel::setVoiceLanguageTag,
                             onSelectGeminiModel = viewModel::setGeminiModelId,
                             onSaveApiKey = viewModel::saveCustomGeminiApiKey,
