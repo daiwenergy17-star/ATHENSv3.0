@@ -139,7 +139,12 @@ data class KnowledgeEntity(
         ForeignKey(entity = KnowledgeEntity::class, parentColumns = ["id"], childColumns = ["fromEntityId"], onDelete = ForeignKey.CASCADE),
         ForeignKey(entity = KnowledgeEntity::class, parentColumns = ["id"], childColumns = ["toEntityId"], onDelete = ForeignKey.CASCADE)
     ],
-    indices = [Index(value = ["fromEntityId"]), Index(value = ["toEntityId"]), Index(value = ["relationType"])]
+    indices = [
+        Index(value = ["fromEntityId"]),
+        Index(value = ["toEntityId"]),
+        Index(value = ["relationType"]),
+        Index(value = ["fromEntityId", "toEntityId", "relationType"], unique = true)
+    ]
 )
 data class KnowledgeEdgeEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
