@@ -484,7 +484,7 @@ class SovereignToolRegistry(
                 category = "TOOL",
                 actionName = name,
                 inputPayload = argsStr.take(500),
-                outputPayload = resultString.take(1200),
+                outputPayload = if (name == "read_screen_ui") "Screen tree captured; screen contents intentionally omitted from audit log." else resultString.take(1200),
                 success = success,
                 durationMs = duration
             )
