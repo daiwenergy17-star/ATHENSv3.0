@@ -51,7 +51,6 @@ object ProactiveAlertBus {
 
     internal suspend fun resetForTests() {
         mutex.withLock { lastPublishedAt.clear() }
-        mutableAlerts.resetReplayCache()
     }
 
     private const val DEFAULT_COOLDOWN_MS = 30 * 60 * 1000L
