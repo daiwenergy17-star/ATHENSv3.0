@@ -107,7 +107,9 @@ fun ModelsScreen(
     onToggleAmbientService: () -> Unit,
     onToggleFloatingHud: () -> Unit,
     onToggleVoiceAutoSpeak: (Boolean) -> Unit,
-    onToggleHandsFreeBargeIn: (Boolean) -> Unit,\n    onToggleProactiveAlerts: (Boolean) -> Unit = {},\n    onRequestContextPermissions: () -> Unit = {},
+    onToggleHandsFreeBargeIn: (Boolean) -> Unit,
+    onToggleProactiveAlerts: (Boolean) -> Unit = {},
+    onRequestContextPermissions: () -> Unit = {},
     onSelectVoiceLanguage: (String) -> Unit,
     onSelectGeminiModel: (String) -> Unit,
     onSaveApiKey: (String) -> Unit,
@@ -1034,6 +1036,15 @@ private fun AmbientVoiceControlCard(
                 label = { Text("Hands-Free Barge-in") },
                 modifier = Modifier.minimumInteractiveComponentSize().testTag("toggle_barge_in_chip")
             )
+            FilterChip(
+                selected = settings.proactiveAlertsEnabled,
+                onClick = { onToggleProactiveAlerts(!settings.proactiveAlertsEnabled) },
+                label = { Text("Proactive Alerts") },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("toggle_proactive_alerts_chip")
+            )
+            OutlinedButton(onClick = onRequestContextPermissions) {
+                Text("Grant Calendar / Location")
+            }
             FilterChip(
                 selected = settings.voiceLanguageTag == "th-TH",
                 onClick = { onSelectVoiceLanguage("th-TH") },
