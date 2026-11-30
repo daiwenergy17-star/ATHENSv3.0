@@ -163,7 +163,7 @@ class AthensServiceContainer(application: Application) {
         )
     }
 
-    val voiceCortexCoordinator: VoiceCortexCoordinator by lazy {
+    private val voiceCortexCoordinatorDelegate = lazy {
         VoiceCortexCoordinator(
             context = application,
             preferences = preferences,
@@ -171,7 +171,12 @@ class AthensServiceContainer(application: Application) {
             auditLogDao = database.auditLogDao()
         )
     }
+    val voiceCortexCoordinator: VoiceCortexCoordinator by voiceCortexCoordinatorDelegate
+
     internal fun closeForTests() {
+        if (voiceCortexCoordinatorDelegate.isInitialized()) {
+            voiceCortexCoordinator.shutdownForTests()
+        }
         if (databaseDelegate.isInitialized()) {
             database.close()
         }
