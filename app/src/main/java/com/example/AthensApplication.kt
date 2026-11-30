@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import com.example.core.automation.CrossAppAutomationController
 import com.example.core.ai.AmmsModelManager
 import com.example.core.ai.GeminiRestClient
 import com.example.core.ai.IntelligenceRouter
@@ -64,6 +65,10 @@ class AthensServiceContainer(application: Application) {
         )
     }
 
+    val crossAppAutomationController: CrossAppAutomationController by lazy {
+        CrossAppAutomationController(application, database.auditLogDao())
+    }
+
     val httpWebhookBridge: HttpWebhookBridge by lazy {
         HttpWebhookBridge(
             preferences = preferences,
@@ -90,7 +95,8 @@ class AthensServiceContainer(application: Application) {
             mediaPipelineManager = mediaPipelineManager,
             httpWebhookBridge = httpWebhookBridge,
             termuxSshBridge = termuxSshBridge,
-            onSpeakSummary = { text -> voiceCortexCoordinator.speakAnnouncement(text) }
+            onSpeakSummary = { text -> voiceCortexCoordinator.speakAnnouncement(text) },
+            automationController = crossAppAutomationController
         )
     }
 
@@ -106,7 +112,8 @@ class AthensServiceContainer(application: Application) {
             protocolEngine = protocolEngine,
             protocolDao = database.protocolDao(),
             httpWebhookBridge = httpWebhookBridge,
-            termuxSshBridge = termuxSshBridge
+            termuxSshBridge = termuxSshBridge,
+            automationController = crossAppAutomationController
         )
     }
 

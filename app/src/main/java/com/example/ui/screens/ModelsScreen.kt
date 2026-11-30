@@ -135,6 +135,9 @@ fun ModelsScreen(
     onTestWebhook: (String) -> Unit = {},
     onSaveSshConfig: (String, Int, String, String) -> Unit = { _, _, _, _ -> },
     onTestSsh: (String) -> Unit = {},
+    accessibilityConnected: Boolean = false,
+    activeAccessibilityPackage: String? = null,
+    onOpenAccessibilitySettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var apiKeyInput by rememberSaveable(settings.customGeminiApiKey) {
@@ -163,6 +166,30 @@ fun ModelsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            item {
+                HolographicCard(modifier = Modifier.fillMaxWidth()) {
+                    Text("CROSS-APP AUTOMATION • ACCESSIBILITY", style = MaterialTheme.typography.titleSmall, color = SovereignAmber)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = if (accessibilityConnected) "ATHENS Accessibility Service: CONNECTED" else "ATHENS Accessibility Service: DISABLED",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (accessibilityConnected) EmeraldNominal else TextSecondary
+                    )
+                    if (activeAccessibilityPackage != null) {
+                        Text("Active app: $activeAccessibilityPackage", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "เปิดสิทธิ์ด้วยตนเองก่อนใช้งาน หากติดตั้ง APK บน Android 13–17 แล้วระบบบล็อก ให้ไปที่ข้อมูลแอป ATHENS > เมนู ⋮ > Allow restricted settings แล้วกลับมาเปิด Accessibility อีกครั้ง เนื้อหาหน้าจอที่อ่านได้อาจถูกส่งให้ AI Engine ปัจจุบันเมื่อสั่งงาน ควรหลีกเลี่ยงหน้าจอข้อมูลอ่อนไหว",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(onClick = onOpenAccessibilitySettings, modifier = Modifier.fillMaxWidth().testTag("open_accessibility_settings")) {
+                        Text("เปิดการตั้งค่า Accessibility")
+                    }
+                }
+            }
             if (ammsFeedback != null) {
                 item {
                     val color = if (ammsFeedback.isError) CrimsonAlert else EmeraldNominal

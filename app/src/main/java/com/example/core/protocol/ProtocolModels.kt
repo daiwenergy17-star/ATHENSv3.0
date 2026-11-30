@@ -13,6 +13,7 @@ enum class ProtocolActionType(val displayLabel: String) {
     YOUTUBE_MUSIC("YouTube Music"),
     HTTP_WEBHOOK("HTTP / Webhook"),
     SSH_COMMAND("Termux / SSH"),
+    CROSS_APP_AUTOMATION("Cross-App Automation"),
     SPEAK_SUMMARY("Voice Summary (TTS)")
 }
 
@@ -32,6 +33,10 @@ data class ProtocolStep(
     val sshPassword: String = "",
     val sshCommand: String = "",
     val speakPrefix: String = "",
+    val automationAction: String = "",
+    val automationQuery: String = "",
+    val automationText: String = "",
+    val automationPackageName: String = "",
     val timeoutMs: Long = 10_000L
 )
 

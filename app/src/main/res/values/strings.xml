@@ -25,4 +25,6 @@
     <string name="cd_run_protocol">Run ATHENS quick protocol</string>
     <string name="cd_delete_protocol">Delete custom protocol</string>
     <string name="cd_add_protocol">Create new macro protocol</string>
+    <string name="athens_accessibility_service_label">ATHENS Cross-App Automation</string>
+    <string name="athens_accessibility_service_description">Allows ATHENS to read a bounded, password-filtered view of the active screen and perform user-requested accessibility actions across apps. Enable only if you want to use Cross-App Automation.</string>
 </resources>

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.SystemClock
 import com.example.core.bridge.HttpWebhookBridge
 import com.example.core.bridge.TermuxSshBridge
+import com.example.core.automation.CrossAppAutomationController
 import com.example.core.media.MediaPipelineManager
 import com.example.core.media.YouTubeMusicLauncher
 import com.example.core.memory.MemoryIngestResult
@@ -61,7 +62,8 @@ class SovereignToolRegistry(
     private val protocolEngine: ProtocolEngine? = null,
     private val protocolDao: ProtocolDao? = null,
     private val httpWebhookBridge: HttpWebhookBridge? = null,
-    private val termuxSshBridge: TermuxSshBridge? = null
+    private val termuxSshBridge: TermuxSshBridge? = null,
+    private val automationController: CrossAppAutomationController? = null
 ) {
     fun geminiToolDeclarations(): JsonArray = buildJsonArray {
         add(buildJsonObject {
@@ -346,6 +348,35 @@ class SovereignToolRegistry(
                         }
                     }
                 })
+                add(buildJsonObject {
+                    put("name", "read_screen_ui")
+                    put("description", "Read a compact, bounded summary of the active app UI. Password fields are excluded. Requires ATHENS Accessibility Service enabled.")
+                })
+                add(buildJsonObject {
+                    put("name", "click_ui_element")
+                    put("description", "Click a visible clickable UI element by its text or content description.")
+                    putJsonObject("parameters") { put("type", "OBJECT"); putJsonObject("properties") { putJsonObject("query") { put("type", "STRING"); put("description", "Visible label to click.") } }; putJsonArray("required") { add(kotlinx.serialization.json.JsonPrimitive("query")) } }
+                })
+                add(buildJsonObject {
+                    put("name", "input_ui_text")
+                    put("description", "Enter text into a focused editable field. Password fields are never targeted and input is redacted from audit logs.")
+                    putJsonObject("parameters") { put("type", "OBJECT"); putJsonObject("properties") { putJsonObject("text") { put("type", "STRING") }; putJsonObject("label") { put("type", "STRING") } }; putJsonArray("required") { add(kotlinx.serialization.json.JsonPrimitive("text")) } }
+                })
+                add(buildJsonObject {
+                    put("name", "scroll_screen")
+                    put("description", "Scroll the active screen forward or backward.")
+                    putJsonObject("parameters") { put("type", "OBJECT"); putJsonObject("properties") { putJsonObject("direction") { put("type", "STRING"); put("enum", buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive("forward")); add(kotlinx.serialization.json.JsonPrimitive("backward")) }) } }; putJsonArray("required") { add(kotlinx.serialization.json.JsonPrimitive("direction")) } }
+                })
+                add(buildJsonObject {
+                    put("name", "global_nav_action")
+                    put("description", "Perform Android system navigation BACK, HOME, RECENTS, or NOTIFICATIONS.")
+                    putJsonObject("parameters") { put("type", "OBJECT"); putJsonObject("properties") { putJsonObject("action") { put("type", "STRING"); put("enum", buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive("BACK")); add(kotlinx.serialization.json.JsonPrimitive("HOME")); add(kotlinx.serialization.json.JsonPrimitive("RECENTS")); add(kotlinx.serialization.json.JsonPrimitive("NOTIFICATIONS")) }) } }; putJsonArray("required") { add(kotlinx.serialization.json.JsonPrimitive("action")) } }
+                })
+                add(buildJsonObject {
+                    put("name", "open_app")
+                    put("description", "Launch an installed Android app by package name or visible app label.")
+                    putJsonObject("parameters") { put("type", "OBJECT"); putJsonObject("properties") { putJsonObject("package_or_name") { put("type", "STRING") } }; putJsonArray("required") { add(kotlinx.serialization.json.JsonPrimitive("package_or_name")) } }
+                })
             }
         })
     }
@@ -416,6 +447,24 @@ class SovereignToolRegistry(
                     val pass = args["password"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     handleSshCommand(cmd, host, port, user, pass)
                 }
+                "read_screen_ui" -> automationController?.readActiveScreenTree()?.getOrElse { """{"available":false,"error":"${it.localizedMessage ?: "Automation failed"}"}""" }
+                    ?: """{"available":false,"message":"Cross-App Automation is not initialized"}"""
+                "click_ui_element" -> automationController?.performAction("clickByText", query = args["query"]?.jsonPrimitive?.contentOrNull.orEmpty())?.getOrElse { """{"success":false,"error":"${it.localizedMessage ?: "Automation failed"}"}""" }
+                    ?: """{"available":false,"message":"Cross-App Automation is not initialized"}"""
+                "input_ui_text" -> automationController?.performAction("inputText", query = args["label"]?.jsonPrimitive?.contentOrNull.orEmpty(), text = args["text"]?.jsonPrimitive?.contentOrNull.orEmpty())?.getOrElse { """{"success":false,"error":"${it.localizedMessage ?: "Automation failed"}"}""" }
+                    ?: """{"available":false,"message":"Cross-App Automation is not initialized"}"""
+                "scroll_screen" -> {
+                    val direction = args["direction"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    automationController?.performAction(if (direction.equals("backward", true)) "scrollBackward" else "scrollForward")?.getOrElse { """{"success":false,"error":"${it.localizedMessage ?: "Automation failed"}"}""" }
+                        ?: """{"available":false,"message":"Cross-App Automation is not initialized"}"""
+                }
+                "global_nav_action" -> {
+                    val action = args["action"]?.jsonPrimitive?.contentOrNull.orEmpty().uppercase()
+                    automationController?.performAction(action)?.getOrElse { """{"success":false,"error":"${it.localizedMessage ?: "Automation failed"}"}""" }
+                        ?: """{"available":false,"message":"Cross-App Automation is not initialized"}"""
+                }
+                "open_app" -> automationController?.performAction("openApp", packageName = args["package_or_name"]?.jsonPrimitive?.contentOrNull.orEmpty())?.getOrElse { """{"success":false,"error":"${it.localizedMessage ?: "Automation failed"}"}""" }
+                    ?: """{"available":false,"message":"Cross-App Automation is not initialized"}"""
                 else -> {
                     success = false
                     """{"error":"Unknown sovereign tool: $name"}"""
@@ -427,13 +476,17 @@ class SovereignToolRegistry(
         }
 
         val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
-        val argsStr = args.toString()
+        val argsStr = if (name == "input_ui_text") """{"text":"[REDACTED]","label":"${args["label"]?.jsonPrimitive?.contentOrNull.orEmpty()}"}""" else args.toString()
+        if (name in setOf("read_screen_ui", "click_ui_element", "input_ui_text", "scroll_screen", "global_nav_action", "open_app") &&
+            (resultString.contains("\"success\":false") || resultString.contains("\"available\":false"))) {
+            success = false
+        }
         auditLogDao.insertLog(
             AuditLogEntity(
                 category = "TOOL",
                 actionName = name,
                 inputPayload = argsStr.take(500),
-                outputPayload = resultString.take(1200),
+                outputPayload = if (name == "read_screen_ui") "Screen tree captured; screen contents intentionally omitted from audit log." else resultString.take(1200),
                 success = success,
                 durationMs = duration
             )
@@ -554,6 +607,42 @@ class SovereignToolRegistry(
         ): String = executeSync("execute_ssh_command", """{"command":"$command"}""") {
             handleSshCommand(command, "", 0, "", "")
         }
+
+        @Tool(description = "Read a compact active-screen tree with password fields excluded.")
+        fun read_screen_ui(): String = executeSync("read_screen_ui", "{}") {
+            automationController?.readActiveScreenTree()?.getOrElse { """{"available":false}""" }
+                ?: """{"available":false,"message":"Enable ATHENS Accessibility Service in Settings."}"""
+        }
+        @Tool(description = "Click a visible UI element by label.")
+        fun click_ui_element(@ToolParam(description = "Visible label.") query: String): String =
+            executeSync("click_ui_element", """{"query":"$query"}""") {
+                automationController?.performAction("clickByText", query = query)?.getOrElse { """{"success":false}""" }
+                    ?: """{"available":false,"message":"Enable ATHENS Accessibility Service in Settings."}"""
+            }
+        @Tool(description = "Enter text into the focused editable field. Password fields are excluded.")
+        fun input_ui_text(@ToolParam(description = "Text to enter.") text: String, @ToolParam(description = "Optional field label.") label: String): String =
+            executeSync("input_ui_text", """{"text":"[REDACTED]"}""") {
+                automationController?.performAction("inputText", query = label, text = text)?.getOrElse { """{"success":false}""" }
+                    ?: """{"available":false,"message":"Enable ATHENS Accessibility Service in Settings."}"""
+            }
+        @Tool(description = "Scroll the active screen forward or backward.")
+        fun scroll_screen(@ToolParam(description = "forward or backward") direction: String): String =
+            executeSync("scroll_screen", """{"direction":"$direction"}""") {
+                automationController?.performAction(if (direction.equals("backward", true)) "scrollBackward" else "scrollForward")?.getOrElse { """{"success":false}""" }
+                    ?: """{"available":false,"message":"Enable ATHENS Accessibility Service in Settings."}"""
+            }
+        @Tool(description = "Perform Android global navigation BACK, HOME, RECENTS, or NOTIFICATIONS.")
+        fun global_nav_action(@ToolParam(description = "BACK, HOME, RECENTS, or NOTIFICATIONS") action: String): String =
+            executeSync("global_nav_action", """{"action":"$action"}""") {
+                automationController?.performAction(action.uppercase())?.getOrElse { """{"success":false}""" }
+                    ?: """{"available":false,"message":"Enable ATHENS Accessibility Service in Settings."}"""
+            }
+        @Tool(description = "Launch an installed app by package name or label.")
+        fun open_app(@ToolParam(description = "Package name or app label") package_or_name: String): String =
+            executeSync("open_app", """{"package_or_name":"$package_or_name"}""") {
+                automationController?.performAction("openApp", packageName = package_or_name)?.getOrElse { """{"success":false}""" }
+                    ?: """{"available":false,"message":"Enable ATHENS Accessibility Service in Settings."}"""
+            }
 
         private fun executeSync(
             name: String,

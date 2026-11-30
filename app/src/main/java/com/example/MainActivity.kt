@@ -64,6 +64,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.core.permissions.PermissionHelper
 import com.example.core.vision.CameraXCaptureActivity
 import com.example.service.AthensAmbientService
+import com.example.service.AthensAccessibilityService
 import com.example.ui.AthensViewModel
 import com.example.ui.navigation.AuditRoute
 import com.example.ui.navigation.ChatRoute
@@ -141,6 +142,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     val pinnedProtocols by viewModel.pinnedProtocols.collectAsStateWithLifecycle()
     val activeProtocolId by viewModel.activeProtocolId.collectAsStateWithLifecycle()
     val protocolFeedback by viewModel.protocolFeedback.collectAsStateWithLifecycle()
+    val accessibilityState by AthensAccessibilityService.state.collectAsStateWithLifecycle()
 
     var permissionSnapshot by remember { mutableStateOf(PermissionHelper.capture(context)) }
     var pendingMicStartVoice by remember { mutableStateOf(false) }
@@ -464,7 +466,12 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             onSaveWebhookConfig = viewModel::saveWebhookBridgeConfig,
                             onTestWebhook = viewModel::testWebhookBridge,
                             onSaveSshConfig = viewModel::saveSshBridgeConfig,
-                            onTestSsh = viewModel::testSshBridge
+                            onTestSsh = viewModel::testSshBridge,
+                            accessibilityConnected = accessibilityState.connected,
+                            activeAccessibilityPackage = accessibilityState.activePackageName,
+                            onOpenAccessibilitySettings = {
+                                context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            }
                         )
                     }
                     composable<AuditRoute> {
