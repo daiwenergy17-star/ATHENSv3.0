@@ -107,7 +107,8 @@ import kotlin.math.roundToInt
 class FloatingHudOverlay(
     private val context: Context,
     private val voiceStateFlow: StateFlow<VoiceCortexState>,
-    private val sensoryStateFlow: StateFlow<SensoryCortexSnapshot> = MutableStateFlow(SensoryCortexSnapshot()),\n    private val proactiveAlertFlow: StateFlow<String?> = MutableStateFlow(null),
+    private val sensoryStateFlow: StateFlow<SensoryCortexSnapshot> = MutableStateFlow(SensoryCortexSnapshot()),
+    private val proactiveAlertFlow: StateFlow<String?> = MutableStateFlow(null),
     private val onToggleMicOrBargeIn: () -> Unit,
     private val onStopVoice: () -> Unit,
     private val onSetExpanded: (Boolean) -> Unit,
