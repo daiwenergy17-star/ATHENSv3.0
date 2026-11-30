@@ -193,9 +193,12 @@ class AthensApplication : Application() {
     }
 
     internal suspend fun shutdownForTests() {
-        appScope.coroutineContext[Job]?.cancelAndJoin()
-        if (::container.isInitialized) {
-            container.closeForTests()
+        try {
+            appScope.coroutineContext[Job]?.cancelAndJoin()
+        } finally {
+            if (::container.isInitialized) {
+                container.closeForTests()
+            }
         }
     }
 
