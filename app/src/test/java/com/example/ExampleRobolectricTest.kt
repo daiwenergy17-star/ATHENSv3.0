@@ -27,6 +27,7 @@ import com.example.data.local.SovereignPreferences
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.Executors
@@ -63,7 +64,12 @@ class ExampleRobolectricTest {
 
     @After
     fun tearDown() {
-        db.close()
+        try {
+            val app = ApplicationProvider.getApplicationContext<Context>() as? AthensApplication
+            if (app != null) runBlocking { app.shutdownForTests() }
+        } finally {
+            if (::db.isInitialized) db.close()
+        }
     }
 
     @Test
