@@ -365,12 +365,12 @@ class SovereignToolRegistry(
                 add(buildJsonObject {
                     put("name", "scroll_screen")
                     put("description", "Scroll the active screen forward or backward.")
-                    putJsonObject("parameters") { put("type", "OBJECT"); putJsonObject("properties") { putJsonObject("direction") { put("type", "STRING"); put("enum", buildJsonArray { add("forward"); add("backward") }) } }; putJsonArray("required") { add(kotlinx.serialization.json.JsonPrimitive("direction")) } }
+                    putJsonObject("parameters") { put("type", "OBJECT"); putJsonObject("properties") { putJsonObject("direction") { put("type", "STRING"); put("enum", buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive("forward")); add(kotlinx.serialization.json.JsonPrimitive("backward")) }) } }; putJsonArray("required") { add(kotlinx.serialization.json.JsonPrimitive("direction")) } }
                 })
                 add(buildJsonObject {
                     put("name", "global_nav_action")
                     put("description", "Perform Android system navigation BACK, HOME, RECENTS, or NOTIFICATIONS.")
-                    putJsonObject("parameters") { put("type", "OBJECT"); putJsonObject("properties") { putJsonObject("action") { put("type", "STRING"); put("enum", buildJsonArray { add("BACK"); add("HOME"); add("RECENTS"); add("NOTIFICATIONS") }) } }; putJsonArray("required") { add(kotlinx.serialization.json.JsonPrimitive("action")) } }
+                    putJsonObject("parameters") { put("type", "OBJECT"); putJsonObject("properties") { putJsonObject("action") { put("type", "STRING"); put("enum", buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive("BACK")); add(kotlinx.serialization.json.JsonPrimitive("HOME")); add(kotlinx.serialization.json.JsonPrimitive("RECENTS")); add(kotlinx.serialization.json.JsonPrimitive("NOTIFICATIONS")) }) } }; putJsonArray("required") { add(kotlinx.serialization.json.JsonPrimitive("action")) } }
                 })
                 add(buildJsonObject {
                     put("name", "open_app")
@@ -478,7 +478,10 @@ class SovereignToolRegistry(
         val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
         val argsStr = if (name == "input_ui_text") """{"text":"[REDACTED]","label":"${args["label"]?.jsonPrimitive?.contentOrNull.orEmpty()}"}""" else args.toString()
         if (name in setOf("read_screen_ui", "click_ui_element", "input_ui_text", "scroll_screen", "global_nav_action", "open_app") &&
-            (resultString.contains("\"success\":false") || resultString.contains("\"available\":false")) success = false
+        if (name in setOf("read_screen_ui", "click_ui_element", "input_ui_text", "scroll_screen", "global_nav_action", "open_app") &&
+            (resultString.contains("\\\"success\\\":false") || resultString.contains("\\\"available\\\":false"))) {
+            success = false
+        }
         auditLogDao.insertLog(
             AuditLogEntity(
                 category = "TOOL",
