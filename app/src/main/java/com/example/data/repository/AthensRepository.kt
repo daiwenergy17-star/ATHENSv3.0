@@ -95,6 +95,7 @@ class AthensRepository(
     suspend fun setHandsFreeBargeIn(enabled: Boolean) = preferences.setHandsFreeBargeIn(enabled)
     suspend fun setVoiceLanguageTag(tag: String) = preferences.setVoiceLanguageTag(tag)
     suspend fun setFloatingHudEnabled(enabled: Boolean) = preferences.setFloatingHudEnabled(enabled)
+    suspend fun setProactiveAlertsEnabled(enabled: Boolean) = preferences.setProactiveAlertsEnabled(enabled)
 
     suspend fun testGeminiConnection(): Result<String> {
         val settings = preferences.currentSettings()
