@@ -73,7 +73,6 @@ class LocalInferenceEngine(
             }
 
             _state.value = _state.value.copy(isInitializing = true)
-            _state.value = _state.value.copy(isInitializing = true)
             var lastFailure: Throwable? = null
             val requestedBackend = backendName.uppercase()
             val candidates = when (requestedBackend) {
