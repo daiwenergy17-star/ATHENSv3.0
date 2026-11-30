@@ -14,6 +14,12 @@ enum class ProtocolActionType(val displayLabel: String) {
     HTTP_WEBHOOK("HTTP / Webhook"),
     SSH_COMMAND("Termux / SSH"),
     CROSS_APP_AUTOMATION("Cross-App Automation"),
+    DIAL_PHONE("Dial Phone"),
+    SEND_SMS("Send SMS"),
+    OPEN_NAVIGATION("Open Navigation"),
+    SET_ALARM("Set Alarm"),
+    CREATE_CALENDAR_EVENT("Create Calendar Event"),
+    MQTT_PUBLISH("MQTT Publish"),
     SPEAK_SUMMARY("Voice Summary (TTS)")
 }
 
@@ -37,6 +43,22 @@ data class ProtocolStep(
     val automationQuery: String = "",
     val automationText: String = "",
     val automationPackageName: String = "",
+    val phoneNumber: String = "",
+    val smsMessage: String = "",
+    val destination: String = "",
+    val alarmHour: Int = 8,
+    val alarmMinute: Int = 0,
+    val eventTitle: String = "",
+    val eventBeginMillis: Long = 0L,
+    val eventEndMillis: Long = 0L,
+    val mqttHost: String = "",
+    val mqttPort: Int = 1883,
+    val mqttTopic: String = "",
+    val mqttPayload: String = "",
+    val mqttUsername: String = "",
+    val mqttPassword: String = "",
+    val mqttQos: Int = 0,
+    val mqttUseTls: Boolean = false,
     val timeoutMs: Long = 10_000L
 )
 
