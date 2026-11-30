@@ -31,7 +31,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
-import java.net.ServerSocket
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.buildJsonObject
@@ -686,15 +685,22 @@ class ExampleRobolectricTest {
             assertTrue(runEvent.resultJson.contains("HTTP 200"))
             assertTrue(spokenCollector.isNotEmpty())
 
-            // Verify safe SSH failure handling when unconfigured / unreachable without crashing
-            val sshEvent = withTimeout(5_000) {
+            // Port 1 is a closed loopback TCP port on the GitHub runner.
+            // JSch's default 12s connect timeout is shorter than this 15s real-time bound.
+            val sshEvent = withTimeout(15_000) {
                 registry.executeCloudTool(
                     "execute_ssh_command",
-                    buildJsonObject { put("command", "uname -a") }
+                    buildJsonObject {
+                        put("command", "uname -a")
+                        put("host", java.net.InetAddress.getLoopbackAddress().hostAddress)
+                        put("port", 1)
+                        put("username", "athens-test")
+                    }
                 )
             }
             assertTrue(sshEvent.success)
             assertTrue(sshEvent.resultJson.contains("\"success\":false"))
+            assertTrue(sshEvent.resultJson.contains("refused", ignoreCase = true))
 
             val protocolLogs = db.auditLogDao().observeByCategory("PROTOCOL").first()
             assertTrue(protocolLogs.isNotEmpty())
