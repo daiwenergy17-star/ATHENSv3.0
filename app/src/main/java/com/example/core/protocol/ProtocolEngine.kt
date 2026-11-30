@@ -3,6 +3,9 @@ package com.example.core.protocol
 import android.content.Context
 import android.os.SystemClock
 import com.example.core.bridge.HttpWebhookBridge
+import com.example.core.bridge.MqttIoTBridge
+import com.example.core.bridge.MqttPublishRequest
+import com.example.core.automation.SystemIntentController
 import com.example.core.bridge.TermuxSshBridge
 import com.example.core.automation.CrossAppAutomationController
 import com.example.core.media.MediaPipelineManager
@@ -45,7 +48,9 @@ class ProtocolEngine(
     private val httpWebhookBridge: HttpWebhookBridge,
     private val termuxSshBridge: TermuxSshBridge,
     private val onSpeakSummary: (String) -> Unit = {},
-    private val automationController: CrossAppAutomationController? = null
+    private val automationController: CrossAppAutomationController? = null,
+    private val systemIntentController: SystemIntentController? = null,
+    private val mqttIoTBridge: MqttIoTBridge? = null
 ) {
     val protocolsFlow: Flow<List<ProtocolEntity>> = protocolDao.observeProtocols()
 
@@ -65,6 +70,22 @@ class ProtocolEngine(
             ?: return Result.failure(
                 IllegalArgumentException("ไม่พบโปรโตคอล '$nameOrId' ในฐานข้อมูลครับนายท่าน")
             )
+        return executeProtocol(protocol)
+    }
+
+    suspend fun executeOfflineProtocolByNameOrId(nameOrId: String): Result<ProtocolExecutionReport> {
+        val protocol = resolveProtocol(nameOrId)
+            ?: return Result.failure(IllegalArgumentException("ไม่พบโปรโตคอล '$nameOrId' ครับนายท่าน"))
+        val steps = ProtocolJsonCodec.decodeSteps(protocol.stepsJson)
+        val unsupported = steps.filterNot { it.type in OFFLINE_SAFE_ACTIONS }
+        if (unsupported.isNotEmpty()) {
+            return Result.failure(
+                IllegalStateException(
+                    "Local mode blocks network-dependent protocol actions: " +
+                        unsupported.joinToString { it.type.name }
+                )
+            )
+        }
         return executeProtocol(protocol)
     }
 
@@ -329,6 +350,58 @@ class ProtocolEngine(
                     )
                 }
 
+                ProtocolActionType.DIAL_PHONE -> {
+                    val output = systemIntentController?.dialPhone(step.phoneNumber)
+                        ?: """{"success":false,"error":"OS Intent controller unavailable"}"""
+                    ProtocolStepResult(step.type, label, output.contains("\"success\":true"), output, output, (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L))
+                }
+
+                ProtocolActionType.SEND_SMS -> {
+                    val output = systemIntentController?.sendSms(step.phoneNumber, step.smsMessage)
+                        ?: """{"success":false,"error":"OS Intent controller unavailable"}"""
+                    ProtocolStepResult(step.type, label, output.contains("\"success\":true"), output, output, (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L))
+                }
+
+                ProtocolActionType.OPEN_NAVIGATION -> {
+                    val output = systemIntentController?.openNavigation(step.destination)
+                        ?: """{"success":false,"error":"OS Intent controller unavailable"}"""
+                    ProtocolStepResult(step.type, label, output.contains("\"success\":true"), output, output, (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L))
+                }
+
+                ProtocolActionType.SET_ALARM -> {
+                    val output = systemIntentController?.setAlarm(step.alarmHour, step.alarmMinute, step.label)
+                        ?: """{"success":false,"error":"OS Intent controller unavailable"}"""
+                    ProtocolStepResult(step.type, label, output.contains("\"success\":true"), output, output, (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L))
+                }
+
+                ProtocolActionType.CREATE_CALENDAR_EVENT -> {
+                    val output = systemIntentController?.createCalendarEvent(step.eventTitle, step.eventBeginMillis, step.eventEndMillis)
+                        ?: """{"success":false,"error":"OS Intent controller unavailable"}"""
+                    ProtocolStepResult(step.type, label, output.contains("\"success\":true"), output, output, (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L))
+                }
+
+                ProtocolActionType.MQTT_PUBLISH -> {
+                    val bridge = mqttIoTBridge
+                    if (bridge == null) {
+                        ProtocolStepResult(step.type, label, false, "MQTT bridge unavailable", """{"success":false}""", 1L)
+                    } else {
+                        val result = bridge.publish(
+                            MqttPublishRequest(
+                                host = step.mqttHost,
+                                port = step.mqttPort,
+                                topic = step.mqttTopic,
+                                payload = step.mqttPayload,
+                                username = step.mqttUsername,
+                                password = step.mqttPassword,
+                                qos = step.mqttQos,
+                                useTls = step.mqttUseTls,
+                                timeoutMs = step.timeoutMs.toInt().coerceIn(500, 30_000)
+                            )
+                        )
+                        ProtocolStepResult(step.type, label, result.success, if (result.success) "MQTT publish succeeded" else result.errorMessage, result.toJson(), result.durationMs)
+                    }
+                }
+
                 ProtocolActionType.CROSS_APP_AUTOMATION -> {
                     val controller = automationController
                     if (controller == null) {
@@ -367,6 +440,19 @@ class ProtocolEngine(
     }
 
     companion object {
+        internal val OFFLINE_SAFE_ACTIONS = setOf(
+            ProtocolActionType.TELEMETRY,
+            ProtocolActionType.DATETIME,
+            ProtocolActionType.RECALL_DIGEST,
+            ProtocolActionType.MODEL_STATUS,
+            ProtocolActionType.CROSS_APP_AUTOMATION,
+            ProtocolActionType.DIAL_PHONE,
+            ProtocolActionType.SEND_SMS,
+            ProtocolActionType.OPEN_NAVIGATION,
+            ProtocolActionType.SET_ALARM,
+            ProtocolActionType.CREATE_CALENDAR_EVENT,
+            ProtocolActionType.SPEAK_SUMMARY
+        )
         internal fun matchProtocol(all: List<ProtocolEntity>, rawQuery: String): ProtocolEntity? {
             if (all.isEmpty()) return null
             val cleaned = rawQuery.trim()
