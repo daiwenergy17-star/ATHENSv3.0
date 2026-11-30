@@ -22,11 +22,14 @@ import com.example.data.local.SovereignPreferences
 import com.example.data.repository.AthensRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 
 class AthensServiceContainer(application: Application) {
-    val database: AthensDatabase by lazy { AthensDatabase.build(application) }
+    private val databaseDelegate = lazy { AthensDatabase.build(application) }
+    val database: AthensDatabase by databaseDelegate
     val preferences: SovereignPreferences by lazy { SovereignPreferences(application) }
     val telemetryCollector: DeviceTelemetryCollector by lazy { DeviceTelemetryCollector(application) }
     val resourceGuard: ResourceGuard by lazy { ResourceGuard(telemetryCollector) }
@@ -160,13 +163,23 @@ class AthensServiceContainer(application: Application) {
         )
     }
 
-    val voiceCortexCoordinator: VoiceCortexCoordinator by lazy {
+    private val voiceCortexCoordinatorDelegate = lazy {
         VoiceCortexCoordinator(
             context = application,
             preferences = preferences,
             repository = repository,
             auditLogDao = database.auditLogDao()
         )
+    }
+    val voiceCortexCoordinator: VoiceCortexCoordinator by voiceCortexCoordinatorDelegate
+
+    internal fun closeForTests() {
+        if (voiceCortexCoordinatorDelegate.isInitialized()) {
+            voiceCortexCoordinator.shutdownForTests()
+        }
+        if (databaseDelegate.isInitialized()) {
+            database.close()
+        }
     }
 }
 
@@ -181,6 +194,16 @@ class AthensApplication : Application() {
         container = AthensServiceContainer(this)
         appScope.launch {
             container.repository.initializeDefaults()
+        }
+    }
+
+    internal suspend fun shutdownForTests() {
+        try {
+            appScope.coroutineContext[Job]?.cancelAndJoin()
+        } finally {
+            if (::container.isInitialized) {
+                container.closeForTests()
+            }
         }
     }
 

@@ -24,6 +24,7 @@ import com.example.data.local.SovereignPreferences
 import com.example.data.repository.AthensRepository
 import com.example.ui.components.MarkdownSanitizer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -250,6 +251,16 @@ class VoiceCortexCoordinator(
             )
         }
         startListening()
+    }
+
+    internal fun shutdownForTests() {
+        stopAllVoiceActivity()
+        scope.cancel()
+        mainHandler.post {
+            runCatching { textToSpeech?.stop() }
+            runCatching { textToSpeech?.shutdown() }
+            textToSpeech = null
+        }
     }
 
     fun stopAllVoiceActivity() {

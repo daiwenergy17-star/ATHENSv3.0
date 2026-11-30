@@ -26,8 +26,13 @@ import com.example.data.local.AuditLogEntity
 import com.example.data.local.SovereignPreferences
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.After
@@ -60,7 +65,12 @@ class ExampleRobolectricTest {
 
     @After
     fun tearDown() {
-        db.close()
+        try {
+            val app = ApplicationProvider.getApplicationContext<Context>() as? AthensApplication
+            if (app != null) runBlocking { withTimeout(5_000) { app.shutdownForTests() } }
+        } finally {
+            if (::db.isInitialized) db.close()
+        }
     }
 
     @Test
@@ -283,7 +293,7 @@ class ExampleRobolectricTest {
         assertTrue(visionAuditLogs.isNotEmpty())
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `room migration 1 to 2 preserves existing v1 rows and enables total recall tables`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbName = "athens_migration_test_${System.currentTimeMillis()}.db"
@@ -292,60 +302,63 @@ class ExampleRobolectricTest {
         if (dbFile.exists()) dbFile.delete()
 
         val legacySqlite = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
-        legacySqlite.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS `chat_messages` (
-                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                `role` TEXT NOT NULL,
-                `content` TEXT NOT NULL,
-                `engineSource` TEXT NOT NULL,
-                `toolCallsJson` TEXT NOT NULL,
-                `latencyMs` INTEGER NOT NULL,
-                `timestamp` INTEGER NOT NULL
+        try {
+            legacySqlite.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `chat_messages` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `role` TEXT NOT NULL,
+                    `content` TEXT NOT NULL,
+                    `engineSource` TEXT NOT NULL,
+                    `toolCallsJson` TEXT NOT NULL,
+                    `latencyMs` INTEGER NOT NULL,
+                    `timestamp` INTEGER NOT NULL
+                )
+                """.trimIndent()
             )
-            """.trimIndent()
-        )
-        legacySqlite.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS `local_models` (
-                `id` TEXT NOT NULL PRIMARY KEY,
-                `name` TEXT NOT NULL,
-                `description` TEXT NOT NULL,
-                `downloadUrl` TEXT NOT NULL,
-                `filePath` TEXT NOT NULL,
-                `fileSizeBytes` INTEGER NOT NULL,
-                `expectedSha256` TEXT NOT NULL,
-                `actualSha256` TEXT NOT NULL,
-                `backend` TEXT NOT NULL,
-                `status` TEXT NOT NULL,
-                `isActive` INTEGER NOT NULL,
-                `errorMessage` TEXT NOT NULL,
-                `updatedAt` INTEGER NOT NULL
+            legacySqlite.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `local_models` (
+                    `id` TEXT NOT NULL PRIMARY KEY,
+                    `name` TEXT NOT NULL,
+                    `description` TEXT NOT NULL,
+                    `downloadUrl` TEXT NOT NULL,
+                    `filePath` TEXT NOT NULL,
+                    `fileSizeBytes` INTEGER NOT NULL,
+                    `expectedSha256` TEXT NOT NULL,
+                    `actualSha256` TEXT NOT NULL,
+                    `backend` TEXT NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `isActive` INTEGER NOT NULL,
+                    `errorMessage` TEXT NOT NULL,
+                    `updatedAt` INTEGER NOT NULL
+                )
+                """.trimIndent()
             )
-            """.trimIndent()
-        )
-        legacySqlite.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS `audit_logs` (
-                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                `category` TEXT NOT NULL,
-                `actionName` TEXT NOT NULL,
-                `inputPayload` TEXT NOT NULL,
-                `outputPayload` TEXT NOT NULL,
-                `success` INTEGER NOT NULL,
-                `durationMs` INTEGER NOT NULL,
-                `timestamp` INTEGER NOT NULL
+            legacySqlite.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `audit_logs` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `category` TEXT NOT NULL,
+                    `actionName` TEXT NOT NULL,
+                    `inputPayload` TEXT NOT NULL,
+                    `outputPayload` TEXT NOT NULL,
+                    `success` INTEGER NOT NULL,
+                    `durationMs` INTEGER NOT NULL,
+                    `timestamp` INTEGER NOT NULL
+                )
+                """.trimIndent()
             )
-            """.trimIndent()
-        )
-        legacySqlite.execSQL(
-            "INSERT INTO `chat_messages` (`role`, `content`, `engineSource`, `toolCallsJson`, `latencyMs`, `timestamp`) VALUES ('user', 'Legacy greeting', 'SYSTEM', '', 0, 1700000000000)"
-        )
-        legacySqlite.version = 1
-        legacySqlite.close()
+            legacySqlite.execSQL(
+                "INSERT INTO `chat_messages` (`role`, `content`, `engineSource`, `toolCallsJson`, `latencyMs`, `timestamp`) VALUES ('user', 'Legacy greeting', 'SYSTEM', '', 0, 1700000000000)"
+            )
+            legacySqlite.version = 1
+        } finally {
+            legacySqlite.close()
+        }
 
         val migratedDb = Room.databaseBuilder(context, AthensDatabase::class.java, dbName)
-            .addMigrations(AthensDatabase.MIGRATION_1_2)
+            .addMigrations(AthensDatabase.MIGRATION_1_2, AthensDatabase.MIGRATION_2_3)
             .addCallback(AthensDatabase.TOTAL_RECALL_CALLBACK)
             .allowMainThreadQueries()
             .build()
@@ -365,8 +378,11 @@ class ExampleRobolectricTest {
             val found = mgr.searchMemories("FTS5", limit = 5)
             assertEquals(1, found.size)
         } finally {
-            migratedDb.close()
-            dbFile.delete()
+            try {
+                migratedDb.close()
+            } finally {
+                dbFile.delete()
+            }
         }
     }
 
@@ -506,7 +522,7 @@ class ExampleRobolectricTest {
         sourceTemp.delete()
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `room migration 2 to 3 preserves v2 rows and enables protocols table`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbName = "athens_migration_2_3_test_${System.currentTimeMillis()}.db"
@@ -515,14 +531,23 @@ class ExampleRobolectricTest {
         if (dbFile.exists()) dbFile.delete()
 
         val v2Sqlite = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
-        v2Sqlite.execSQL("CREATE TABLE IF NOT EXISTS `chat_messages` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `role` TEXT NOT NULL, `content` TEXT NOT NULL, `engineSource` TEXT NOT NULL, `toolCallsJson` TEXT NOT NULL, `latencyMs` INTEGER NOT NULL, `timestamp` INTEGER NOT NULL)")
-        v2Sqlite.execSQL("CREATE TABLE IF NOT EXISTS `local_models` (`id` TEXT NOT NULL PRIMARY KEY, `name` TEXT NOT NULL, `description` TEXT NOT NULL, `downloadUrl` TEXT NOT NULL, `filePath` TEXT NOT NULL, `fileSizeBytes` INTEGER NOT NULL, `expectedSha256` TEXT NOT NULL, `actualSha256` TEXT NOT NULL, `backend` TEXT NOT NULL, `status` TEXT NOT NULL, `isActive` INTEGER NOT NULL, `errorMessage` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL)")
-        v2Sqlite.execSQL("CREATE TABLE IF NOT EXISTS `audit_logs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `category` TEXT NOT NULL, `actionName` TEXT NOT NULL, `inputPayload` TEXT NOT NULL, `outputPayload` TEXT NOT NULL, `success` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `timestamp` INTEGER NOT NULL)")
-        v2Sqlite.execSQL("CREATE TABLE IF NOT EXISTS `memory_entries` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `content` TEXT NOT NULL, `sourceType` TEXT NOT NULL, `sourcePackage` TEXT NOT NULL, `sourceAppLabel` TEXT NOT NULL, `tags` TEXT NOT NULL, `importance` INTEGER NOT NULL, `contentHash` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)")
-        v2Sqlite.execSQL("CREATE TABLE IF NOT EXISTS `context_links` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `fromMemoryId` INTEGER NOT NULL, `toMemoryId` INTEGER NOT NULL, `relationType` TEXT NOT NULL, `weight` REAL NOT NULL, `createdAt` INTEGER NOT NULL, FOREIGN KEY(`fromMemoryId`) REFERENCES `memory_entries`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(`toMemoryId`) REFERENCES `memory_entries`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
-        v2Sqlite.execSQL("INSERT INTO `memory_entries` (`title`, `content`, `sourceType`, `sourcePackage`, `sourceAppLabel`, `tags`, `importance`, `contentHash`, `createdAt`, `updatedAt`) VALUES ('v2 Note', 'Existing v2 memory intact', 'MANUAL', 'com.example', 'ATHENS', 'test', 2, 'hash123', 1700000000000, 1700000000000)")
-        v2Sqlite.version = 2
-        v2Sqlite.close()
+        try {
+            v2Sqlite.execSQL("CREATE TABLE IF NOT EXISTS `chat_messages` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `role` TEXT NOT NULL, `content` TEXT NOT NULL, `engineSource` TEXT NOT NULL, `toolCallsJson` TEXT NOT NULL, `latencyMs` INTEGER NOT NULL, `timestamp` INTEGER NOT NULL)")
+            v2Sqlite.execSQL("CREATE TABLE IF NOT EXISTS `local_models` (`id` TEXT NOT NULL PRIMARY KEY, `name` TEXT NOT NULL, `description` TEXT NOT NULL, `downloadUrl` TEXT NOT NULL, `filePath` TEXT NOT NULL, `fileSizeBytes` INTEGER NOT NULL, `expectedSha256` TEXT NOT NULL, `actualSha256` TEXT NOT NULL, `backend` TEXT NOT NULL, `status` TEXT NOT NULL, `isActive` INTEGER NOT NULL, `errorMessage` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL)")
+            v2Sqlite.execSQL("CREATE TABLE IF NOT EXISTS `audit_logs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `category` TEXT NOT NULL, `actionName` TEXT NOT NULL, `inputPayload` TEXT NOT NULL, `outputPayload` TEXT NOT NULL, `success` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, `timestamp` INTEGER NOT NULL)")
+            v2Sqlite.execSQL("CREATE TABLE IF NOT EXISTS `memory_entries` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `content` TEXT NOT NULL, `sourceType` TEXT NOT NULL, `sourcePackage` TEXT NOT NULL, `sourceAppLabel` TEXT NOT NULL, `tags` TEXT NOT NULL, `importance` INTEGER NOT NULL, `contentHash` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)")
+            v2Sqlite.execSQL("CREATE TABLE IF NOT EXISTS `context_links` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `fromMemoryId` INTEGER NOT NULL, `toMemoryId` INTEGER NOT NULL, `relationType` TEXT NOT NULL, `weight` REAL NOT NULL, `createdAt` INTEGER NOT NULL, FOREIGN KEY(`fromMemoryId`) REFERENCES `memory_entries`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY(`toMemoryId`) REFERENCES `memory_entries`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            v2Sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_memory_entries_contentHash` ON `memory_entries` (`contentHash`)")
+            v2Sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_memory_entries_createdAt` ON `memory_entries` (`createdAt`)")
+            v2Sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_memory_entries_sourceType` ON `memory_entries` (`sourceType`)")
+            v2Sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_memory_entries_sourcePackage` ON `memory_entries` (`sourcePackage`)")
+            v2Sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_context_links_fromMemoryId` ON `context_links` (`fromMemoryId`)")
+            v2Sqlite.execSQL("CREATE INDEX IF NOT EXISTS `index_context_links_toMemoryId` ON `context_links` (`toMemoryId`)")
+            v2Sqlite.execSQL("INSERT INTO `memory_entries` (`title`, `content`, `sourceType`, `sourcePackage`, `sourceAppLabel`, `tags`, `importance`, `contentHash`, `createdAt`, `updatedAt`) VALUES ('v2 Note', 'Existing v2 memory intact', 'MANUAL', 'com.example', 'ATHENS', 'test', 2, 'hash123', 1700000000000, 1700000000000)")
+            v2Sqlite.version = 2
+        } finally {
+            v2Sqlite.close()
+        }
 
         val migratedDb = Room.databaseBuilder(context, AthensDatabase::class.java, dbName)
             .addMigrations(AthensDatabase.MIGRATION_1_2, AthensDatabase.MIGRATION_2_3)
@@ -540,13 +565,16 @@ class ExampleRobolectricTest {
             assertEquals(3, protocols.size)
             assertTrue(protocols.any { it.id == "morning_briefing" })
         } finally {
-            migratedDb.close()
-            dbFile.delete()
+            try {
+                migratedDb.close()
+            } finally {
+                dbFile.delete()
+            }
         }
     }
 
-    @Test
-    fun `protocol engine executes parallel macro with live loopback webhook, safe ssh handling, and tts summary`() = runTest {
+    @Test(timeout = 45_000)
+    fun `protocol engine executes parallel macro with loopback webhook, safe ssh handling, and tts summary`() = runBlocking(Dispatchers.Default) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val telemetry = DeviceTelemetryCollector(context)
         val prefs = SovereignPreferences(context)
@@ -580,17 +608,26 @@ class ExampleRobolectricTest {
 
         db.protocolDao().insertIfAbsent(AthensDatabase.defaultProtocols)
 
-        // Spin up real ephemeral JDK loopback HTTP server to verify HttpWebhookBridge end-to-end
+        // Use a daemon executor and a bounded loopback server for this integration test.
         val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/iot/light") { exchange ->
-            val payload = """{"status":"ok","light":"on"}""".toByteArray()
-            exchange.sendResponseHeaders(200, payload.size.toLong())
-            exchange.responseBody.use { it.write(payload) }
+        val serverExecutor = Executors.newSingleThreadExecutor { task ->
+            Thread(task, "athens-test-http").apply { isDaemon = true }
         }
-        server.start()
-        val webhookUrl = "http://127.0.0.1:${server.address.port}/iot/light"
-
         try {
+            server.executor = serverExecutor
+            server.createContext("/iot/light") { exchange ->
+                try {
+                    val payload = """{"status":"ok","light":"on"}""".toByteArray()
+                    exchange.responseHeaders.add("Connection", "close")
+                    // Explicit Content-Length; use closes the response output stream.
+                    exchange.sendResponseHeaders(200, payload.size.toLong())
+                    exchange.responseBody.use { it.write(payload) }
+                } finally {
+                    exchange.close()
+                }
+            }
+            server.start()
+            val webhookUrl = "http://127.0.0.1:${server.address.port}/iot/light"
             val registry = SovereignToolRegistry(
                 telemetryCollector = telemetry,
                 auditLogDao = db.auditLogDao(),
@@ -610,7 +647,7 @@ class ExampleRobolectricTest {
             assertTrue(decls.contains("http_webhook_request"))
             assertTrue(decls.contains("execute_ssh_command"))
 
-            // Create and execute a custom macro combining Telemetry + HTTP Webhook + YouTube Music + TTS
+            // Create and execute a custom macro combining Telemetry + HTTP Webhook + TTS; avoid launching external UI from Robolectric.
             val stepsJson = com.example.core.protocol.ProtocolJsonCodec.encodeSteps(
                 listOf(
                     com.example.core.protocol.ProtocolStep(type = com.example.core.protocol.ProtocolActionType.TELEMETRY),
@@ -618,12 +655,8 @@ class ExampleRobolectricTest {
                         type = com.example.core.protocol.ProtocolActionType.HTTP_WEBHOOK,
                         url = webhookUrl,
                         httpMethod = "POST",
-                        bodyJson = """{"power":true}"""
-                    ),
-                    com.example.core.protocol.ProtocolStep(
-                        type = com.example.core.protocol.ProtocolActionType.YOUTUBE_MUSIC,
-                        queryOrTopic = "Jazz Lounge",
-                        isPlaylist = false
+                        bodyJson = """{"power":true}""",
+                        timeoutMs = 5_000
                     ),
                     com.example.core.protocol.ProtocolStep(type = com.example.core.protocol.ProtocolActionType.SPEAK_SUMMARY)
                 )
@@ -632,7 +665,7 @@ class ExampleRobolectricTest {
                 "create_protocol",
                 buildJsonObject {
                     put("name", "Evening Studio")
-                    put("description", "Telemetry + IoT light + Jazz + TTS")
+                    put("description", "Telemetry + IoT light + TTS")
                     put("steps_json", stepsJson)
                     put("run_concurrently", true)
                     put("speak_summary", true)
@@ -641,22 +674,33 @@ class ExampleRobolectricTest {
             assertTrue(createdEvent.success)
             assertTrue(createdEvent.resultJson.contains("\"created\":true"))
 
-            val runEvent = registry.executeCloudTool(
-                "run_protocol",
-                buildJsonObject { put("protocol_name", "ATHENS, เริ่มโปรโตคอล Evening Studio") }
-            )
+            val runEvent = withTimeout(25_000) {
+                registry.executeCloudTool(
+                    "run_protocol",
+                    buildJsonObject { put("protocol_name", "ATHENS, เริ่มโปรโตคอล Evening Studio") }
+                )
+            }
             assertTrue(runEvent.success)
             assertTrue(runEvent.resultJson.contains("\"spokenViaTts\":true"))
             assertTrue(runEvent.resultJson.contains("HTTP 200"))
             assertTrue(spokenCollector.isNotEmpty())
 
-            // Verify safe SSH failure handling when unconfigured / unreachable without crashing
-            val sshEvent = registry.executeCloudTool(
-                "execute_ssh_command",
-                buildJsonObject { put("command", "uname -a") }
-            )
+            // Port 1 is a closed loopback TCP port on the GitHub runner.
+            // JSch's default 12s connect timeout is shorter than this 15s real-time bound.
+            val sshEvent = withTimeout(15_000) {
+                registry.executeCloudTool(
+                    "execute_ssh_command",
+                    buildJsonObject {
+                        put("command", "uname -a")
+                        put("host", java.net.InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)).hostAddress)
+                        put("port", 1)
+                        put("username", "athens-test")
+                    }
+                )
+            }
             assertTrue(sshEvent.success)
             assertTrue(sshEvent.resultJson.contains("\"success\":false"))
+            assertTrue(sshEvent.resultJson.contains("refused", ignoreCase = true))
 
             val protocolLogs = db.auditLogDao().observeByCategory("PROTOCOL").first()
             assertTrue(protocolLogs.isNotEmpty())
@@ -664,7 +708,9 @@ class ExampleRobolectricTest {
             assertTrue(bridgeLogs.any { it.actionName == "http_webhook" && it.success })
             assertTrue(bridgeLogs.any { it.actionName == "ssh_execute" && !it.success })
         } finally {
-            server.stop(0)
+            runCatching { server.stop(0) }
+            serverExecutor.shutdownNow()
+            serverExecutor.awaitTermination(2, TimeUnit.SECONDS)
         }
     }
 
