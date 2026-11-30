@@ -8,6 +8,8 @@ import com.example.core.ai.GeminiRestClient
 import com.example.core.ai.IntelligenceRouter
 import com.example.core.ai.LocalInferenceEngine
 import com.example.core.bridge.HttpWebhookBridge
+import com.example.core.bridge.MqttIoTBridge
+import com.example.core.automation.SystemIntentController
 import com.example.core.bridge.TermuxSshBridge
 import com.example.core.media.MediaPipelineManager
 import com.example.core.memory.TotalRecallMemoryManager
@@ -69,6 +71,14 @@ class AthensServiceContainer(application: Application) {
         CrossAppAutomationController(application, database.auditLogDao())
     }
 
+    val systemIntentController: SystemIntentController by lazy {
+        SystemIntentController(application, database.auditLogDao())
+    }
+
+    val mqttIoTBridge: MqttIoTBridge by lazy {
+        MqttIoTBridge(database.auditLogDao())
+    }
+
     val httpWebhookBridge: HttpWebhookBridge by lazy {
         HttpWebhookBridge(
             preferences = preferences,
@@ -96,7 +106,9 @@ class AthensServiceContainer(application: Application) {
             httpWebhookBridge = httpWebhookBridge,
             termuxSshBridge = termuxSshBridge,
             onSpeakSummary = { text -> voiceCortexCoordinator.speakAnnouncement(text) },
-            automationController = crossAppAutomationController
+            automationController = crossAppAutomationController,
+            systemIntentController = systemIntentController,
+            mqttIoTBridge = mqttIoTBridge
         )
     }
 
@@ -113,7 +125,9 @@ class AthensServiceContainer(application: Application) {
             protocolDao = database.protocolDao(),
             httpWebhookBridge = httpWebhookBridge,
             termuxSshBridge = termuxSshBridge,
-            automationController = crossAppAutomationController
+            automationController = crossAppAutomationController,
+            systemIntentController = systemIntentController,
+            mqttIoTBridge = mqttIoTBridge
         )
     }
 
