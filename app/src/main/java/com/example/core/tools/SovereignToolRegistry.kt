@@ -4,8 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import com.example.core.bridge.HttpWebhookBridge
+import com.example.core.bridge.MqttIoTBridge
+import com.example.core.bridge.MqttPublishRequest
 import com.example.core.bridge.TermuxSshBridge
 import com.example.core.automation.CrossAppAutomationController
+import com.example.core.automation.SystemIntentController
 import com.example.core.media.MediaPipelineManager
 import com.example.core.media.YouTubeMusicLauncher
 import com.example.core.memory.MemoryIngestResult
@@ -63,7 +66,9 @@ class SovereignToolRegistry(
     private val protocolDao: ProtocolDao? = null,
     private val httpWebhookBridge: HttpWebhookBridge? = null,
     private val termuxSshBridge: TermuxSshBridge? = null,
-    private val automationController: CrossAppAutomationController? = null
+    private val automationController: CrossAppAutomationController? = null,
+    private val systemIntentController: SystemIntentController? = null,
+    private val mqttIoTBridge: MqttIoTBridge? = null
 ) {
     fun geminiToolDeclarations(): JsonArray = buildJsonArray {
         add(buildJsonObject {
@@ -377,8 +382,38 @@ class SovereignToolRegistry(
                     put("description", "Launch an installed Android app by package name or visible app label.")
                     putJsonObject("parameters") { put("type", "OBJECT"); putJsonObject("properties") { putJsonObject("package_or_name") { put("type", "STRING") } }; putJsonArray("required") { add(kotlinx.serialization.json.JsonPrimitive("package_or_name")) } }
                 })
+                add(functionTool("dial_phone", "Open the Android dialer with a phone number.", listOf(Triple("phone_number", "STRING", "Phone number to dial."))))
+                add(functionTool("send_sms", "Open the SMS composer with recipient and prefilled message; it does not send automatically.", listOf(Triple("phone_number", "STRING", "Recipient phone number."), Triple("message", "STRING", "Message body."))))
+                add(functionTool("open_navigation", "Open a navigation app with a destination.", listOf(Triple("destination", "STRING", "Place name or address."))))
+                add(functionTool("set_alarm", "Open Android alarm clock to create an alarm.", listOf(Triple("hour", "INTEGER", "Hour 0-23."), Triple("minute", "INTEGER", "Minute 0-59."), Triple("label", "STRING", "Alarm label."))))
+                add(functionTool("create_calendar_event", "Open calendar editor with event title and epoch-millisecond times.", listOf(Triple("title", "STRING", "Event title."), Triple("begin_millis", "INTEGER", "Start epoch milliseconds."), Triple("end_millis", "INTEGER", "End epoch milliseconds."))))
+                add(functionTool("publish_mqtt_message", "Publish an MQTT 3.1.1 message over TCP/TLS with QoS 0/1 and bounded timeout.", listOf(Triple("host", "STRING", "Broker host."), Triple("port", "INTEGER", "Broker port."), Triple("topic", "STRING", "MQTT topic."), Triple("payload", "STRING", "Message payload."), Triple("username", "STRING", "Optional username."), Triple("password", "STRING", "Optional password."), Triple("qos", "INTEGER", "QoS 0 or 1."), Triple("use_tls", "BOOLEAN", "Use TLS."), Triple("timeout_ms", "INTEGER", "Timeout 500-30000 ms."))))
             }
         })
+    }
+
+    private fun functionTool(
+        name: String,
+        description: String,
+        properties: List<Triple<String, String, String>>,
+        required: List<String> = properties.map { it.first }
+    ): JsonObject = buildJsonObject {
+        put("name", name)
+        put("description", description)
+        putJsonObject("parameters") {
+            put("type", "OBJECT")
+            putJsonObject("properties") {
+                properties.forEach { (key, type, detail) ->
+                    putJsonObject(key) {
+                        put("type", type)
+                        put("description", detail)
+                    }
+                }
+            }
+            putJsonArray("required") {
+                required.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+            }
+        }
     }
 
     suspend fun executeCloudTool(name: String, args: JsonObject): ToolExecutionEvent {
