@@ -13,6 +13,26 @@ import kotlinx.serialization.json.Json
 
 internal fun isSafeUiNode(isPassword: Boolean): Boolean = !isPassword
 
+internal class UiTreeBudget(maxDepth: Int, maxNodes: Int) {
+    val maxDepth: Int = maxDepth.coerceIn(1, 8)
+    val maxNodes: Int = maxNodes.coerceIn(1, 100)
+    var visitedNodes: Int = 0
+        private set
+    var truncated: Boolean = false
+        private set
+
+    fun consume(depth: Int): Boolean {
+        if (visitedNodes >= maxNodes || depth > maxDepth) {
+            truncated = true
+            return false
+        }
+        visitedNodes++
+        return true
+    }
+
+    fun markTruncated() { truncated = true }
+}
+
 @Serializable
 data class UiTreeNode(
     val text: String = "",
@@ -42,23 +62,19 @@ class CrossAppAutomationController(
             val root = service.rootInActiveWindow
                 ?: return@audited """{"available":false,"message":"No readable active window"}"""
             try {
-                var count = 0
-                var truncated = false
-                val depthLimit = maxDepth.coerceIn(1, 8)
-                val nodeLimit = maxNodes.coerceIn(1, 100)
+                val budget = UiTreeBudget(maxDepth, maxNodes)
                 fun visit(node: AccessibilityNodeInfo, depth: Int): UiTreeNode? {
-                    if (count >= nodeLimit || depth > depthLimit) { truncated = true; return null }
-                    count++
+                    if (!budget.consume(depth)) return null
                     if (!isSafeUiNode(node.isPassword)) return null
                     val children = ArrayList<UiTreeNode>()
-                    if (depth < depthLimit) {
+                    if (depth < budget.maxDepth) {
                         for (i in 0 until node.childCount) {
-                            if (count >= nodeLimit) { truncated = true; break }
+                            if (budget.visitedNodes >= budget.maxNodes) { budget.markTruncated(); break }
                             val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
                             try { visit(child, depth + 1)?.let(children::add) }
                             finally { runCatching { child.recycle() } }
                         }
-                    } else if (node.childCount > 0) truncated = true
+                    } else if (node.childCount > 0) budget.markTruncated()
                     return UiTreeNode(
                         text = node.text?.toString()?.take(160).orEmpty(),
                         contentDescription = node.contentDescription?.toString()?.take(160).orEmpty(),
@@ -72,7 +88,7 @@ class CrossAppAutomationController(
                     packageName = root.packageName?.toString(),
                     appLabel = root.packageName?.toString()?.let(::packageLabel),
                     nodes = listOfNotNull(visit(root, 0)),
-                    truncated = truncated
+                    truncated = budget.truncated
                 ))
             } finally { runCatching { root.recycle() } }
         }
