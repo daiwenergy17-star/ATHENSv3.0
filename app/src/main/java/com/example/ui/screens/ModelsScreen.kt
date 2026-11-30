@@ -410,11 +410,11 @@ fun ModelsScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = TextSecondary
                         )
-                        listOf("CPU", "GPU").forEach { backend ->
+                        listOf("AUTO", "CPU", "GPU").forEach { backend ->
                             FilterChip(
                                 selected = settings.preferredBackend == backend,
                                 onClick = { onSelectBackend(backend) },
-                                label = { Text(backend) },
+                                label = { Text(if (backend == "AUTO") "AUTO (GPU → CPU)" else backend) },
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("backend_${backend.lowercase()}")

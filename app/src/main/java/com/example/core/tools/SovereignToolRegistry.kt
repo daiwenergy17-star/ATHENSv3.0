@@ -4,8 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import com.example.core.bridge.HttpWebhookBridge
+import com.example.core.bridge.MqttIoTBridge
+import com.example.core.bridge.MqttPublishRequest
 import com.example.core.bridge.TermuxSshBridge
 import com.example.core.automation.CrossAppAutomationController
+import com.example.core.automation.SystemIntentController
 import com.example.core.media.MediaPipelineManager
 import com.example.core.media.YouTubeMusicLauncher
 import com.example.core.memory.MemoryIngestResult
@@ -63,7 +66,9 @@ class SovereignToolRegistry(
     private val protocolDao: ProtocolDao? = null,
     private val httpWebhookBridge: HttpWebhookBridge? = null,
     private val termuxSshBridge: TermuxSshBridge? = null,
-    private val automationController: CrossAppAutomationController? = null
+    private val automationController: CrossAppAutomationController? = null,
+    private val systemIntentController: SystemIntentController? = null,
+    private val mqttIoTBridge: MqttIoTBridge? = null
 ) {
     fun geminiToolDeclarations(): JsonArray = buildJsonArray {
         add(buildJsonObject {
@@ -377,8 +382,38 @@ class SovereignToolRegistry(
                     put("description", "Launch an installed Android app by package name or visible app label.")
                     putJsonObject("parameters") { put("type", "OBJECT"); putJsonObject("properties") { putJsonObject("package_or_name") { put("type", "STRING") } }; putJsonArray("required") { add(kotlinx.serialization.json.JsonPrimitive("package_or_name")) } }
                 })
+                add(functionTool("dial_phone", "Open the Android dialer with a phone number.", listOf(Triple("phone_number", "STRING", "Phone number to dial."))))
+                add(functionTool("send_sms", "Open the SMS composer with recipient and prefilled message; it does not send automatically.", listOf(Triple("phone_number", "STRING", "Recipient phone number."), Triple("message", "STRING", "Message body."))))
+                add(functionTool("open_navigation", "Open a navigation app with a destination.", listOf(Triple("destination", "STRING", "Place name or address."))))
+                add(functionTool("set_alarm", "Open Android alarm clock to create an alarm.", listOf(Triple("hour", "INTEGER", "Hour 0-23."), Triple("minute", "INTEGER", "Minute 0-59."), Triple("label", "STRING", "Alarm label."))))
+                add(functionTool("create_calendar_event", "Open calendar editor with event title and epoch-millisecond times.", listOf(Triple("title", "STRING", "Event title."), Triple("begin_millis", "INTEGER", "Start epoch milliseconds."), Triple("end_millis", "INTEGER", "End epoch milliseconds."))))
+                add(functionTool("publish_mqtt_message", "Publish an MQTT 3.1.1 message over TCP/TLS with QoS 0/1 and bounded timeout.", listOf(Triple("host", "STRING", "Broker host."), Triple("port", "INTEGER", "Broker port."), Triple("topic", "STRING", "MQTT topic."), Triple("payload", "STRING", "Message payload."), Triple("username", "STRING", "Optional username."), Triple("password", "STRING", "Optional password."), Triple("qos", "INTEGER", "QoS 0 or 1."), Triple("use_tls", "BOOLEAN", "Use TLS."), Triple("timeout_ms", "INTEGER", "Timeout 500-30000 ms.")), listOf("host", "topic", "payload")))
             }
         })
+    }
+
+    private fun functionTool(
+        name: String,
+        description: String,
+        properties: List<Triple<String, String, String>>,
+        required: List<String> = properties.map { it.first }
+    ): JsonObject = buildJsonObject {
+        put("name", name)
+        put("description", description)
+        putJsonObject("parameters") {
+            put("type", "OBJECT")
+            putJsonObject("properties") {
+                properties.forEach { (key, type, detail) ->
+                    putJsonObject(key) {
+                        put("type", type)
+                        put("description", detail)
+                    }
+                }
+            }
+            putJsonArray("required") {
+                required.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+            }
+        }
     }
 
     suspend fun executeCloudTool(name: String, args: JsonObject): ToolExecutionEvent {
@@ -465,6 +500,31 @@ class SovereignToolRegistry(
                 }
                 "open_app" -> automationController?.performAction("openApp", packageName = args["package_or_name"]?.jsonPrimitive?.contentOrNull.orEmpty())?.getOrElse { """{"success":false,"error":"${it.localizedMessage ?: "Automation failed"}"}""" }
                     ?: """{"available":false,"message":"Cross-App Automation is not initialized"}"""
+                "dial_phone" -> systemIntentController?.dialPhone(args["phone_number"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    ?: """{"success":false,"error":"OS Intent controller unavailable"}"""
+                "send_sms" -> systemIntentController?.sendSms(args["phone_number"]?.jsonPrimitive?.contentOrNull.orEmpty(), args["message"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    ?: """{"success":false,"error":"OS Intent controller unavailable"}"""
+                "open_navigation" -> systemIntentController?.openNavigation(args["destination"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    ?: """{"success":false,"error":"OS Intent controller unavailable"}"""
+                "set_alarm" -> systemIntentController?.setAlarm(args["hour"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: -1, args["minute"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: -1, args["label"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    ?: """{"success":false,"error":"OS Intent controller unavailable"}"""
+                "create_calendar_event" -> systemIntentController?.createCalendarEvent(args["title"]?.jsonPrimitive?.contentOrNull.orEmpty(), args["begin_millis"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L, args["end_millis"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L)
+                    ?: """{"success":false,"error":"OS Intent controller unavailable"}"""
+                "publish_mqtt_message" -> {
+                    val request = MqttPublishRequest(
+                        host = args["host"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        port = args["port"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 1883,
+                        topic = args["topic"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        payload = args["payload"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        username = args["username"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        password = args["password"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        qos = args["qos"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0,
+                        useTls = args["use_tls"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false,
+                        timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 5_000
+                    )
+                    mqttIoTBridge?.publish(request)?.toJson()
+                        ?: """{"success":false,"error":"MQTT bridge unavailable"}"""
+                }
                 else -> {
                     success = false
                     """{"error":"Unknown sovereign tool: $name"}"""
@@ -476,8 +536,14 @@ class SovereignToolRegistry(
         }
 
         val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
-        val argsStr = if (name == "input_ui_text") """{"text":"[REDACTED]","label":"${args["label"]?.jsonPrimitive?.contentOrNull.orEmpty()}"}""" else args.toString()
-        if (name in setOf("read_screen_ui", "click_ui_element", "input_ui_text", "scroll_screen", "global_nav_action", "open_app") &&
+        val argsStr = when (name) {
+            "input_ui_text" -> """{"text":"[REDACTED]","label":"${args["label"]?.jsonPrimitive?.contentOrNull.orEmpty()}"}"""
+            "send_sms" -> """{"phone_number":"[REDACTED]","message":"[REDACTED]"}"""
+            "publish_mqtt_message" -> """{"host":"${args["host"]?.jsonPrimitive?.contentOrNull.orEmpty()}","topic":"${args["topic"]?.jsonPrimitive?.contentOrNull.orEmpty()}","payload":"[REDACTED]","username":"[REDACTED]","password":"[REDACTED]"}"""
+            else -> args.toString()
+        }
+        if (name in setOf("read_screen_ui", "click_ui_element", "input_ui_text", "scroll_screen", "global_nav_action", "open_app",
+                "dial_phone", "send_sms", "open_navigation", "set_alarm", "create_calendar_event", "publish_mqtt_message") &&
             (resultString.contains("\"success\":false") || resultString.contains("\"available\":false"))) {
             success = false
         }
@@ -498,6 +564,137 @@ class SovereignToolRegistry(
             success = success,
             durationMs = duration
         )
+    }
+
+
+
+    fun createLiteRtToolSet(
+        offlineOnly: Boolean = true,
+        onToolExecuted: (ToolExecutionEvent) -> Unit = {}
+    ): ToolSet = if (offlineOnly) LiteRtOfflineToolSet(onToolExecuted) else LiteRtSovereignToolSet(onToolExecuted)
+
+    inner class LiteRtOfflineToolSet(
+        private val onToolExecuted: (ToolExecutionEvent) -> Unit
+    ) : ToolSet {
+        @Tool(description = "Read local Android telemetry: battery, RAM, storage, CPU and network state.")
+        fun get_device_telemetry(): String = executeSync("get_device_telemetry", "{}") { handleDeviceTelemetry() }
+
+        @Tool(description = "Get current device-local date and time.")
+        fun get_current_datetime(): String = executeSync("get_current_datetime", "{}") { handleCurrentDatetime() }
+
+        @Tool(description = "Evaluate arithmetic or unit conversion locally.")
+        fun evaluate_math_or_unit(@ToolParam(description = "Arithmetic or conversion expression.") expression: String): String =
+            executeSync("evaluate_math_or_unit", """{"expression":"$expression"}""") { handleMathOrUnit(expression) }
+
+        @Tool(description = "Search local ATHENS audit logs.")
+        fun search_audit_logs(@ToolParam(description = "Keyword or empty for recent entries.") query: String): String =
+            executeSync("search_audit_logs", """{"query":"$query"}""") { handleSearchAuditLogs(query, 6) }
+
+        @Tool(description = "Read current local model and router state.")
+        fun get_model_status(): String = executeSync("get_model_status", "{}") { handleModelStatus() }
+
+        @Tool(description = "Search local Total Recall memory.")
+        fun search_total_recall_memory(@ToolParam(description = "Search keywords.") query: String): String =
+            executeSync("search_total_recall_memory", """{"query":"$query"}""") { handleSearchMemories(query, 6) }
+
+        @Tool(description = "Save a note to local Total Recall memory.")
+        fun save_memory_note(@ToolParam(description = "Short title.") title: String, @ToolParam(description = "Note details.") content: String): String =
+            executeSync("save_memory_note", """{"title":"$title","content":"[REDACTED]"}""") { handleSaveMemory(title, content, "manual") }
+
+        @Tool(description = "Summarize local notification, vision and memory context.")
+        fun summarize_recent_context(@ToolParam(description = "Topic keyword.") topic: String): String =
+            executeSync("summarize_recent_context", """{"topic":"$topic"}""") { handleSummarizeRecentContext(topic, 6) }
+
+        @Tool(description = "List locally stored protocols.")
+        fun list_protocols(): String = executeSync("list_protocols", "{}") { handleListProtocols() }
+
+        @Tool(description = "Run a protocol only when every step is local/offline-safe; network actions are blocked.")
+        fun run_protocol(@ToolParam(description = "Protocol name or ID.") protocol_name: String): String =
+            executeSync("run_protocol", """{"protocol_name":"$protocol_name"}""") { handleRunOfflineProtocol(protocol_name) }
+
+        @Tool(description = "Read active app UI; password fields are excluded.")
+        fun read_screen_ui(): String = executeSync("read_screen_ui", "{}") {
+            automationController?.readActiveScreenTree()?.getOrElse { """{"available":false}""" }
+                ?: """{"available":false,"message":"Enable ATHENS Accessibility Service in Settings."}"""
+        }
+
+        @Tool(description = "Click a visible UI element by label.")
+        fun click_ui_element(@ToolParam(description = "Visible label.") query: String): String =
+            executeSync("click_ui_element", """{"query":"$query"}""") {
+                automationController?.performAction("clickByText", query = query)?.getOrElse { """{"success":false}""" }
+                    ?: """{"available":false}"""
+            }
+
+        @Tool(description = "Enter text into the focused editable field; password fields are excluded.")
+        fun input_ui_text(@ToolParam(description = "Text to enter.") text: String, @ToolParam(description = "Optional field label.") label: String): String =
+            executeSync("input_ui_text", """{"text":"[REDACTED]","label":"$label"}""") {
+                automationController?.performAction("inputText", query = label, text = text)?.getOrElse { """{"success":false}""" }
+                    ?: """{"available":false}"""
+            }
+
+        @Tool(description = "Scroll active app screen.")
+        fun scroll_screen(@ToolParam(description = "forward or backward") direction: String): String =
+            executeSync("scroll_screen", """{"direction":"$direction"}""") {
+                automationController?.performAction(if (direction.equals("backward", true)) "scrollBackward" else "scrollForward")?.getOrElse { """{"success":false}""" }
+                    ?: """{"available":false}"""
+            }
+
+        @Tool(description = "Perform Android global navigation BACK, HOME, RECENTS or NOTIFICATIONS.")
+        fun global_nav_action(@ToolParam(description = "BACK, HOME, RECENTS or NOTIFICATIONS") action: String): String =
+            executeSync("global_nav_action", """{"action":"$action"}""") {
+                automationController?.performAction(action.uppercase())?.getOrElse { """{"success":false}""" }
+                    ?: """{"available":false}"""
+            }
+
+        @Tool(description = "Open an installed Android app by package name or label.")
+        fun open_app(@ToolParam(description = "App package or label.") package_or_name: String): String =
+            executeSync("open_app", """{"package_or_name":"$package_or_name"}""") {
+                automationController?.performAction("openApp", packageName = package_or_name)?.getOrElse { """{"success":false}""" }
+                    ?: """{"available":false}"""
+            }
+
+        @Tool(description = "Open the Android dialer with a phone number.")
+        fun dial_phone(@ToolParam(description = "Phone number.") phone_number: String): String =
+            executeSync("dial_phone", """{"phone_number":"[REDACTED]"}""") {
+                systemIntentController?.dialPhone(phone_number) ?: """{"success":false}"""
+            }
+
+        @Tool(description = "Open SMS composer with recipient and prefilled message.")
+        fun send_sms(@ToolParam(description = "Recipient number.") phone_number: String, @ToolParam(description = "Message body.") message: String): String =
+            executeSync("send_sms", """{"phone_number":"[REDACTED]","message":"[REDACTED]"}""") {
+                systemIntentController?.sendSms(phone_number, message) ?: """{"success":false}"""
+            }
+
+        @Tool(description = "Open navigation app with destination.")
+        fun open_navigation(@ToolParam(description = "Destination place or address.") destination: String): String =
+            executeSync("open_navigation", """{"destination":"$destination"}""") {
+                systemIntentController?.openNavigation(destination) ?: """{"success":false}"""
+            }
+
+        @Tool(description = "Open Android alarm clock to create an alarm.")
+        fun set_alarm(@ToolParam(description = "Hour 0-23.") hour: Int, @ToolParam(description = "Minute 0-59.") minute: Int, @ToolParam(description = "Alarm label.") label: String): String =
+            executeSync("set_alarm", """{"hour":$hour,"minute":$minute,"label":"$label"}""") {
+                systemIntentController?.setAlarm(hour, minute, label) ?: """{"success":false}"""
+            }
+
+        @Tool(description = "Open calendar editor with event title and epoch-millisecond time range.")
+        fun create_calendar_event(@ToolParam(description = "Event title.") title: String, @ToolParam(description = "Start epoch milliseconds.") begin_millis: Long, @ToolParam(description = "End epoch milliseconds.") end_millis: Long): String =
+            executeSync("create_calendar_event", """{"title":"$title","begin_millis":$begin_millis,"end_millis":$end_millis}""") {
+                systemIntentController?.createCalendarEvent(title, begin_millis, end_millis) ?: """{"success":false}"""
+            }
+
+        private fun executeSync(name: String, argsJson: String, block: suspend () -> String): String = runBlocking {
+            val start = SystemClock.elapsedRealtime()
+            val output = runCatching { block() }.getOrElse { """{"success":false,"error":"${it.localizedMessage ?: "Execution error"}"}""" }
+            val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+            val ok = !output.contains("\"success\":false") && !output.contains("\"available\":false")
+            auditLogDao.insertLog(AuditLogEntity(
+                category = "TOOL", actionName = "$name [LiteRT]", inputPayload = argsJson.take(500),
+                outputPayload = output.take(1200), success = ok, durationMs = duration
+            ))
+            onToolExecuted(ToolExecutionEvent(name, argsJson, output, ok, duration))
+            output
+        }
     }
 
     fun createLiteRtToolSet(onToolExecuted: (ToolExecutionEvent) -> Unit = {}): ToolSet {
@@ -916,6 +1113,26 @@ class SovereignToolRegistry(
         }.toString()
     }
 
+    private suspend fun handleRunOfflineProtocol(nameOrId: String): String {
+        val engine = protocolEngine ?: return """{"success":false,"error":"Protocol Engine not initialized"}"""
+        return engine.executeOfflineProtocolByNameOrId(nameOrId).fold(
+            onSuccess = { report ->
+                buildJsonObject {
+                    put("success", report.success)
+                    put("protocol", report.protocolName)
+                    put("spokenSummary", report.spokenSummary)
+                    put("steps", report.stepResults.size)
+                }.toString()
+            },
+            onFailure = { error ->
+                buildJsonObject {
+                    put("success", false)
+                    put("error", error.localizedMessage ?: "Offline protocol failed")
+                }.toString()
+            }
+        )
+    }
+
     private suspend fun handleRunProtocol(nameOrId: String): String {
         val engine = protocolEngine ?: return """{"error":"ProtocolEngine not initialized"}"""
         return engine.executeProtocolByNameOrId(nameOrId).fold(
@@ -1045,6 +1262,13 @@ class SovereignToolRegistry(
 
     companion object {
         const val YOUTUBE_MUSIC_PACKAGE = YouTubeMusicLauncher.YOUTUBE_MUSIC_PACKAGE
+        internal val OFFLINE_TOOL_NAMES = setOf(
+                "get_device_telemetry", "get_current_datetime", "evaluate_math_or_unit", "search_audit_logs",
+                "get_model_status", "search_total_recall_memory", "save_memory_note", "summarize_recent_context",
+                "list_protocols", "run_protocol", "read_screen_ui", "click_ui_element", "input_ui_text",
+                "scroll_screen", "global_nav_action", "open_app", "dial_phone", "send_sms",
+                "open_navigation", "set_alarm", "create_calendar_event"
+            )
     }
 
     private fun convertUnits(value: Double, from: String, to: String): Double? {
