@@ -98,7 +98,9 @@ class AthensAmbientService : Service() {
         voiceCortex.setServiceRunning(true)
         serviceScope.launch {
             ProactiveAlertBus.alerts.collectLatest { alert ->
-                val settings = (application as AthensApplication).container.preferences.currentSettings()
+                val settings = runCatching {
+                    (application as AthensApplication).container.preferences.currentSettings()
+                }.getOrNull() ?: return@collectLatest
                 if (settings.proactiveAlertsEnabled) {
                     proactiveAlertText.value = alert.message
                     if (alert.speak && settings.voiceAutoSpeak) voiceCortex.speakAnnouncement(alert.message)
