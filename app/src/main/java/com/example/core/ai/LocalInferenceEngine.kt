@@ -75,11 +75,7 @@ class LocalInferenceEngine(
             _state.value = _state.value.copy(isInitializing = true)
             var lastFailure: Throwable? = null
             val requestedBackend = backendName.uppercase()
-            val candidates = when (requestedBackend) {
-                "CPU" -> listOf("CPU")
-                "GPU", "AUTO" -> listOf("GPU", "CPU")
-                else -> listOf("GPU", "CPU")
-            }
+            val candidates = backendCandidates(requestedBackend)
             try {
                 runCatching { engine?.close() }
                 engine = null
@@ -223,6 +219,11 @@ class LocalInferenceEngine(
     }.flowOn(Dispatchers.IO)
 
     companion object {
+        internal fun backendCandidates(preferred: String): List<String> = when (preferred.uppercase()) {
+            "CPU" -> listOf("CPU")
+            "AUTO", "GPU" -> listOf("GPU", "CPU")
+            else -> listOf("GPU", "CPU")
+        }
         const val LOCAL_TOP_K = 20
         const val LOCAL_TOP_P = 0.90
         const val LOCAL_TEMPERATURE = 0.45
