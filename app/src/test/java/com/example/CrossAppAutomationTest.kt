@@ -45,7 +45,7 @@ class CrossAppAutomationTest {
             val controller = CrossAppAutomationController(context, db.auditLogDao())
             val screenResult = controller.readActiveScreenTree().getOrThrow()
             assertTrue(screenResult.contains("\"available\":false"))
-            assertTrue(screenResult.contains("Accessibility Service"))
+            assertTrue(screenResult.contains("Enable ATHENS Accessibility Service in Android Accessibility settings first."))
 
             val registry = SovereignToolRegistry(
                 telemetryCollector = DeviceTelemetryCollector(context),
