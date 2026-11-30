@@ -127,7 +127,12 @@ class TotalRecallMemoryManager(
         val finalTitle = cleanTitle.ifBlank { cleanContent.take(48) }
         val finalContent = cleanContent.ifBlank { finalTitle }
         val hash = NotificationFilter.computeContentHash(sourceType, finalTitle, finalContent)
-        val duplicate = memoryDao.findRecentDuplicate(hash, now - DEDUP_WINDOW_MS)
+        val dedupWindow = when (sourceType.uppercase(Locale.US)) {
+            "CALENDAR" -> 24L * 60L * 60L * 1000L
+            "LOCATION", "NETWORK" -> 6L * 60L * 60L * 1000L
+            else -> DEDUP_WINDOW_MS
+        }
+        val duplicate = memoryDao.findRecentDuplicate(hash, now - dedupWindow)
         if (duplicate != null) {
             return MemoryIngestResult.Skipped("Duplicate memory entry")
         }
