@@ -1119,6 +1119,26 @@ class SovereignToolRegistry(
         }.toString()
     }
 
+    private suspend fun handleRunOfflineProtocol(nameOrId: String): String {
+        val engine = protocolEngine ?: return """{"success":false,"error":"Protocol Engine not initialized"}"""
+        return engine.executeOfflineProtocolByNameOrId(nameOrId).fold(
+            onSuccess = { report ->
+                buildJsonObject {
+                    put("success", report.success)
+                    put("protocol", report.protocolName)
+                    put("spokenSummary", report.spokenSummary)
+                    put("steps", report.stepResults.size)
+                }.toString()
+            },
+            onFailure = { error ->
+                buildJsonObject {
+                    put("success", false)
+                    put("error", error.localizedMessage ?: "Offline protocol failed")
+                }.toString()
+            }
+        )
+    }
+
     private suspend fun handleRunProtocol(nameOrId: String): String {
         val engine = protocolEngine ?: return """{"error":"ProtocolEngine not initialized"}"""
         return engine.executeProtocolByNameOrId(nameOrId).fold(
