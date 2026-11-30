@@ -660,10 +660,12 @@ class ExampleRobolectricTest {
             assertTrue(createdEvent.success)
             assertTrue(createdEvent.resultJson.contains("\"created\":true"))
 
-            val runEvent = registry.executeCloudTool(
-                "run_protocol",
-                buildJsonObject { put("protocol_name", "ATHENS, เริ่มโปรโตคอล Evening Studio") }
-            )
+            val runEvent = withTimeout(25_000) {
+                registry.executeCloudTool(
+                    "run_protocol",
+                    buildJsonObject { put("protocol_name", "ATHENS, เริ่มโปรโตคอล Evening Studio") }
+                )
+            }
             assertTrue(runEvent.success)
             assertTrue(runEvent.resultJson.contains("\"spokenViaTts\":true"))
             assertTrue(runEvent.resultJson.contains("HTTP 200"))
@@ -683,7 +685,9 @@ class ExampleRobolectricTest {
             assertTrue(bridgeLogs.any { it.actionName == "http_webhook" && it.success })
             assertTrue(bridgeLogs.any { it.actionName == "ssh_execute" && !it.success })
         } finally {
-            server.stop(0)
+            runCatching { server.stop(0) }
+            serverExecutor.shutdownNow()
+            serverExecutor.awaitTermination(2, TimeUnit.SECONDS)
         }
     }
 
