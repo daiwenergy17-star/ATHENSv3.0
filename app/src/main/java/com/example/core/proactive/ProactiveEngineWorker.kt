@@ -19,12 +19,13 @@ class ProactiveEngineWorker(
             ?: return Result.retry()
         if (!settings.proactiveAlertsEnabled) return Result.success()
 
-        val battery = applicationContext.registerReceiver(null, IntentFilterCompat.batteryChanged())
-        val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val batteryIntent = applicationContext.registerReceiver(null, IntentFilterCompat.batteryChanged())
+            ?: return Result.retry()
+        val level = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
         if (level >= 0 && scale > 0) {
             val percent = (level * 100 / scale).coerceIn(0, 100)
-            val status = battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            val status = batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
             val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
             if (percent < 20 && !charging) {
                 ProactiveAlertBus.publish("battery-low", "แบตเตอรี่เหลือ $percent% ควรเชื่อมต่อที่ชาร์จ", 45L * 60L * 1000L)
