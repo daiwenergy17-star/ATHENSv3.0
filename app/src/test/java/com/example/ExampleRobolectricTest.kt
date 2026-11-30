@@ -26,10 +26,12 @@ import com.example.data.local.AuditLogEntity
 import com.example.data.local.SovereignPreferences
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import java.net.ServerSocket
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.buildJsonObject
@@ -573,7 +575,7 @@ class ExampleRobolectricTest {
     }
 
     @Test(timeout = 30_000)
-    fun `protocol engine executes parallel macro with loopback webhook, safe ssh handling, and tts summary`() = runTest {
+    fun `protocol engine executes parallel macro with loopback webhook, safe ssh handling, and tts summary`() = runBlocking(Dispatchers.Default) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val telemetry = DeviceTelemetryCollector(context)
         val prefs = SovereignPreferences(context)
