@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.CalendarContract
+import android.os.SystemClock
 import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
 import kotlinx.serialization.json.buildJsonObject
@@ -38,6 +39,7 @@ class SystemIntentController(
         }
 
     private suspend fun launchAudited(action: String, safeInput: String, buildIntent: () -> Intent): String {
+        val start = SystemClock.elapsedRealtime()
         val result = runCatching {
             val intent = buildIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
@@ -60,7 +62,7 @@ class SystemIntentController(
                 inputPayload = safeInput.take(300),
                 outputPayload = result.take(900),
                 success = result.contains("\"success\":true"),
-                durationMs = 1L
+                durationMs = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
             )
         )
         return result
