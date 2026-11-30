@@ -292,57 +292,60 @@ class ExampleRobolectricTest {
         if (dbFile.exists()) dbFile.delete()
 
         val legacySqlite = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
-        legacySqlite.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS `chat_messages` (
-                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                `role` TEXT NOT NULL,
-                `content` TEXT NOT NULL,
-                `engineSource` TEXT NOT NULL,
-                `toolCallsJson` TEXT NOT NULL,
-                `latencyMs` INTEGER NOT NULL,
-                `timestamp` INTEGER NOT NULL
+        try {
+            legacySqlite.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `chat_messages` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `role` TEXT NOT NULL,
+                    `content` TEXT NOT NULL,
+                    `engineSource` TEXT NOT NULL,
+                    `toolCallsJson` TEXT NOT NULL,
+                    `latencyMs` INTEGER NOT NULL,
+                    `timestamp` INTEGER NOT NULL
+                )
+                """.trimIndent()
             )
-            """.trimIndent()
-        )
-        legacySqlite.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS `local_models` (
-                `id` TEXT NOT NULL PRIMARY KEY,
-                `name` TEXT NOT NULL,
-                `description` TEXT NOT NULL,
-                `downloadUrl` TEXT NOT NULL,
-                `filePath` TEXT NOT NULL,
-                `fileSizeBytes` INTEGER NOT NULL,
-                `expectedSha256` TEXT NOT NULL,
-                `actualSha256` TEXT NOT NULL,
-                `backend` TEXT NOT NULL,
-                `status` TEXT NOT NULL,
-                `isActive` INTEGER NOT NULL,
-                `errorMessage` TEXT NOT NULL,
-                `updatedAt` INTEGER NOT NULL
+            legacySqlite.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `local_models` (
+                    `id` TEXT NOT NULL PRIMARY KEY,
+                    `name` TEXT NOT NULL,
+                    `description` TEXT NOT NULL,
+                    `downloadUrl` TEXT NOT NULL,
+                    `filePath` TEXT NOT NULL,
+                    `fileSizeBytes` INTEGER NOT NULL,
+                    `expectedSha256` TEXT NOT NULL,
+                    `actualSha256` TEXT NOT NULL,
+                    `backend` TEXT NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `isActive` INTEGER NOT NULL,
+                    `errorMessage` TEXT NOT NULL,
+                    `updatedAt` INTEGER NOT NULL
+                )
+                """.trimIndent()
             )
-            """.trimIndent()
-        )
-        legacySqlite.execSQL(
-            """
-            CREATE TABLE IF NOT EXISTS `audit_logs` (
-                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
-                `category` TEXT NOT NULL,
-                `actionName` TEXT NOT NULL,
-                `inputPayload` TEXT NOT NULL,
-                `outputPayload` TEXT NOT NULL,
-                `success` INTEGER NOT NULL,
-                `durationMs` INTEGER NOT NULL,
-                `timestamp` INTEGER NOT NULL
+            legacySqlite.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `audit_logs` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `category` TEXT NOT NULL,
+                    `actionName` TEXT NOT NULL,
+                    `inputPayload` TEXT NOT NULL,
+                    `outputPayload` TEXT NOT NULL,
+                    `success` INTEGER NOT NULL,
+                    `durationMs` INTEGER NOT NULL,
+                    `timestamp` INTEGER NOT NULL
+                )
+                """.trimIndent()
             )
-            """.trimIndent()
-        )
-        legacySqlite.execSQL(
-            "INSERT INTO `chat_messages` (`role`, `content`, `engineSource`, `toolCallsJson`, `latencyMs`, `timestamp`) VALUES ('user', 'Legacy greeting', 'SYSTEM', '', 0, 1700000000000)"
-        )
-        legacySqlite.version = 1
-        legacySqlite.close()
+            legacySqlite.execSQL(
+                "INSERT INTO `chat_messages` (`role`, `content`, `engineSource`, `toolCallsJson`, `latencyMs`, `timestamp`) VALUES ('user', 'Legacy greeting', 'SYSTEM', '', 0, 1700000000000)"
+            )
+            legacySqlite.version = 1
+        } finally {
+            legacySqlite.close()
+        }
 
         val migratedDb = Room.databaseBuilder(context, AthensDatabase::class.java, dbName)
             .addMigrations(AthensDatabase.MIGRATION_1_2, AthensDatabase.MIGRATION_2_3)
