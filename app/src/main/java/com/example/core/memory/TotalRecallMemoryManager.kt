@@ -306,16 +306,17 @@ class TotalRecallMemoryManager(
             if (combined.size < 6) combined[it.id] = it
         }
 
-        val baseContext = formatCrossContextBlock(
-            entries = combined.values.toList(),
-            activeVisualSummary = activeVisualSummary,
-            pendingVisualSource = pendingVisualSource,
-            maxChars = maxChars
-        )
         val graphContext = if (knowledgeGraphDao != null && userPrompt.isNotBlank()) {
             runCatching { queryKnowledgeGraph(userPrompt, 5) }.getOrDefault("")
         } else ""
         val graphBlock = graphContext.take(420).takeIf { it.isNotBlank() }?.let { "[KNOWLEDGE GRAPH]\n$it" }
+        val baseBudget = (maxChars - (graphBlock?.length ?: 0) - if (graphBlock != null) 1 else 0).coerceAtLeast(0)
+        val baseContext = formatCrossContextBlock(
+            entries = combined.values.toList(),
+            activeVisualSummary = activeVisualSummary,
+            pendingVisualSource = pendingVisualSource,
+            maxChars = baseBudget
+        )
         return listOfNotNull(baseContext.takeIf { it.isNotBlank() }, graphBlock)
             .joinToString("\n")
             .take(maxChars.coerceAtLeast(0))
