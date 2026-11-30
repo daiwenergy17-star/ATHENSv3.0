@@ -193,7 +193,7 @@ class CrossAppAutomationController(
         return runCatching { block() }.onSuccess { output ->
             runCatching { auditLogDao.insertLog(AuditLogEntity(
                 category = "AUTOMATION", actionName = action, inputPayload = safeInput.take(300),
-                outputPayload = output.take(1200),
+                outputPayload = if (action == "read_screen_ui") "Screen tree captured; screen contents intentionally omitted from audit log." else output.take(1200),
                 success = !output.contains("\"success\":false") && !output.contains("\"available\":false"),
                 durationMs = (android.os.SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
             )) }
