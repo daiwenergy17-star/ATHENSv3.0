@@ -11,6 +11,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+internal fun isSafeUiNode(isPassword: Boolean): Boolean = !isPassword
+
 @Serializable
 data class UiTreeNode(
     val text: String = "",
@@ -47,7 +49,7 @@ class CrossAppAutomationController(
                 fun visit(node: AccessibilityNodeInfo, depth: Int): UiTreeNode? {
                     if (count >= nodeLimit || depth > depthLimit) { truncated = true; return null }
                     count++
-                    if (node.isPassword) return null
+                    if (!isSafeUiNode(node.isPassword)) return null
                     val children = ArrayList<UiTreeNode>()
                     if (depth < depthLimit) {
                         for (i in 0 until node.childCount) {
@@ -85,10 +87,16 @@ class CrossAppAutomationController(
                     require(query.isNotBlank()) { "Target text is required" }
                     val root = service.rootInActiveWindow ?: return@audited """{"success":false,"message":"No active window"}"""
                     val success = try {
-                        val node = findNode(root) { !it.isPassword &&
+                        val node = findNode(root) { isSafeUiNode(it.isPassword) &&
                             (it.text?.toString()?.contains(query, true) == true ||
-                             it.contentDescription?.toString()?.contains(query, true) == true) && it.isClickable }
-                        node?.let { try { it.performAction(AccessibilityNodeInfo.ACTION_CLICK) } finally { runCatching { it.recycle() } } } ?: false
+                             it.contentDescription?.toString()?.contains(query, true) == true) }
+                        node?.let {
+                            try {
+                                val parent = if (it.isClickable) null else it.parent
+                                try { (if (it.isClickable) it else parent)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true }
+                                finally { if (parent != null) runCatching { parent.recycle() } }
+                            } finally { runCatching { it.recycle() } }
+                        } ?: false
                     } finally { runCatching { root.recycle() } }
                     """{"success":$success,"action":"clickByText"}"""
                 }
@@ -165,7 +173,7 @@ class CrossAppAutomationController(
             }
             for (i in 0 until node.childCount) {
                 val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
-                if (child.isPassword) runCatching { child.recycle() } else queue.add(child)
+                if (!isSafeUiNode(child.isPassword)) runCatching { child.recycle() } else queue.add(child)
             }
             runCatching { node.recycle() }
         }
