@@ -12,6 +12,7 @@ import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.tool
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -72,38 +73,55 @@ class LocalInferenceEngine(
             }
 
             _state.value = _state.value.copy(isInitializing = true)
-            var candidateEngine: Engine? = null
+            _state.value = _state.value.copy(isInitializing = true)
+            var lastFailure: Throwable? = null
+            val requestedBackend = backendName.uppercase()
+            val candidates = when (requestedBackend) {
+                "CPU" -> listOf("CPU")
+                "GPU", "AUTO" -> listOf("GPU", "CPU")
+                else -> listOf("GPU", "CPU")
+            }
             try {
                 runCatching { engine?.close() }
                 engine = null
-
-                val backend = if (backendName.equals("GPU", ignoreCase = true)) {
-                    Backend.GPU()
-                } else {
-                    Backend.CPU()
+                for (candidateBackend in candidates) {
+                    var candidateEngine: Engine? = null
+                    try {
+                        val backend = if (candidateBackend == "GPU") Backend.GPU() else Backend.CPU()
+                        candidateEngine = Engine(
+                            EngineConfig(modelPath = file.absolutePath, backend = backend)
+                        )
+                        candidateEngine.initialize()
+                        engine = candidateEngine
+                        val didFallback = candidateBackend != requestedBackend && requestedBackend != "CPU"
+                        _state.value = LocalEngineState(
+                            isLoaded = true,
+                            activeModelId = modelId,
+                            activeModelName = modelName,
+                            backend = if (didFallback) "CPU (GPU fallback)" else candidateBackend,
+                            isInitializing = false
+                        )
+                        return@withContext Result.success(
+                            if (didFallback) "GPU/OpenCL unavailable; model loaded on CPU automatically. " + guard.message
+                            else guard.message
+                        )
+                    } catch (e: CancellationException) {
+                        runCatching { candidateEngine?.close() }
+                        throw e
+                    } catch (t: Throwable) {
+                        runCatching { candidateEngine?.close() }
+                        lastFailure = t
+                        if (candidateBackend == "CPU") throw t
+                        Log.w(TAG, "LiteRT-LM $candidateBackend backend unavailable; trying CPU fallback", t)
+                    }
                 }
-                val config = EngineConfig(
-                    modelPath = file.absolutePath,
-                    backend = backend
-                )
-                candidateEngine = Engine(config)
-                candidateEngine.initialize()
-                engine = candidateEngine
-                _state.value = LocalEngineState(
-                    isLoaded = true,
-                    activeModelId = modelId,
-                    activeModelName = modelName,
-                    backend = backendName.uppercase(),
-                    isInitializing = false
-                )
-                Result.success(guard.message)
+                throw lastFailure ?: IllegalStateException("No LiteRT-LM backend available")
             } catch (e: CancellationException) {
-                runCatching { candidateEngine?.close() }
+                engine = null
                 _state.value = LocalEngineState()
                 throw e
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to initialize LiteRT-LM engine", t)
-                runCatching { candidateEngine?.close() }
                 engine = null
                 _state.value = LocalEngineState()
                 Result.failure(
@@ -162,14 +180,15 @@ class LocalInferenceEngine(
         val job = launch(Dispatchers.IO) {
             try {
                 val toolSet = runCatching {
-                    toolRegistry.createLiteRtToolSet { event ->
+                    toolRegistry.createLiteRtToolSet(offlineOnly = true) { event ->
                         toolsExecuted.add(event)
                         trySend(LocalStreamEvent.ToolInvoked(event))
                     }
                 }.getOrNull()
 
                 val conversationConfig = ConversationConfig(
-                    systemInstruction = Contents.of(AthensPersona.buildSystemInstruction(witLevel, memoryContext)),
+                    systemInstruction = Contents.of(AthensPersona.buildLocalSystemInstruction(memoryContext)),
+                    samplerConfig = SamplerConfig(topK = 20, topP = 0.90, temperature = 0.45),
                     tools = if (automaticToolCalling && toolSet != null) listOf(tool(toolSet)) else emptyList(),
                     automaticToolCalling = automaticToolCalling && toolSet != null
                 )
