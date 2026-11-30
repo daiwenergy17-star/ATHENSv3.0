@@ -36,6 +36,9 @@ class ProactiveEngineWorker(
         if (ingestor.hasCalendarPermission()) {
             ingestor.ingestCalendarContext()
         }
+        if (ingestor.hasLocationPermission()) {
+            ingestor.latestLocationSummary()
+        }
         return Result.success()
     }
 }
