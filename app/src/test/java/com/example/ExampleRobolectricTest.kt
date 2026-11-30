@@ -672,10 +672,12 @@ class ExampleRobolectricTest {
             assertTrue(spokenCollector.isNotEmpty())
 
             // Verify safe SSH failure handling when unconfigured / unreachable without crashing
-            val sshEvent = registry.executeCloudTool(
-                "execute_ssh_command",
-                buildJsonObject { put("command", "uname -a") }
-            )
+            val sshEvent = withTimeout(5_000) {
+                registry.executeCloudTool(
+                    "execute_ssh_command",
+                    buildJsonObject { put("command", "uname -a") }
+                )
+            }
             assertTrue(sshEvent.success)
             assertTrue(sshEvent.resultJson.contains("\"success\":false"))
 
