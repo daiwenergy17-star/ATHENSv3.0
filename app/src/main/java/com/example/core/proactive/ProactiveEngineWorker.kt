@@ -3,6 +3,8 @@ package com.example.core.proactive
 import android.content.Context
 import android.content.Intent
 import android.os.BatteryManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.AthensApplication
@@ -39,6 +41,18 @@ class ProactiveEngineWorker(
         if (ingestor.hasLocationPermission()) {
             ingestor.latestLocationSummary()
         }
+        val connectivity = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val activeNetwork = connectivity.activeNetwork
+        val capabilities = activeNetwork?.let { connectivity.getNetworkCapabilities(it) }
+        val online = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        app.container.totalRecallMemoryManager.saveManualOrSystemMemory(
+            title = "Network connectivity",
+            content = if (online) "Network appears online" else "Network appears offline",
+            sourceType = "NETWORK",
+            sourceAppLabel = "Android Connectivity",
+            tags = "network,status",
+            importance = 1
+        )
         return Result.success()
     }
 }
