@@ -28,6 +28,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.After
@@ -592,17 +595,21 @@ class ExampleRobolectricTest {
 
         db.protocolDao().insertIfAbsent(AthensDatabase.defaultProtocols)
 
-        // Spin up real ephemeral JDK loopback HTTP server to verify HttpWebhookBridge end-to-end
+        // Use a daemon executor and a bounded loopback server for this integration test.
         val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        val serverExecutor = Executors.newSingleThreadExecutor { task ->
+            Thread(task, "athens-test-http").apply { isDaemon = true }
+        }
+        server.executor = serverExecutor
         server.createContext("/iot/light") { exchange ->
             val payload = """{"status":"ok","light":"on"}""".toByteArray()
             exchange.sendResponseHeaders(200, payload.size.toLong())
             exchange.responseBody.use { it.write(payload) }
         }
-        server.start()
-        val webhookUrl = "http://127.0.0.1:${server.address.port}/iot/light"
 
         try {
+            server.start()
+            val webhookUrl = "http://127.0.0.1:${server.address.port}/iot/light"
             val registry = SovereignToolRegistry(
                 telemetryCollector = telemetry,
                 auditLogDao = db.auditLogDao(),
