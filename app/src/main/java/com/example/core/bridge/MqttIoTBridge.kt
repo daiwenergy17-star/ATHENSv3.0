@@ -4,6 +4,7 @@ import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.put
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -40,14 +41,15 @@ data class MqttPublishResult(
 
 class MqttIoTBridge(private val auditLogDao: AuditLogDao) {
     suspend fun publish(request: MqttPublishRequest): MqttPublishResult = withContext(Dispatchers.IO) {
-        validate(request)
         var outcome = MqttPublishResult(success = false)
         val elapsed = measureTimeMillis {
-            outcome = runCatching { publishBlocking(request) }
-                .fold(
-                    onSuccess = { MqttPublishResult(true) },
-                    onFailure = { MqttPublishResult(false, it.localizedMessage ?: "MQTT publish failed") }
-                )
+            outcome = runCatching {
+                validate(request)
+                publishBlocking(request)
+            }.fold(
+                onSuccess = { MqttPublishResult(true) },
+                onFailure = { MqttPublishResult(false, it.localizedMessage ?: "MQTT publish failed") }
+            )
         }
         outcome = outcome.copy(durationMs = elapsed)
         auditLogDao.insertLog(
@@ -68,37 +70,41 @@ class MqttIoTBridge(private val auditLogDao: AuditLogDao) {
     private fun publishBlocking(request: MqttPublishRequest) {
         val timeout = request.timeoutMs
         val rawSocket = Socket()
-        rawSocket.connect(InetSocketAddress(request.host, request.port), timeout)
-        rawSocket.soTimeout = timeout
-        val socket: Socket = if (request.useTls) {
-            val tls = (SSLSocketFactory.getDefault() as SSLSocketFactory)
-                .createSocket(rawSocket, request.host, request.port, true) as SSLSocket
-            tls.soTimeout = timeout
-            tls.sslParameters = tls.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
-            tls.startHandshake()
-            tls
-        } else rawSocket
+        rawSocket.use { raw ->
+            raw.connect(InetSocketAddress(request.host, request.port), timeout)
+            raw.soTimeout = timeout
+            val socket: Socket = if (request.useTls) {
+                val tls = (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                    .createSocket(raw, request.host, request.port, true) as SSLSocket
+                tls.soTimeout = timeout
+                tls.sslParameters = tls.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
+                tls.startHandshake()
+                tls
+            } else raw
 
-        socket.use { connected ->
-            val input = connected.getInputStream()
-            val output = connected.getOutputStream()
-            output.write(MqttPacketCodec.encodeConnect(
-                clientId = "ATHENS-" + java.util.UUID.randomUUID(),
-                username = request.username.takeIf { it.isNotBlank() },
-                password = request.password.takeIf { it.isNotEmpty() }
-            ))
-            output.flush()
-            val connack = MqttPacketCodec.readConnack(input)
-            check(connack == 0) { "MQTT broker rejected CONNECT (return code $connack)" }
+            socket.use { connected ->
+                val input = connected.getInputStream()
+                val output = connected.getOutputStream()
+                output.write(MqttPacketCodec.encodeConnect(
+                    clientId = "ATHENS-" + java.util.UUID.randomUUID(),
+                    username = request.username.takeIf { it.isNotBlank() },
+                    password = request.password.takeIf { it.isNotEmpty() }
+                ))
+                output.flush()
+                val connack = MqttPacketCodec.readConnack(input)
+                check(connack == 0) { "MQTT broker rejected CONNECT (return code $connack)" }
 
-            output.write(MqttPacketCodec.encodePublish(request.topic, request.payload, request.qos))
-            output.flush()
-            if (request.qos == 1) {
-                val ack = MqttPacketCodec.readPacket(input)
-                check(ack.first == 0x40 && ack.second.size == 2) { "Invalid MQTT PUBACK packet" }
+                output.write(MqttPacketCodec.encodePublish(request.topic, request.payload, request.qos))
+                output.flush()
+                if (request.qos == 1) {
+                    val ack = MqttPacketCodec.readPacket(input)
+                    check(ack.first == 0x40 && ack.second.size == 2 &&
+                        (ack.second[0].toInt() and 0xFF) == 0 && (ack.second[1].toInt() and 0xFF) == 1
+                    ) { "Invalid MQTT PUBACK packet" }
+                }
+                output.write(byteArrayOf(0xE0.toByte(), 0x00))
+                output.flush()
             }
-            output.write(byteArrayOf(0xE0.toByte(), 0x00))
-            output.flush()
         }
     }
 
@@ -127,6 +133,7 @@ class MqttIoTBridge(private val auditLogDao: AuditLogDao) {
 }
 
 internal object MqttPacketCodec {
+    private const val MAX_ACK_PACKET_BYTES = 1_048_576
     fun encodeConnect(clientId: String, username: String? = null, password: String? = null): ByteArray {
         validateUtf8Field(clientId, "clientId")
         username?.let { validateUtf8Field(it, "username") }
@@ -194,6 +201,7 @@ internal object MqttPacketCodec {
             multiplier *= 128
             count++
             require(count <= 4) { "Malformed MQTT remaining length" }
+            require(remaining <= MAX_ACK_PACKET_BYTES) { "MQTT control packet exceeds safe limit" }
         } while ((digit and 0x80) != 0)
         val body = ByteArray(remaining)
         var offset = 0
