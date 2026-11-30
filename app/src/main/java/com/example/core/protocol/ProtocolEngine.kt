@@ -395,7 +395,7 @@ class ProtocolEngine(
                                 password = step.mqttPassword,
                                 qos = step.mqttQos,
                                 useTls = step.mqttUseTls,
-                                timeoutMs = step.timeoutMs.toInt().coerceIn(500, 30_000)
+                                timeoutMs = step.timeoutMs.coerceIn(500L, 30_000L).toInt()
                             )
                         )
                         ProtocolStepResult(step.type, label, result.success, if (result.success) "MQTT publish succeeded" else result.errorMessage, result.toJson(), result.durationMs)
