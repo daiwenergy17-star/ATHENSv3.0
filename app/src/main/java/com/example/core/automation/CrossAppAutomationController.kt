@@ -183,6 +183,10 @@ class CrossAppAutomationController(
         var visited = 0
         while (queue.isNotEmpty() && visited++ < 100) {
             val node = queue.removeFirst()
+            if (!isSafeUiNode(node.isPassword)) {
+                runCatching { node.recycle() }
+                continue
+            }
             if (runCatching { predicate(node) }.getOrDefault(false)) {
                 queue.forEach { runCatching { it.recycle() } }
                 return node
