@@ -79,8 +79,8 @@ class CalendarContextIngestor(
             val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
             val providers = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
             val location = providers.mapNotNull { provider ->
-                try { manager.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
-            }.maxByOrNull(Location::getTime) ?: return "ยังไม่มีพิกัดล่าสุดในอุปกรณ์"
+                runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+            }.maxByOrNull { it.time } ?: return "ยังไม่มีพิกัดล่าสุดในอุปกรณ์"
             val summary = "พิกัดล่าสุดโดยประมาณ: lat=${"%.5f".format(location.latitude)}, lon=${"%.5f".format(location.longitude)}, ageMs=${(System.currentTimeMillis() - location.time).coerceAtLeast(0L)}"
             memoryManager.saveManualOrSystemMemory(
                 title = "Last known location",
