@@ -85,7 +85,7 @@ class Phase1Phase4CloseoutTest {
         val intent = SystemIntentFactory.openNavigation("Central World Bangkok")
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertEquals("google.navigation", intent.data?.scheme)
-        assertEquals("Central World Bangkok", intent.data?.getQueryParameter("q"))
+        assertEquals("google.navigation:q=Central%20World%20Bangkok", intent.dataString)
     }
 
     @Test
