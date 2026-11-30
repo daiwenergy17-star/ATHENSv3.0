@@ -7,6 +7,9 @@ import com.example.data.local.AuditLogEntity
 import com.example.data.local.ContextLinkEntity
 import com.example.data.local.MemoryDao
 import com.example.data.local.MemoryEntryEntity
+import com.example.data.local.KnowledgeGraphDao
+import com.example.data.local.KnowledgeEntity
+import com.example.data.local.KnowledgeEdgeEntity
 import kotlinx.coroutines.flow.Flow
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -197,6 +200,73 @@ class TotalRecallMemoryManager(
         return results.values.take(safeLimit)
     }
 
+
+    suspend fun upsertKnowledgeRelation(
+        subject: String,
+        relation: String,
+        target: String,
+        weight: Float = 1.0f,
+        validAt: Long = System.currentTimeMillis()
+    ): String {
+        val dao = knowledgeGraphDao ?: return "Knowledge Graph ยังไม่พร้อมใช้งาน"
+        val cleanSubject = subject.trim().take(120)
+        val cleanTarget = target.trim().take(120)
+        val cleanRelation = relation.trim().take(80)
+        if (cleanSubject.isBlank() || cleanTarget.isBlank() || cleanRelation.isBlank()) {
+            return "ต้องระบุ subject, relation และ target ให้ครบ"
+        }
+        val from = knowledgeEntity(cleanSubject)
+        val to = knowledgeEntity(cleanTarget)
+        dao.upsertEntity(from)
+        dao.upsertEntity(to)
+        dao.upsertEdge(
+            KnowledgeEdgeEntity(
+                fromEntityId = from.id,
+                toEntityId = to.id,
+                relationType = cleanRelation,
+                weight = weight.coerceIn(0f, 1f),
+                validAt = validAt
+            )
+        )
+        return "บันทึกความสัมพันธ์แล้ว: ${from.name} —${cleanRelation}→ ${to.name}"
+    }
+
+    suspend fun queryKnowledgeGraph(query: String, limit: Int = 8): String {
+        val dao = knowledgeGraphDao ?: return "Knowledge Graph ยังไม่พร้อมใช้งาน"
+        val clean = query.trim().take(120)
+        val entities = dao.searchEntities(clean, limit.coerceIn(1, 20))
+        if (entities.isEmpty()) return "ไม่พบ Entity ที่ตรงกับคำค้นใน Knowledge Graph"
+        return entities.joinToString("\\n") { entity ->
+            val relations = dao.getRelations(entity.id, 6)
+            val related = dao.getRelatedEntities(entity.id, 6).associateBy { it.id }
+            val edges = relations.mapNotNull { edge ->
+                val otherId = if (edge.fromEntityId == entity.id) edge.toEntityId else edge.fromEntityId
+                related[otherId]?.let { other ->
+                    "${edge.relationType} → ${other.name} (weight=${"%.2f".format(Locale.US, edge.weight)})"
+                }
+            }
+            "${entity.name} [${entity.entityType}]" + if (edges.isEmpty()) "" else ": " + edges.joinToString("; ")
+        }.take(2400)
+    }
+
+    private fun knowledgeEntity(name: String): KnowledgeEntity {
+        val normalized = name.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+        val id = NotificationFilter.computeContentHash("KG", normalized, "").take(40)
+        val type = when {
+            normalized.startsWith("person:") -> "PERSON"
+            normalized.startsWith("place:") -> "PLACE"
+            normalized.startsWith("project:") -> "PROJECT"
+            normalized.startsWith("event:") -> "EVENT"
+            else -> "CONCEPT"
+        }
+        return KnowledgeEntity(
+            id = id,
+            name = name.trim().take(120),
+            normalizedName = normalized,
+            entityType = type
+        )
+    }
+
     suspend fun buildCompactContextBlock(userPrompt: String, maxChars: Int = 680): String {
         return buildCrossContextBlock(
             userPrompt = userPrompt,
@@ -228,6 +298,8 @@ class TotalRecallMemoryManager(
             pendingVisualSource = pendingVisualSource,
             maxChars = maxChars
         )
+        return listOf(baseContext, graphContext.take(420).takeIf { it.isNotBlank() }?.let { "[KNOWLEDGE GRAPH]\\n$it" })
+            .filterNotNull().filter { it.isNotBlank() }.joinToString("\\n").take(maxChars)
     }
 
     suspend fun summarizeRecentContext(topic: String, limit: Int = 8): List<CrossContextDigestItem> {
