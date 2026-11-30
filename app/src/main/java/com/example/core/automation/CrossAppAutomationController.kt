@@ -163,18 +163,57 @@ class CrossAppAutomationController(
 
     private fun openApp(packageOrLabel: String): String {
         require(packageOrLabel.isNotBlank()) { "App package/name is required" }
-        val pm = context.packageManager
-        val pkg = if (packageOrLabel.contains('.')) packageOrLabel else {
-            @Suppress("DEPRECATION")
-            pm.getInstalledApplications(0).firstOrNull {
-                pm.getApplicationLabel(it).toString().equals(packageOrLabel, true)
-            }?.packageName
+        val requested = packageOrLabel.trim()
+        val normalized = requested.lowercase(java.util.Locale.ROOT)
+
+        // Android Settings is a system activity and should not depend on launcher visibility.
+        if (normalized in setOf("ตั้งค่า", "การตั้งค่า", "settings", "setting")) {
+            context.startActivity(
+                Intent(android.provider.Settings.ACTION_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            return """{"success":true,"packageName":"com.android.settings","shortcut":"ACTION_SETTINGS"}"""
+        }
+
+        val aliases = mapOf(
+            "youtube" to setOf("com.google.android.youtube"),
+            "ยูทูบ" to setOf("com.google.android.youtube"),
+            "ยูทูป" to setOf("com.google.android.youtube"),
+            "line" to setOf("jp.naver.line.android"),
+            "ไลน์" to setOf("jp.naver.line.android"),
+            "chrome" to setOf("com.android.chrome"),
+            "google chrome" to setOf("com.android.chrome"),
+            "โครม" to setOf("com.android.chrome"),
+            "tiktok" to setOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill"),
+            "ติ๊กต็อก" to setOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill"),
+            "camera" to setOf("com.oplus.camera", "com.coloros.camera", "com.android.camera", "com.google.android.GoogleCamera"),
+            "กล้อง" to setOf("com.oplus.camera", "com.coloros.camera", "com.android.camera", "com.google.android.GoogleCamera"),
+            "clock" to setOf("com.oplus.alarmclock", "com.coloros.alarmclock", "com.android.deskclock", "com.google.android.deskclock"),
+            "นาฬิกา" to setOf("com.oplus.alarmclock", "com.coloros.alarmclock", "com.android.deskclock", "com.google.android.deskclock")
+        )
+        val aliasPackages = aliases[normalized].orEmpty()
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val launchables = runCatching { context.packageManager.queryIntentActivities(launcherIntent, 0) }
+            .getOrDefault(emptyList())
+
+        val match = launchables.firstOrNull { resolveInfo ->
+            val activity = resolveInfo.activityInfo ?: return@firstOrNull false
+            val pkg = activity.packageName
+            val label = runCatching { resolveInfo.loadLabel(context.packageManager).toString() }
+                .getOrDefault("")
+            pkg.equals(requested, ignoreCase = true) ||
+                label.equals(requested, ignoreCase = true) ||
+                pkg in aliasPackages
         } ?: return """{"success":false,"message":"App not found"}"""
-        val launch = pm.getLaunchIntentForPackage(pkg)
+
+        val activity = match.activityInfo
             ?: return """{"success":false,"message":"No launcher activity found"}"""
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val launch = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .setClassName(activity.packageName, activity.name)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(launch)
-        return """{"success":true,"packageName":"$pkg"}"""
+        return """{"success":true,"packageName":"${activity.packageName}"}"""
     }
 
     private fun findNode(root: AccessibilityNodeInfo, predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
