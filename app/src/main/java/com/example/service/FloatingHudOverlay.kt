@@ -419,6 +419,7 @@ class FloatingHudOverlay(
 private fun FloatingHudRoot(
     state: VoiceCortexState,
     sensoryState: SensoryCortexSnapshot,
+    proactiveAlert: String?,
     onTapOrb: () -> Unit,
     onToggleMicOrBargeIn: () -> Unit,
     onStopVoice: () -> Unit,
@@ -437,7 +438,25 @@ private fun FloatingHudRoot(
         VoicePhase.IDLE -> HolographicCyan
     }
 
-    AnimatedContent(
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!proactiveAlert.isNullOrBlank()) {
+            Surface(
+                color = DeepNavySurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, SovereignAmber.copy(alpha = 0.65f)),
+                modifier = Modifier.widthIn(max = 300.dp)
+            ) {
+                Text(
+                    text = proactiveAlert,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                )
+            }
+        }
+        AnimatedContent(
         targetState = state.isHudExpanded,
         label = "hud_expand"
     ) { expanded ->
@@ -461,6 +480,7 @@ private fun FloatingHudRoot(
                 onLaunchCameraX = onLaunchCameraX,
                 onCaptureScreen = onCaptureScreen
             )
+        }
         }
     }
 }
