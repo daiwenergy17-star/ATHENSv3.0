@@ -33,7 +33,7 @@ data class SovereignSettings(
     val routingPolicy: RoutingPolicy = RoutingPolicy.AUTO,
     val geminiModelId: String = DEFAULT_GEMINI_MODEL,
     val customGeminiApiKey: String = "",
-    val preferredBackend: String = "CPU",
+    val preferredBackend: String = "AUTO",
     val sovereignOverrideEnabled: Boolean = true,
     val automaticToolCalling: Boolean = true,
     val witLevel: BritishWitLevel = BritishWitLevel.DRY_SARCASM,
@@ -100,7 +100,7 @@ class SovereignPreferences(private val context: Context) {
             } ?: RoutingPolicy.AUTO,
             geminiModelId = SovereignSettings.DEFAULT_GEMINI_MODEL,
             customGeminiApiKey = prefs[Keys.CUSTOM_GEMINI_KEY] ?: "",
-            preferredBackend = prefs[Keys.PREFERRED_BACKEND] ?: "CPU",
+            preferredBackend = prefs[Keys.PREFERRED_BACKEND] ?: "AUTO",
             sovereignOverrideEnabled = prefs[Keys.SOVEREIGN_OVERRIDE] ?: true,
             automaticToolCalling = prefs[Keys.AUTOMATIC_TOOL_CALLING] ?: true,
             witLevel = prefs[Keys.WIT_LEVEL]?.let { raw ->
@@ -137,7 +137,7 @@ class SovereignPreferences(private val context: Context) {
     }
 
     suspend fun setPreferredBackend(backend: String) {
-        context.sovereignDataStore.edit { it[Keys.PREFERRED_BACKEND] = backend }
+        context.sovereignDataStore.edit { it[Keys.PREFERRED_BACKEND] = backend.uppercase().takeIf { value -> value in setOf("AUTO", "CPU", "GPU") } ?: "AUTO" }
     }
 
     suspend fun setWitLevel(level: BritishWitLevel) {
