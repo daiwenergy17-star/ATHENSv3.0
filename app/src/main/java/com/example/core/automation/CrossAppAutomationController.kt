@@ -97,6 +97,7 @@ class CrossAppAutomationController(
         val safeInput = if (action == "inputText") "action=inputText,text=[REDACTED]" else
             "action=" + action + ",query=" + query.take(80) + ",package=" + packageName.take(120)
         return audited("cross_app_$action", safeInput) {
+            if (action == "openApp") return@audited openApp(packageName.ifBlank { query })
             val service = AthensAccessibilityService.current() ?: return@audited unavailableMessage()
             when (action) {
                 "clickByText" -> {
@@ -155,7 +156,6 @@ class CrossAppAutomationController(
                     }
                     """{"success":${service.performGlobalAction(global)},"action":"$action"}"""
                 }
-                "openApp" -> openApp(packageName.ifBlank { query })
                 else -> error("Unsupported automation action: $action")
             }
         }
