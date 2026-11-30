@@ -107,7 +107,7 @@ fun ModelsScreen(
     onToggleAmbientService: () -> Unit,
     onToggleFloatingHud: () -> Unit,
     onToggleVoiceAutoSpeak: (Boolean) -> Unit,
-    onToggleHandsFreeBargeIn: (Boolean) -> Unit,\n    onToggleProactiveAlerts: (Boolean) -> Unit = {},
+    onToggleHandsFreeBargeIn: (Boolean) -> Unit,\n    onToggleProactiveAlerts: (Boolean) -> Unit = {},\n    onRequestContextPermissions: () -> Unit = {},
     onSelectVoiceLanguage: (String) -> Unit,
     onSelectGeminiModel: (String) -> Unit,
     onSaveApiKey: (String) -> Unit,
