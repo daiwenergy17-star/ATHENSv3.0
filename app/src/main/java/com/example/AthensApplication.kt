@@ -28,7 +28,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 
 class AthensServiceContainer(application: Application) {
-    val database: AthensDatabase by lazy { AthensDatabase.build(application) }
+    private val databaseDelegate = lazy { AthensDatabase.build(application) }
+    val database: AthensDatabase by databaseDelegate
     val preferences: SovereignPreferences by lazy { SovereignPreferences(application) }
     val telemetryCollector: DeviceTelemetryCollector by lazy { DeviceTelemetryCollector(application) }
     val resourceGuard: ResourceGuard by lazy { ResourceGuard(telemetryCollector) }
@@ -171,7 +172,7 @@ class AthensServiceContainer(application: Application) {
         )
     }
     internal fun closeForTests() {
-        if (this::database.isInitialized) {
+        if (databaseDelegate.isInitialized()) {
             database.close()
         }
     }
