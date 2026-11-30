@@ -66,7 +66,7 @@ class ExampleRobolectricTest {
     fun tearDown() {
         try {
             val app = ApplicationProvider.getApplicationContext<Context>() as? AthensApplication
-            if (app != null) runBlocking { app.shutdownForTests() }
+            if (app != null) runBlocking { withTimeout(5_000) { app.shutdownForTests() } }
         } finally {
             if (::db.isInitialized) db.close()
         }
