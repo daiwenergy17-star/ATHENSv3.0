@@ -568,6 +568,8 @@ fun ModelsScreen(
                     onToggleFloatingHud = onToggleFloatingHud,
                     onToggleVoiceAutoSpeak = onToggleVoiceAutoSpeak,
                     onToggleHandsFreeBargeIn = onToggleHandsFreeBargeIn,
+                    onToggleProactiveAlerts = onToggleProactiveAlerts,
+                    onRequestContextPermissions = onRequestContextPermissions,
                     onSelectVoiceLanguage = onSelectVoiceLanguage
                 )
             }
@@ -941,6 +943,8 @@ private fun AmbientVoiceControlCard(
     onToggleFloatingHud: () -> Unit,
     onToggleVoiceAutoSpeak: (Boolean) -> Unit,
     onToggleHandsFreeBargeIn: (Boolean) -> Unit,
+    onToggleProactiveAlerts: (Boolean) -> Unit = {},
+    onRequestContextPermissions: () -> Unit = {},
     onSelectVoiceLanguage: (String) -> Unit
 ) {
     HolographicCard(
