@@ -371,8 +371,11 @@ class ExampleRobolectricTest {
             val found = mgr.searchMemories("FTS5", limit = 5)
             assertEquals(1, found.size)
         } finally {
-            migratedDb.close()
-            dbFile.delete()
+            try {
+                migratedDb.close()
+            } finally {
+                dbFile.delete()
+            }
         }
     }
 
@@ -555,8 +558,11 @@ class ExampleRobolectricTest {
             assertEquals(3, protocols.size)
             assertTrue(protocols.any { it.id == "morning_briefing" })
         } finally {
-            migratedDb.close()
-            dbFile.delete()
+            try {
+                migratedDb.close()
+            } finally {
+                dbFile.delete()
+            }
         }
     }
 
@@ -600,14 +606,13 @@ class ExampleRobolectricTest {
         val serverExecutor = Executors.newSingleThreadExecutor { task ->
             Thread(task, "athens-test-http").apply { isDaemon = true }
         }
-        server.executor = serverExecutor
-        server.createContext("/iot/light") { exchange ->
-            val payload = """{"status":"ok","light":"on"}""".toByteArray()
-            exchange.sendResponseHeaders(200, payload.size.toLong())
-            exchange.responseBody.use { it.write(payload) }
-        }
-
         try {
+            server.executor = serverExecutor
+            server.createContext("/iot/light") { exchange ->
+                val payload = """{"status":"ok","light":"on"}""".toByteArray()
+                exchange.sendResponseHeaders(200, payload.size.toLong())
+                exchange.responseBody.use { it.write(payload) }
+            }
             server.start()
             val webhookUrl = "http://127.0.0.1:${server.address.port}/iot/light"
             val registry = SovereignToolRegistry(
