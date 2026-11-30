@@ -22,7 +22,9 @@ import com.example.data.local.SovereignPreferences
 import com.example.data.repository.AthensRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 
 class AthensServiceContainer(application: Application) {
@@ -168,6 +170,11 @@ class AthensServiceContainer(application: Application) {
             auditLogDao = database.auditLogDao()
         )
     }
+    internal fun closeForTests() {
+        if (this::database.isInitialized) {
+            database.close()
+        }
+    }
 }
 
 class AthensApplication : Application() {
@@ -181,6 +188,13 @@ class AthensApplication : Application() {
         container = AthensServiceContainer(this)
         appScope.launch {
             container.repository.initializeDefaults()
+        }
+    }
+
+    internal suspend fun shutdownForTests() {
+        appScope.coroutineContext[Job]?.cancelAndJoin()
+        if (::container.isInitialized) {
+            container.closeForTests()
         }
     }
 
