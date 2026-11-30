@@ -179,9 +179,11 @@ class FloatingHudOverlay(
                 AthensTheme {
                     val voiceState by voiceStateFlow.collectAsStateWithLifecycle()
                     val sensoryState by sensoryStateFlow.collectAsStateWithLifecycle()
+                    val proactiveAlert by proactiveAlertFlow.collectAsStateWithLifecycle()
                     FloatingHudRoot(
                         state = voiceState,
                         sensoryState = sensoryState,
+                        proactiveAlert = proactiveAlert,
                         onTapOrb = {
                             onSetExpanded(true)
                         },
