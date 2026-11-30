@@ -189,6 +189,10 @@ class AthensViewModel(
         viewModelScope.launch { repository.setVoiceLanguageTag(tag) }
     }
 
+    fun setProactiveAlertsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setProactiveAlertsEnabled(enabled) }
+    }
+
     fun toggleVoiceInput() {
         voiceCortexCoordinator.toggleVoiceInput()
     }
