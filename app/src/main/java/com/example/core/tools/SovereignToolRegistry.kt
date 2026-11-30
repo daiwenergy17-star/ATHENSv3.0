@@ -566,6 +566,143 @@ class SovereignToolRegistry(
         )
     }
 
+    internal val offlineToolNames = setOf(
+        "get_device_telemetry", "get_current_datetime", "evaluate_math_or_unit", "search_audit_logs",
+        "get_model_status", "search_total_recall_memory", "save_memory_note", "summarize_recent_context",
+        "list_protocols", "run_protocol", "read_screen_ui", "click_ui_element", "input_ui_text",
+        "scroll_screen", "global_nav_action", "open_app", "dial_phone", "send_sms",
+        "open_navigation", "set_alarm", "create_calendar_event"
+    )
+
+    fun createLiteRtToolSet(
+        offlineOnly: Boolean = true,
+        onToolExecuted: (ToolExecutionEvent) -> Unit = {}
+    ): ToolSet = if (offlineOnly) LiteRtOfflineToolSet(onToolExecuted) else LiteRtSovereignToolSet(onToolExecuted)
+
+    inner class LiteRtOfflineToolSet(
+        private val onToolExecuted: (ToolExecutionEvent) -> Unit
+    ) : ToolSet {
+        @Tool(description = "Read local Android telemetry: battery, RAM, storage, CPU and network state.")
+        fun get_device_telemetry(): String = executeSync("get_device_telemetry", "{}") { handleDeviceTelemetry() }
+
+        @Tool(description = "Get current device-local date and time.")
+        fun get_current_datetime(): String = executeSync("get_current_datetime", "{}") { handleCurrentDatetime() }
+
+        @Tool(description = "Evaluate arithmetic or unit conversion locally.")
+        fun evaluate_math_or_unit(@ToolParam(description = "Arithmetic or conversion expression.") expression: String): String =
+            executeSync("evaluate_math_or_unit", """{"expression":"$expression"}""") { handleMathOrUnit(expression) }
+
+        @Tool(description = "Search local ATHENS audit logs.")
+        fun search_audit_logs(@ToolParam(description = "Keyword or empty for recent entries.") query: String): String =
+            executeSync("search_audit_logs", """{"query":"$query"}""") { handleSearchAuditLogs(query, 6) }
+
+        @Tool(description = "Read current local model and router state.")
+        fun get_model_status(): String = executeSync("get_model_status", "{}") { handleModelStatus() }
+
+        @Tool(description = "Search local Total Recall memory.")
+        fun search_total_recall_memory(@ToolParam(description = "Search keywords.") query: String): String =
+            executeSync("search_total_recall_memory", """{"query":"$query"}""") { handleSearchMemories(query, 6) }
+
+        @Tool(description = "Save a note to local Total Recall memory.")
+        fun save_memory_note(@ToolParam(description = "Short title.") title: String, @ToolParam(description = "Note details.") content: String): String =
+            executeSync("save_memory_note", """{"title":"$title","content":"[REDACTED]"}""") { handleSaveMemory(title, content, "manual") }
+
+        @Tool(description = "Summarize local notification, vision and memory context.")
+        fun summarize_recent_context(@ToolParam(description = "Topic keyword.") topic: String): String =
+            executeSync("summarize_recent_context", """{"topic":"$topic"}""") { handleSummarizeRecentContext(topic, 6) }
+
+        @Tool(description = "List locally stored protocols.")
+        fun list_protocols(): String = executeSync("list_protocols", "{}") { handleListProtocols() }
+
+        @Tool(description = "Run a protocol only when every step is local/offline-safe; network actions are blocked.")
+        fun run_protocol(@ToolParam(description = "Protocol name or ID.") protocol_name: String): String =
+            executeSync("run_protocol", """{"protocol_name":"$protocol_name"}""") { handleRunOfflineProtocol(protocol_name) }
+
+        @Tool(description = "Read active app UI; password fields are excluded.")
+        fun read_screen_ui(): String = executeSync("read_screen_ui", "{}") {
+            automationController?.readActiveScreenTree()?.getOrElse { """{"available":false}""" }
+                ?: """{"available":false,"message":"Enable ATHENS Accessibility Service in Settings."}"""
+        }
+
+        @Tool(description = "Click a visible UI element by label.")
+        fun click_ui_element(@ToolParam(description = "Visible label.") query: String): String =
+            executeSync("click_ui_element", """{"query":"$query"}""") {
+                automationController?.performAction("clickByText", query = query)?.getOrElse { """{"success":false}""" }
+                    ?: """{"available":false}"""
+            }
+
+        @Tool(description = "Enter text into the focused editable field; password fields are excluded.")
+        fun input_ui_text(@ToolParam(description = "Text to enter.") text: String, @ToolParam(description = "Optional field label.") label: String): String =
+            executeSync("input_ui_text", """{"text":"[REDACTED]","label":"$label"}""") {
+                automationController?.performAction("inputText", query = label, text = text)?.getOrElse { """{"success":false}""" }
+                    ?: """{"available":false}"""
+            }
+
+        @Tool(description = "Scroll active app screen.")
+        fun scroll_screen(@ToolParam(description = "forward or backward") direction: String): String =
+            executeSync("scroll_screen", """{"direction":"$direction"}""") {
+                automationController?.performAction(if (direction.equals("backward", true)) "scrollBackward" else "scrollForward")?.getOrElse { """{"success":false}""" }
+                    ?: """{"available":false}"""
+            }
+
+        @Tool(description = "Perform Android global navigation BACK, HOME, RECENTS or NOTIFICATIONS.")
+        fun global_nav_action(@ToolParam(description = "BACK, HOME, RECENTS or NOTIFICATIONS") action: String): String =
+            executeSync("global_nav_action", """{"action":"$action"}""") {
+                automationController?.performAction(action.uppercase())?.getOrElse { """{"success":false}""" }
+                    ?: """{"available":false}"""
+            }
+
+        @Tool(description = "Open an installed Android app by package name or label.")
+        fun open_app(@ToolParam(description = "App package or label.") package_or_name: String): String =
+            executeSync("open_app", """{"package_or_name":"$package_or_name"}""") {
+                automationController?.performAction("openApp", packageName = package_or_name)?.getOrElse { """{"success":false}""" }
+                    ?: """{"available":false}"""
+            }
+
+        @Tool(description = "Open the Android dialer with a phone number.")
+        fun dial_phone(@ToolParam(description = "Phone number.") phone_number: String): String =
+            executeSync("dial_phone", """{"phone_number":"[REDACTED]"}""") {
+                systemIntentController?.dialPhone(phone_number) ?: """{"success":false}"""
+            }
+
+        @Tool(description = "Open SMS composer with recipient and prefilled message.")
+        fun send_sms(@ToolParam(description = "Recipient number.") phone_number: String, @ToolParam(description = "Message body.") message: String): String =
+            executeSync("send_sms", """{"phone_number":"[REDACTED]","message":"[REDACTED]"}""") {
+                systemIntentController?.sendSms(phone_number, message) ?: """{"success":false}"""
+            }
+
+        @Tool(description = "Open navigation app with destination.")
+        fun open_navigation(@ToolParam(description = "Destination place or address.") destination: String): String =
+            executeSync("open_navigation", """{"destination":"$destination"}""") {
+                systemIntentController?.openNavigation(destination) ?: """{"success":false}"""
+            }
+
+        @Tool(description = "Open Android alarm clock to create an alarm.")
+        fun set_alarm(@ToolParam(description = "Hour 0-23.") hour: Int, @ToolParam(description = "Minute 0-59.") minute: Int, @ToolParam(description = "Alarm label.") label: String): String =
+            executeSync("set_alarm", """{"hour":$hour,"minute":$minute,"label":"$label"}""") {
+                systemIntentController?.setAlarm(hour, minute, label) ?: """{"success":false}"""
+            }
+
+        @Tool(description = "Open calendar editor with event title and epoch-millisecond time range.")
+        fun create_calendar_event(@ToolParam(description = "Event title.") title: String, @ToolParam(description = "Start epoch milliseconds.") begin_millis: Long, @ToolParam(description = "End epoch milliseconds.") end_millis: Long): String =
+            executeSync("create_calendar_event", """{"title":"$title","begin_millis":$begin_millis,"end_millis":$end_millis}""") {
+                systemIntentController?.createCalendarEvent(title, begin_millis, end_millis) ?: """{"success":false}"""
+            }
+
+        private fun executeSync(name: String, argsJson: String, block: suspend () -> String): String = runBlocking {
+            val start = SystemClock.elapsedRealtime()
+            val output = runCatching { block() }.getOrElse { """{"success":false,"error":"${it.localizedMessage ?: "Execution error"}"}""" }
+            val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+            val ok = !output.contains("\\"success\\":false") && !output.contains("\\"available\\":false")
+            auditLogDao.insertLog(AuditLogEntity(
+                category = "TOOL", actionName = "$name [LiteRT]", inputPayload = argsJson.take(500),
+                outputPayload = output.take(1200), success = ok, durationMs = duration
+            ))
+            onToolExecuted(ToolExecutionEvent(name, argsJson, output, ok, duration))
+            output
+        }
+    }
+
     fun createLiteRtToolSet(onToolExecuted: (ToolExecutionEvent) -> Unit = {}): ToolSet {
         return LiteRtSovereignToolSet(onToolExecuted)
     }
