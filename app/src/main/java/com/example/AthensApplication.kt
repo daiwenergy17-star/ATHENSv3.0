@@ -223,9 +223,11 @@ class AthensApplication : Application() {
         super.onCreate()
         container = AthensServiceContainer(this)
         val proactiveWork = PeriodicWorkRequestBuilder<ProactiveEngineWorker>(15, TimeUnit.MINUTES).build()
-        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
-            "athens-proactive-engine", ExistingPeriodicWorkPolicy.KEEP, proactiveWork
-        )
+        runCatching {
+            WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+                "athens-proactive-engine", ExistingPeriodicWorkPolicy.KEEP, proactiveWork
+            )
+        }
         appScope.launch {
             container.repository.initializeDefaults()
         }
