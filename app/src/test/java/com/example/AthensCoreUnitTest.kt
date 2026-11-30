@@ -183,7 +183,7 @@ class AthensCoreUnitTest {
         assertEquals("2.71 GB", com.example.core.ai.AmmsModelManager.formatBytes(qwenApproxBytes))
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `protocol engine matches natural thai and english protocol commands and round-trips steps`() {
         val protocols = listOf(
             com.example.data.local.ProtocolEntity(
@@ -211,7 +211,7 @@ class AthensCoreUnitTest {
         assertEquals(com.example.core.protocol.ProtocolActionType.TELEMETRY, decoded[0].type)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun `http webhook bridge resolves relative paths and parses json headers safely`() {
         assertEquals(
             "http://192.168.1.10:8123/api/services/light/turn_on",
