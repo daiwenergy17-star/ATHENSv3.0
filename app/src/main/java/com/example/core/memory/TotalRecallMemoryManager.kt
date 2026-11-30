@@ -29,7 +29,8 @@ data class CrossContextDigestItem(
 class TotalRecallMemoryManager(
     private val memoryDao: MemoryDao,
     private val auditLogDao: AuditLogDao,
-    private val selfPackageName: String
+    private val selfPackageName: String,
+    private val knowledgeGraphDao: KnowledgeGraphDao? = null
 ) {
     val recentMemoriesFlow: Flow<List<MemoryEntryEntity>> = memoryDao.observeRecentMemories(60)
     val memoryCountFlow: Flow<Int> = memoryDao.observeMemoryCount()
