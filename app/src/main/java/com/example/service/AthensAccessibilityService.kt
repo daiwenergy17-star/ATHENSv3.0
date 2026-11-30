@@ -30,8 +30,10 @@ class AthensAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
     private fun clearInstance() {
-        if (instance === this) instance = null
-        mutableState.value = AthensAccessibilityState()
+        if (instance === this) {
+            instance = null
+            mutableState.value = AthensAccessibilityState()
+        }
     }
     companion object {
         @Volatile private var instance: AthensAccessibilityService? = null
