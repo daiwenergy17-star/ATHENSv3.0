@@ -312,7 +312,7 @@ class TotalRecallMemoryManager(
             pendingVisualSource = pendingVisualSource,
             maxChars = maxChars
         )
-        val graphContext = if (userPrompt.isNotBlank()) {
+        val graphContext = if (knowledgeGraphDao != null && userPrompt.isNotBlank()) {
             runCatching { queryKnowledgeGraph(userPrompt, 5) }.getOrDefault("")
         } else ""
         val graphBlock = graphContext.take(420).takeIf { it.isNotBlank() }?.let { "[KNOWLEDGE GRAPH]\n$it" }
