@@ -117,3 +117,36 @@ data class ProtocolEntity(
     val lastResultSummary: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )
+
+
+@Entity(
+    tableName = "knowledge_entities",
+    indices = [Index(value = ["normalizedName"], unique = true), Index(value = ["entityType"])]
+)
+data class KnowledgeEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val normalizedName: String,
+    val entityType: String,
+    val description: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "knowledge_edges",
+    foreignKeys = [
+        ForeignKey(entity = KnowledgeEntity::class, parentColumns = ["id"], childColumns = ["fromEntityId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = KnowledgeEntity::class, parentColumns = ["id"], childColumns = ["toEntityId"], onDelete = ForeignKey.CASCADE)
+    ],
+    indices = [Index(value = ["fromEntityId"]), Index(value = ["toEntityId"]), Index(value = ["relationType"])]
+)
+data class KnowledgeEdgeEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val fromEntityId: String,
+    val toEntityId: String,
+    val relationType: String,
+    val weight: Float = 1.0f,
+    val validAt: Long = System.currentTimeMillis(),
+    val createdAt: Long = System.currentTimeMillis()
+)
