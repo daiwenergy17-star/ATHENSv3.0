@@ -43,7 +43,6 @@
     </queries>
 
     <application
-        <uses-native-library android:name="libOpenCL.so" android:required="false" />
         android:name=".AthensApplication"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -55,6 +54,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.ATHENS"
         android:usesCleartextTraffic="true">
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
