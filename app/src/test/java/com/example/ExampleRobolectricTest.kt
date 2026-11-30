@@ -573,7 +573,7 @@ class ExampleRobolectricTest {
     }
 
     @Test(timeout = 30_000)
-    fun `protocol engine executes parallel macro with live loopback webhook, safe ssh handling, and tts summary`() = runTest {
+    fun `protocol engine executes parallel macro with loopback webhook, safe ssh handling, and tts summary`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val telemetry = DeviceTelemetryCollector(context)
         val prefs = SovereignPreferences(context)
@@ -640,7 +640,7 @@ class ExampleRobolectricTest {
             assertTrue(decls.contains("http_webhook_request"))
             assertTrue(decls.contains("execute_ssh_command"))
 
-            // Create and execute a custom macro combining Telemetry + HTTP Webhook + YouTube Music + TTS
+            // Create and execute a custom macro combining Telemetry + HTTP Webhook + TTS; avoid launching external UI from Robolectric.
             val stepsJson = com.example.core.protocol.ProtocolJsonCodec.encodeSteps(
                 listOf(
                     com.example.core.protocol.ProtocolStep(type = com.example.core.protocol.ProtocolActionType.TELEMETRY),
@@ -651,11 +651,6 @@ class ExampleRobolectricTest {
                         bodyJson = """{"power":true}""",
                         timeoutMs = 5_000
                     ),
-                    com.example.core.protocol.ProtocolStep(
-                        type = com.example.core.protocol.ProtocolActionType.YOUTUBE_MUSIC,
-                        queryOrTopic = "Jazz Lounge",
-                        isPlaylist = false
-                    ),
                     com.example.core.protocol.ProtocolStep(type = com.example.core.protocol.ProtocolActionType.SPEAK_SUMMARY)
                 )
             )
@@ -663,7 +658,7 @@ class ExampleRobolectricTest {
                 "create_protocol",
                 buildJsonObject {
                     put("name", "Evening Studio")
-                    put("description", "Telemetry + IoT light + Jazz + TTS")
+                    put("description", "Telemetry + IoT light + TTS")
                     put("steps_json", stepsJson)
                     put("run_concurrently", true)
                     put("speak_summary", true)
