@@ -617,9 +617,15 @@ class ExampleRobolectricTest {
         try {
             server.executor = serverExecutor
             server.createContext("/iot/light") { exchange ->
-                val payload = """{"status":"ok","light":"on"}""".toByteArray()
-                exchange.sendResponseHeaders(200, payload.size.toLong())
-                exchange.responseBody.use { it.write(payload) }
+                try {
+                    val payload = """{"status":"ok","light":"on"}""".toByteArray()
+                    exchange.responseHeaders.add("Connection", "close")
+                    // Explicit Content-Length; use closes the response output stream.
+                    exchange.sendResponseHeaders(200, payload.size.toLong())
+                    exchange.responseBody.use { it.write(payload) }
+                } finally {
+                    exchange.close()
+                }
             }
             server.start()
             val webhookUrl = "http://127.0.0.1:${server.address.port}/iot/light"
