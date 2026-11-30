@@ -500,6 +500,31 @@ class SovereignToolRegistry(
                 }
                 "open_app" -> automationController?.performAction("openApp", packageName = args["package_or_name"]?.jsonPrimitive?.contentOrNull.orEmpty())?.getOrElse { """{"success":false,"error":"${it.localizedMessage ?: "Automation failed"}"}""" }
                     ?: """{"available":false,"message":"Cross-App Automation is not initialized"}"""
+                "dial_phone" -> systemIntentController?.dialPhone(args["phone_number"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    ?: """{"success":false,"error":"OS Intent controller unavailable"}"""
+                "send_sms" -> systemIntentController?.sendSms(args["phone_number"]?.jsonPrimitive?.contentOrNull.orEmpty(), args["message"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    ?: """{"success":false,"error":"OS Intent controller unavailable"}"""
+                "open_navigation" -> systemIntentController?.openNavigation(args["destination"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    ?: """{"success":false,"error":"OS Intent controller unavailable"}"""
+                "set_alarm" -> systemIntentController?.setAlarm(args["hour"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: -1, args["minute"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: -1, args["label"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    ?: """{"success":false,"error":"OS Intent controller unavailable"}"""
+                "create_calendar_event" -> systemIntentController?.createCalendarEvent(args["title"]?.jsonPrimitive?.contentOrNull.orEmpty(), args["begin_millis"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L, args["end_millis"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L)
+                    ?: """{"success":false,"error":"OS Intent controller unavailable"}"""
+                "publish_mqtt_message" -> {
+                    val request = MqttPublishRequest(
+                        host = args["host"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        port = args["port"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 1883,
+                        topic = args["topic"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        payload = args["payload"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        username = args["username"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        password = args["password"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        qos = args["qos"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0,
+                        useTls = args["use_tls"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false,
+                        timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 5_000
+                    )
+                    mqttIoTBridge?.publish(request)?.toJson()
+                        ?: """{"success":false,"error":"MQTT bridge unavailable"}"""
+                }
                 else -> {
                     success = false
                     """{"error":"Unknown sovereign tool: $name"}"""
@@ -511,8 +536,14 @@ class SovereignToolRegistry(
         }
 
         val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
-        val argsStr = if (name == "input_ui_text") """{"text":"[REDACTED]","label":"${args["label"]?.jsonPrimitive?.contentOrNull.orEmpty()}"}""" else args.toString()
-        if (name in setOf("read_screen_ui", "click_ui_element", "input_ui_text", "scroll_screen", "global_nav_action", "open_app") &&
+        val argsStr = when (name) {
+            "input_ui_text" -> """{"text":"[REDACTED]","label":"${args["label"]?.jsonPrimitive?.contentOrNull.orEmpty()}"}"""
+            "send_sms" -> """{"phone_number":"[REDACTED]","message":"[REDACTED]"}"""
+            "publish_mqtt_message" -> """{"host":"${args["host"]?.jsonPrimitive?.contentOrNull.orEmpty()}","topic":"${args["topic"]?.jsonPrimitive?.contentOrNull.orEmpty()}","payload":"[REDACTED]","username":"[REDACTED]","password":"[REDACTED]"}"""
+            else -> args.toString()
+        }
+        if (name in setOf("read_screen_ui", "click_ui_element", "input_ui_text", "scroll_screen", "global_nav_action", "open_app",
+                "dial_phone", "send_sms", "open_navigation", "set_alarm", "create_calendar_event", "publish_mqtt_message") &&
             (resultString.contains("\"success\":false") || resultString.contains("\"available\":false"))) {
             success = false
         }
