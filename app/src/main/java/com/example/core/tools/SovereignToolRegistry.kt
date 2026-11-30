@@ -687,7 +687,7 @@ class SovereignToolRegistry(
             val start = SystemClock.elapsedRealtime()
             val output = runCatching { block() }.getOrElse { """{"success":false,"error":"${it.localizedMessage ?: "Execution error"}"}""" }
             val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
-            val ok = !output.contains("\\"success\\":false") && !output.contains("\\"available\\":false")
+            val ok = !output.contains("\"success\":false") && !output.contains("\"available\":false")
             auditLogDao.insertLog(AuditLogEntity(
                 category = "TOOL", actionName = "$name [LiteRT]", inputPayload = argsJson.take(500),
                 outputPayload = output.take(1200), success = ok, durationMs = duration
