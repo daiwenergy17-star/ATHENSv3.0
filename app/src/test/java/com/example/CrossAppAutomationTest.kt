@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.automation.CrossAppAutomationController
 import com.example.core.automation.isSafeUiNode
+import com.example.core.automation.UiTreeBudget
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.tools.SovereignToolRegistry
 import com.example.data.local.AthensDatabase
@@ -25,6 +26,13 @@ class CrossAppAutomationTest {
     fun `password nodes are excluded from accessibility serialization policy`() {
         assertFalse(isSafeUiNode(isPassword = true))
         assertTrue(isSafeUiNode(isPassword = false))
+        val budget = UiTreeBudget(maxDepth = 2, maxNodes = 3)
+        assertTrue(budget.consume(0))
+        assertTrue(budget.consume(1))
+        assertTrue(budget.consume(2))
+        assertFalse(budget.consume(2))
+        assertTrue(budget.truncated)
+        assertFalse(UiTreeBudget(maxDepth = 1, maxNodes = 20).consume(2))
     }
 
     @Test(timeout = 30_000)
