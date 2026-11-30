@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -48,6 +49,8 @@ class AthensAmbientService : Service() {
     private var observerJob: Job? = null
     private var mediaProjectionFgsRequested = false
     private val proactiveAlertText = MutableStateFlow<String?>(null)
+    private val proactiveSystemReceiver = com.example.core.proactive.ProactiveSystemReceiver()
+    private var proactiveReceiverRegistered = false
 
     override fun onCreate() {
         super.onCreate()
@@ -57,6 +60,16 @@ class AthensAmbientService : Service() {
         screenCaptureController = app.container.screenCaptureController
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         ensureNotificationChannel()
+        val proactiveFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_BATTERY_LOW)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction("android.net.conn.CONNECTIVITY_CHANGE")
+        }
+        runCatching {
+            ContextCompat.registerReceiver(this, proactiveSystemReceiver, proactiveFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            proactiveReceiverRegistered = true
+        }
 
         hudOverlay = FloatingHudOverlay(
             context = this,
@@ -359,6 +372,8 @@ class AthensAmbientService : Service() {
 
     override fun onDestroy() {
         observerJob?.cancel()
+        if (proactiveReceiverRegistered) runCatching { unregisterReceiver(proactiveSystemReceiver) }
+        proactiveReceiverRegistered = false
         mediaProjectionFgsRequested = false
         screenCaptureController.release()
         hudOverlay?.hide()
