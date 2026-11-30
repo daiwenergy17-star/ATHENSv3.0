@@ -301,14 +301,19 @@ class TotalRecallMemoryManager(
             if (combined.size < 6) combined[it.id] = it
         }
 
-        return formatCrossContextBlock(
+        val baseContext = formatCrossContextBlock(
             entries = combined.values.toList(),
             activeVisualSummary = activeVisualSummary,
             pendingVisualSource = pendingVisualSource,
             maxChars = maxChars
         )
-        return listOf(baseContext, graphContext.take(420).takeIf { it.isNotBlank() }?.let { "[KNOWLEDGE GRAPH]\\n$it" })
-            .filterNotNull().filter { it.isNotBlank() }.joinToString("\\n").take(maxChars)
+        val graphContext = if (userPrompt.isNotBlank()) {
+            runCatching { queryKnowledgeGraph(userPrompt, 5) }.getOrDefault("")
+        } else ""
+        val graphBlock = graphContext.take(420).takeIf { it.isNotBlank() }?.let { "[KNOWLEDGE GRAPH]\n$it" }
+        return listOfNotNull(baseContext.takeIf { it.isNotBlank() }, graphBlock)
+            .joinToString("\n")
+            .take(maxChars.coerceAtLeast(0))
     }
 
     suspend fun summarizeRecentContext(topic: String, limit: Int = 8): List<CrossContextDigestItem> {
