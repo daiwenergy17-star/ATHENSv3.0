@@ -433,7 +433,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             onToggleAmbientService = ::toggleAmbientServiceAction,
                             onToggleFloatingHud = ::toggleFloatingHudAction,
                             onToggleVoiceAutoSpeak = viewModel::setVoiceAutoSpeak,
-                            onToggleHandsFreeBargeIn = viewModel::setHandsFreeBargeIn,
+                            onToggleHandsFreeBargeIn = viewModel::setHandsFreeBargeIn,\n                            onToggleProactiveAlerts = viewModel::setProactiveAlertsEnabled,
                             onSelectVoiceLanguage = viewModel::setVoiceLanguageTag,
                             onSelectGeminiModel = viewModel::setGeminiModelId,
                             onSaveApiKey = viewModel::saveCustomGeminiApiKey,
