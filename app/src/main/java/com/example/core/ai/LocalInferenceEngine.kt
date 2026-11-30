@@ -187,7 +187,7 @@ class LocalInferenceEngine(
 
                 val conversationConfig = ConversationConfig(
                     systemInstruction = Contents.of(AthensPersona.buildLocalSystemInstruction(memoryContext)),
-                    samplerConfig = SamplerConfig(topK = 20, topP = 0.90, temperature = 0.45),
+                    samplerConfig = SamplerConfig(topK = LOCAL_TOP_K, topP = LOCAL_TOP_P, temperature = LOCAL_TEMPERATURE),
                     tools = if (automaticToolCalling && toolSet != null) listOf(tool(toolSet)) else emptyList(),
                     automaticToolCalling = automaticToolCalling && toolSet != null
                 )
@@ -223,6 +223,9 @@ class LocalInferenceEngine(
     }.flowOn(Dispatchers.IO)
 
     companion object {
+        const val LOCAL_TOP_K = 20
+        const val LOCAL_TOP_P = 0.90
+        const val LOCAL_TEMPERATURE = 0.45
         private const val TAG = "LocalInferenceEngine"
     }
 }
