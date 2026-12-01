@@ -3,6 +3,11 @@ package com.example.core.tools
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import com.example.core.autonomous.AutonomousTaskPlanner
+import com.example.core.autonomous.AutonomousWorkScheduler
+import com.example.core.autonomous.DynamicScriptSandbox
+import com.example.core.autonomous.SandboxExecutionRequest
+import com.example.core.autonomous.SandboxLanguage
 import com.example.core.bridge.HttpWebhookBridge
 import com.example.core.bridge.MqttIoTBridge
 import com.example.core.bridge.MqttPublishRequest
@@ -27,6 +32,7 @@ import com.google.ai.edge.litertlm.Tool
 import com.google.ai.edge.litertlm.ToolParam
 import com.google.ai.edge.litertlm.ToolSet
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -85,8 +91,38 @@ class SovereignToolRegistry(
     private val termuxSshBridge: TermuxSshBridge? = null,
     private val automationController: CrossAppAutomationController? = null,
     private val systemIntentController: SystemIntentController? = null,
-    private val mqttIoTBridge: MqttIoTBridge? = null
+    private val mqttIoTBridge: MqttIoTBridge? = null,
+    private val dynamicScriptSandbox: DynamicScriptSandbox? = null,
+    private val autonomousTaskPlanner: AutonomousTaskPlanner? = null,
+    private val autonomousWorkScheduler: AutonomousWorkScheduler? = null
 ) {
+    private val effectiveSandbox: DynamicScriptSandbox by lazy {
+        dynamicScriptSandbox ?: DynamicScriptSandbox(
+            telemetryCollector = telemetryCollector,
+            auditLogDao = auditLogDao,
+            memoryManager = memoryManager,
+            protocolEngine = protocolEngine,
+            httpWebhookBridge = httpWebhookBridge,
+            termuxSshBridge = termuxSshBridge,
+            toolExecutor = { toolName, args, offline ->
+                if (offline) executeOfflineTool(toolName, args) else executeCloudTool(toolName, args)
+            }
+        )
+    }
+
+    private val effectivePlanner: AutonomousTaskPlanner by lazy {
+        autonomousTaskPlanner ?: AutonomousTaskPlanner(
+            auditLogDao = auditLogDao,
+            dynamicScriptSandbox = effectiveSandbox,
+            memoryManager = memoryManager,
+            protocolEngine = protocolEngine,
+            httpWebhookBridge = httpWebhookBridge,
+            termuxSshBridge = termuxSshBridge,
+            toolExecutor = { toolName, args, offline ->
+                if (offline) executeOfflineTool(toolName, args) else executeCloudTool(toolName, args)
+            }
+        )
+    }
     fun geminiToolDeclarations(): JsonArray = buildJsonArray {
         add(buildJsonObject {
             putJsonArray("functionDeclarations") {
@@ -409,6 +445,33 @@ class SovereignToolRegistry(
                 add(functionTool("query_knowledge_graph", "Search ATHENS predictive knowledge graph and return related entities and weighted relationships.", listOf(Triple("query", "STRING", "Entity name or topic to search."))))
                 add(functionTool("upsert_knowledge_relation", "Store a relationship between two knowledge entities.", listOf(Triple("subject", "STRING", "Source entity name."), Triple("relation", "STRING", "Relationship label."), Triple("target", "STRING", "Target entity name."), Triple("weight", "NUMBER", "Relationship strength from 0 to 1."))))
                 add(functionTool("publish_mqtt_message", "Publish an MQTT 3.1.1 message over TCP/TLS with QoS 0/1 and bounded timeout.", listOf(Triple("host", "STRING", "Broker host."), Triple("port", "INTEGER", "Broker port."), Triple("topic", "STRING", "MQTT topic."), Triple("payload", "STRING", "Message payload."), Triple("username", "STRING", "Optional username."), Triple("password", "STRING", "Optional password."), Triple("qos", "INTEGER", "QoS 0 or 1."), Triple("use_tls", "BOOLEAN", "Use TLS."), Triple("timeout_ms", "INTEGER", "Timeout 500-30000 ms.")), listOf("host", "topic", "payload")))
+                add(functionTool(
+                    name = "run_autonomous_task",
+                    description = "Plan and autonomously execute a multi-step R&D or system workflow across tools, protocols, sandbox scripts, and bridges with transient retries and timeout guards (immediately or queued in background WorkManager).",
+                    properties = listOf(
+                        Triple("goal", "STRING", "High-level R&D or operational goal in Thai or English."),
+                        Triple("steps_json", "STRING", "Optional JSON array of AutonomousPlanStep objects to override auto-decomposition."),
+                        Triple("run_in_background", "BOOLEAN", "True to enqueue asynchronously via WorkManager; false to run immediately and return report."),
+                        Triple("timeout_ms", "INTEGER", "Optional overall timeout in milliseconds (1000-180000).")
+                    ),
+                    required = listOf("goal")
+                ))
+                add(functionTool(
+                    name = "execute_sandbox_script",
+                    description = "Execute a dynamic ATHENS_SCRIPT, COMMAND_PIPELINE, or TERMUX_SSH script/command inside a strictly bounded timeout sandbox with AuditLog telemetry.",
+                    properties = listOf(
+                        Triple("script", "STRING", "Script source code or command pipeline lines to execute."),
+                        Triple("language", "STRING", "Sandbox language: ATHENS_SCRIPT, COMMAND_PIPELINE, or TERMUX_SSH."),
+                        Triple("timeout_ms", "INTEGER", "Timeout in milliseconds (100-30000, default 5000)."),
+                        Triple("inputs_json", "STRING", "Optional JSON object of scalar input variables for ATHENS_SCRIPT.")
+                    ),
+                    required = listOf("script")
+                ))
+                add(functionTool(
+                    name = "list_autonomous_tasks",
+                    description = "Inspect active autonomous R&D execution status, WorkManager background queue state, and recent autonomous task reports.",
+                    properties = emptyList()
+                ))
             }
         })
     }
@@ -591,6 +654,21 @@ class SovereignToolRegistry(
                     mqttIoTBridge?.publish(request)?.toJson()
                         ?: """{"success":false,"error":"MQTT bridge unavailable"}"""
                 }
+                "run_autonomous_task" -> {
+                    val goal = args["goal"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val stepsJson = args["steps_json"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val runBg = args["run_in_background"]?.jsonPrimitive?.booleanOrNull ?: false
+                    val timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 60_000L
+                    handleRunAutonomousTask(goal, stepsJson, runBg, timeoutMs, offlineOnly = false)
+                }
+                "execute_sandbox_script" -> {
+                    val script = args["script"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val lang = args["language"]?.jsonPrimitive?.contentOrNull ?: "ATHENS_SCRIPT"
+                    val timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: SandboxExecutionRequest.DEFAULT_SANDBOX_TIMEOUT_MS
+                    val inputsJson = args["inputs_json"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    handleExecuteSandboxScript(script, lang, timeoutMs, inputsJson, offlineOnly = false)
+                }
+                "list_autonomous_tasks" -> handleListAutonomousTasks()
                 else -> {
                     success = false
                     """{"error":"Unknown sovereign tool: $name"}"""
@@ -609,7 +687,8 @@ class SovereignToolRegistry(
             else -> args.toString()
         }
         if (name in setOf("read_screen_ui", "click_ui_element", "input_ui_text", "scroll_screen", "global_nav_action", "open_app",
-                "dial_phone", "send_sms", "open_navigation", "set_alarm", "create_calendar_event", "publish_mqtt_message") &&
+                "dial_phone", "send_sms", "open_navigation", "set_alarm", "create_calendar_event", "publish_mqtt_message",
+                "run_autonomous_task", "execute_sandbox_script") &&
             (resultString.contains("\"success\":false") || resultString.contains("\"available\":false"))) {
             success = false
         }
@@ -660,6 +739,9 @@ class SovereignToolRegistry(
         - open_navigation(destination)
         - set_alarm(hour, minute, label)
         - create_calendar_event(title, begin_millis, end_millis)
+        - run_autonomous_task(goal, steps_json, run_in_background, timeout_ms)
+        - execute_sandbox_script(script, language, timeout_ms, inputs_json)
+        - list_autonomous_tasks()
     """.trimIndent()
 
     suspend fun executeOfflineTool(name: String, args: JsonObject): ToolExecutionEvent {
@@ -708,6 +790,50 @@ class SovereignToolRegistry(
                 success = ok,
                 durationMs = duration
             )
+        }
+        if (normalized == "run_autonomous_task") {
+            val start = SystemClock.elapsedRealtime()
+            val goal = args["goal"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val stepsJson = args["steps_json"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val runBg = args["run_in_background"]?.jsonPrimitive?.booleanOrNull ?: false
+            val timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 60_000L
+            val resultString = handleRunAutonomousTask(goal, stepsJson, runBg, timeoutMs, offlineOnly = true)
+            val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+            val ok = !resultString.contains("\"success\":false")
+            val argsStr = args.toString()
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "TOOL",
+                    actionName = "run_autonomous_task [Offline]",
+                    inputPayload = argsStr.take(500),
+                    outputPayload = resultString.take(1200),
+                    success = ok,
+                    durationMs = duration
+                )
+            )
+            return ToolExecutionEvent(normalized, argsStr, resultString, ok, duration)
+        }
+        if (normalized == "execute_sandbox_script") {
+            val start = SystemClock.elapsedRealtime()
+            val script = args["script"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val lang = args["language"]?.jsonPrimitive?.contentOrNull ?: "ATHENS_SCRIPT"
+            val timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: SandboxExecutionRequest.DEFAULT_SANDBOX_TIMEOUT_MS
+            val inputsJson = args["inputs_json"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val resultString = handleExecuteSandboxScript(script, lang, timeoutMs, inputsJson, offlineOnly = true)
+            val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+            val ok = !resultString.contains("\"success\":false")
+            val argsStr = args.toString()
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "TOOL",
+                    actionName = "execute_sandbox_script [Offline]",
+                    inputPayload = argsStr.take(500),
+                    outputPayload = resultString.take(1200),
+                    success = ok,
+                    durationMs = duration
+                )
+            )
+            return ToolExecutionEvent(normalized, argsStr, resultString, ok, duration)
         }
         return executeCloudTool(normalized, args)
     }
@@ -851,6 +977,22 @@ class SovereignToolRegistry(
                     ?: """{"success":false,"error":"OS Intent controller unavailable"}"""
             }
         }
+
+        @Tool(description = "Run a multi-step autonomous R&D workflow using local tools and offline sandbox.")
+        fun run_autonomous_task(@ToolParam(description = "Goal in Thai or English.") goal: String): String =
+            executeSync("run_autonomous_task", """{"goal":"$goal"}""") {
+                handleRunAutonomousTask(goal, "", false, 45_000L, offlineOnly = true)
+            }
+
+        @Tool(description = "Execute a safe local ATHENS_SCRIPT or COMMAND_PIPELINE script with timeout.")
+        fun execute_sandbox_script(@ToolParam(description = "Script source code.") script: String): String =
+            executeSync("execute_sandbox_script", """{"script":"${script.take(120)}"}""") {
+                handleExecuteSandboxScript(script, "ATHENS_SCRIPT", 5_000L, "", offlineOnly = true)
+            }
+
+        @Tool(description = "List active or recent autonomous R&D tasks.")
+        fun list_autonomous_tasks(): String =
+            executeSync("list_autonomous_tasks", "{}") { handleListAutonomousTasks() }
 
         private fun executeSync(name: String, argsJson: String, block: suspend () -> String): String = runBlocking {
             val start = SystemClock.elapsedRealtime()
@@ -1023,6 +1165,24 @@ class SovereignToolRegistry(
                 automationController?.performAction("openApp", packageName = package_or_name)?.getOrElse { """{"success":false}""" }
                     ?: """{"available":false,"message":"Enable ATHENS Accessibility Service in Settings."}"""
             }
+
+        @Tool(description = "Run a multi-step autonomous R&D workflow across tools, protocols, sandbox, and bridges.")
+        fun run_autonomous_task(@ToolParam(description = "Goal in Thai or English.") goal: String): String =
+            executeSync("run_autonomous_task", """{"goal":"$goal"}""") {
+                handleRunAutonomousTask(goal, "", false, 60_000L, offlineOnly = false)
+            }
+
+        @Tool(description = "Execute a script in ATHENS_SCRIPT, COMMAND_PIPELINE, or TERMUX_SSH sandbox.")
+        fun execute_sandbox_script(
+            @ToolParam(description = "Script source or commands.") script: String,
+            @ToolParam(description = "ATHENS_SCRIPT, COMMAND_PIPELINE, or TERMUX_SSH.") language: String
+        ): String = executeSync("execute_sandbox_script", """{"language":"$language"}""") {
+            handleExecuteSandboxScript(script, language, 5_000L, "", offlineOnly = false)
+        }
+
+        @Tool(description = "List active and recent autonomous R&D tasks.")
+        fun list_autonomous_tasks(): String =
+            executeSync("list_autonomous_tasks", "{}") { handleListAutonomousTasks() }
 
         private fun executeSync(
             name: String,
@@ -1444,6 +1604,138 @@ class SovereignToolRegistry(
         }.toString()
     }
 
+    private suspend fun handleRunAutonomousTask(
+        goal: String,
+        stepsJson: String,
+        runInBackground: Boolean,
+        timeoutMs: Long,
+        offlineOnly: Boolean
+    ): String {
+        if (runInBackground) {
+            val scheduler = autonomousWorkScheduler
+            if (scheduler != null) {
+                return scheduler.enqueueGoal(
+                    goal = goal,
+                    stepsJson = stepsJson,
+                    offlineOnly = offlineOnly,
+                    timeoutMs = timeoutMs
+                ).fold(
+                    onSuccess = { workId ->
+                        buildJsonObject {
+                            put("success", true)
+                            put("queued", true)
+                            put("taskId", workId)
+                            put("goal", goal)
+                            put("message", "ส่งภารกิจ '$goal' เข้าคิวเบื้องหลัง WorkManager แล้วครับนายท่าน")
+                        }.toString()
+                    },
+                    onFailure = { err ->
+                        buildJsonObject {
+                            put("success", false)
+                            put("error", err.localizedMessage ?: "Failed to enqueue background WorkManager task")
+                        }.toString()
+                    }
+                )
+            }
+        }
+        val report = effectivePlanner.planAndExecute(
+            goal = goal,
+            stepsJson = stepsJson,
+            offlineOnly = offlineOnly,
+            overallTimeoutMs = timeoutMs
+        )
+        val stepsArr = buildJsonArray {
+            report.stepOutcomes.forEach { step ->
+                add(buildJsonObject {
+                    put("stepId", step.stepId)
+                    put("title", step.title)
+                    put("attempts", step.attempts)
+                    put("success", step.success)
+                    put("skipped", step.skipped)
+                    put("timedOut", step.timedOut)
+                    put("output", step.output.take(240))
+                    if (step.errorMessage.isNotBlank()) put("error", step.errorMessage.take(180))
+                })
+            }
+        }
+        val ok = report.status == com.example.core.autonomous.AutonomousTaskStatus.COMPLETED ||
+            report.status == com.example.core.autonomous.AutonomousTaskStatus.PARTIAL_SUCCESS
+        return buildJsonObject {
+            put("success", ok)
+            put("taskId", report.taskId)
+            put("goal", report.goal)
+            put("status", report.status.name)
+            put("butlerSummary", report.butlerSummary)
+            put("durationMs", report.totalDurationMs)
+            put("steps", stepsArr)
+        }.toString()
+    }
+
+    private suspend fun handleExecuteSandboxScript(
+        script: String,
+        languageRaw: String,
+        timeoutMs: Long,
+        inputsJson: String,
+        offlineOnly: Boolean
+    ): String {
+        val lang = SandboxLanguage.fromString(languageRaw)
+        val inputsMap = runCatching {
+            if (inputsJson.isBlank()) emptyMap()
+            else Json.parseToJsonElement(inputsJson).let { elem ->
+                (elem as? JsonObject)?.mapValues { (_, v) ->
+                    v.jsonPrimitive.contentOrNull ?: v.toString()
+                }.orEmpty()
+            }
+        }.getOrDefault(emptyMap())
+
+        val res = effectiveSandbox.execute(
+            SandboxExecutionRequest(
+                script = script,
+                language = lang,
+                timeoutMs = timeoutMs,
+                inputs = inputsMap,
+                offlineOnly = offlineOnly
+            )
+        )
+        effectivePlanner.recordSandboxResult(res)
+        return buildJsonObject {
+            put("success", res.success)
+            put("language", res.language.name)
+            put("output", res.output.take(1200))
+            put("timedOut", res.timedOut)
+            put("durationMs", res.durationMs)
+            if (res.logs.isNotEmpty()) {
+                putJsonArray("logs") {
+                    res.logs.take(12).forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+                }
+            }
+            if (res.errorMessage.isNotBlank()) put("error", res.errorMessage)
+        }.toString()
+    }
+
+    private fun handleListAutonomousTasks(): String {
+        val state = effectivePlanner.state.value
+        val bgState = autonomousWorkScheduler?.latestWorkState()?.name ?: "NONE"
+        val recentArr = buildJsonArray {
+            state.recentReports.take(6).forEach { r ->
+                add(buildJsonObject {
+                    put("taskId", r.taskId)
+                    put("goal", r.goal)
+                    put("status", r.status.name)
+                    put("durationMs", r.totalDurationMs)
+                    put("summary", r.butlerSummary.take(220))
+                })
+            }
+        }
+        return buildJsonObject {
+            put("status", state.status.name)
+            put("activeGoal", state.activeGoal)
+            put("backgroundWorkerState", bgState)
+            put("recentCount", state.recentReports.size)
+            put("recentTasks", recentArr)
+        }.toString()
+    }
+
     companion object {
         const val YOUTUBE_MUSIC_PACKAGE = YouTubeMusicLauncher.YOUTUBE_MUSIC_PACKAGE
         internal val OFFLINE_TOOL_NAMES = setOf(
@@ -1451,7 +1743,8 @@ class SovereignToolRegistry(
                 "get_model_status", "search_total_recall_memory", "save_memory_note", "summarize_recent_context",
                 "list_protocols", "run_protocol", "read_screen_ui", "click_ui_element", "input_ui_text",
                 "scroll_screen", "global_nav_action", "open_app", "dial_phone", "send_sms",
-                "open_navigation", "set_alarm", "create_calendar_event"
+                "open_navigation", "set_alarm", "create_calendar_event",
+                "run_autonomous_task", "execute_sandbox_script", "list_autonomous_tasks"
             )
     }
 

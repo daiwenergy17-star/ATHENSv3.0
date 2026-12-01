@@ -70,6 +70,8 @@ import com.example.core.ai.AmmsModelManager
 import com.example.core.ai.LocalEngineState
 import com.example.core.ai.ModelDownloadProgress
 import com.example.core.ai.ModelImportProgress
+import com.example.core.autonomous.AutonomousEngineState
+import com.example.core.autonomous.SandboxLanguage
 import com.example.core.protocol.ProtocolStep
 import com.example.data.local.LocalModelEntity
 import com.example.data.local.MemoryEntryEntity
@@ -141,6 +143,11 @@ fun ModelsScreen(
     accessibilityConnected: Boolean = false,
     activeAccessibilityPackage: String? = null,
     onOpenAccessibilitySettings: () -> Unit = {},
+    autonomousState: AutonomousEngineState = AutonomousEngineState(),
+    onRunAutonomousGoal: (String) -> Unit = {},
+    onEnqueueAutonomousGoal: (String) -> Unit = {},
+    onCancelAutonomousWork: () -> Unit = {},
+    onRunSandboxScript: (String, SandboxLanguage, Long) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var apiKeyInput by rememberSaveable(settings.customGeminiApiKey) {
@@ -650,6 +657,16 @@ fun ModelsScreen(
                     onTestWebhook = onTestWebhook,
                     onSaveSshConfig = onSaveSshConfig,
                     onTestSsh = onTestSsh
+                )
+            }
+
+            item {
+                AutonomousSandboxStudioCard(
+                    autonomousState = autonomousState,
+                    onRunAutonomousGoal = onRunAutonomousGoal,
+                    onEnqueueAutonomousGoal = onEnqueueAutonomousGoal,
+                    onCancelAutonomousWork = onCancelAutonomousWork,
+                    onRunSandboxScript = onRunSandboxScript
                 )
             }
         }

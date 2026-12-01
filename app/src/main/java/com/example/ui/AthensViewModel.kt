@@ -11,6 +11,9 @@ import com.example.core.ai.ModelDownloadProgress
 import com.example.core.ai.ModelImportProgress
 import com.example.core.ai.ResolvedEngine
 import com.example.core.ai.RouterStreamEvent
+import com.example.core.autonomous.AutonomousEngineState
+import com.example.core.autonomous.SandboxExecutionRequest
+import com.example.core.autonomous.SandboxLanguage
 import com.example.core.protocol.ProtocolActionType
 import com.example.core.protocol.ProtocolExecutionReport
 import com.example.core.protocol.ProtocolJsonCodec
@@ -112,6 +115,7 @@ class AthensViewModel(
 
     val activeProtocolId: StateFlow<String?> = repository.activeProtocolId
     val lastProtocolReport: StateFlow<ProtocolExecutionReport?> = repository.lastProtocolReport
+    val autonomousState: StateFlow<AutonomousEngineState> = repository.autonomousState
 
     val sensorySnapshot: StateFlow<SensoryCortexSnapshot> = repository.sensorySnapshot
 
@@ -508,6 +512,70 @@ class AthensViewModel(
                 AmmsFeedback("SSH OK (${res.durationMs}ms): ${res.stdout.take(120).ifBlank { "exit=0" }}", false)
             } else {
                 AmmsFeedback("SSH ล้มเหลว: ${res.errorMessage}", true)
+            }
+        }
+    }
+
+    fun runAutonomousGoal(goal: String, timeoutMs: Long = 60_000L) {
+        val cleanGoal = goal.trim()
+        if (cleanGoal.isEmpty()) return
+        viewModelScope.launch {
+            _ammsFeedback.value = AmmsFeedback("ATHENS กำลังวางแผนและดำเนินภารกิจอัตโนมัติ: $cleanGoal", false)
+            val result = repository.runAutonomousGoal(goal = cleanGoal, timeoutMs = timeoutMs)
+            _ammsFeedback.value = result.fold(
+                onSuccess = { report ->
+                    val isErr = report.status == com.example.core.autonomous.AutonomousTaskStatus.FAILED ||
+                        report.status == com.example.core.autonomous.AutonomousTaskStatus.TIMED_OUT
+                    AmmsFeedback(report.butlerSummary, isErr)
+                },
+                onFailure = { err ->
+                    AmmsFeedback(err.localizedMessage ?: "ดำเนินภารกิจอัตโนมัติไม่สำเร็จ", true)
+                }
+            )
+        }
+    }
+
+    fun enqueueAutonomousGoal(goal: String, timeoutMs: Long = 45_000L) {
+        val cleanGoal = goal.trim()
+        if (cleanGoal.isEmpty()) return
+        viewModelScope.launch {
+            val result = repository.enqueueAutonomousGoal(goal = cleanGoal, timeoutMs = timeoutMs)
+            _ammsFeedback.value = result.fold(
+                onSuccess = { taskId ->
+                    AmmsFeedback("ส่งภารกิจ $taskId เข้า WorkManager เบื้องหลังแล้วครับนายท่าน", false)
+                },
+                onFailure = { err ->
+                    AmmsFeedback(err.localizedMessage ?: "จัดคิวงานเบื้องหลังไม่สำเร็จ", true)
+                }
+            )
+        }
+    }
+
+    fun cancelAutonomousWork() {
+        val result = repository.cancelAutonomousWork()
+        _ammsFeedback.value = result.fold(
+            onSuccess = { AmmsFeedback("ยกเลิกคิวงาน Autonomous R&D ใน WorkManager แล้วครับนายท่าน", false) },
+            onFailure = { err -> AmmsFeedback(err.localizedMessage ?: "ยกเลิกงานเบื้องหลังไม่สำเร็จ", true) }
+        )
+    }
+
+    fun runSandboxScript(
+        script: String,
+        language: SandboxLanguage = SandboxLanguage.ATHENS_SCRIPT,
+        timeoutMs: Long = SandboxExecutionRequest.DEFAULT_SANDBOX_TIMEOUT_MS
+    ) {
+        val cleanScript = script.trim()
+        if (cleanScript.isEmpty()) return
+        viewModelScope.launch {
+            val res = repository.runSandboxScript(
+                script = cleanScript,
+                language = language,
+                timeoutMs = timeoutMs
+            )
+            _ammsFeedback.value = if (res.success) {
+                AmmsFeedback("Sandbox (${language.displayLabel}) สำเร็จ (${res.durationMs}ms): ${res.output.take(140)}", false)
+            } else {
+                AmmsFeedback("Sandbox (${language.displayLabel}) ${if (res.timedOut) "TIMEOUT" else "ล้มเหลว"}: ${res.errorMessage}", true)
             }
         }
     }

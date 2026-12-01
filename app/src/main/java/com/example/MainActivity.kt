@@ -144,6 +144,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     val pinnedProtocols by viewModel.pinnedProtocols.collectAsStateWithLifecycle()
     val activeProtocolId by viewModel.activeProtocolId.collectAsStateWithLifecycle()
     val protocolFeedback by viewModel.protocolFeedback.collectAsStateWithLifecycle()
+    val autonomousState by viewModel.autonomousState.collectAsStateWithLifecycle()
     val accessibilityState by AthensAccessibilityService.state.collectAsStateWithLifecycle()
 
     var permissionSnapshot by remember { mutableStateOf(PermissionHelper.capture(context)) }
@@ -501,7 +502,12 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             activeAccessibilityPackage = accessibilityState.activePackageName,
                             onOpenAccessibilitySettings = {
                                 context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                            }
+                            },
+                            autonomousState = autonomousState,
+                            onRunAutonomousGoal = viewModel::runAutonomousGoal,
+                            onEnqueueAutonomousGoal = viewModel::enqueueAutonomousGoal,
+                            onCancelAutonomousWork = viewModel::cancelAutonomousWork,
+                            onRunSandboxScript = viewModel::runSandboxScript
                         )
                     }
                     composable<AuditRoute> {

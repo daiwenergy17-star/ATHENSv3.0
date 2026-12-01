@@ -9,6 +9,14 @@ import com.example.core.ai.LocalInferenceEngine
 import com.example.core.ai.ModelDownloadProgress
 import com.example.core.ai.ModelImportProgress
 import com.example.core.ai.RouterStreamEvent
+import com.example.core.autonomous.AutonomousEngineState
+import com.example.core.autonomous.AutonomousExecutionReport
+import com.example.core.autonomous.AutonomousTaskPlanner
+import com.example.core.autonomous.AutonomousWorkScheduler
+import com.example.core.autonomous.DynamicScriptSandbox
+import com.example.core.autonomous.SandboxExecutionRequest
+import com.example.core.autonomous.SandboxExecutionResult
+import com.example.core.autonomous.SandboxLanguage
 import com.example.core.bridge.HttpWebhookBridge
 import com.example.core.bridge.SshExecutionResult
 import com.example.core.bridge.TermuxSshBridge
@@ -48,7 +56,10 @@ class AthensRepository(
     private val sensoryCortexManager: SensoryCortexManager? = null,
     private val protocolEngine: ProtocolEngine? = null,
     private val httpWebhookBridge: HttpWebhookBridge? = null,
-    private val termuxSshBridge: TermuxSshBridge? = null
+    private val termuxSshBridge: TermuxSshBridge? = null,
+    private val dynamicScriptSandbox: DynamicScriptSandbox? = null,
+    private val autonomousTaskPlanner: AutonomousTaskPlanner? = null,
+    private val autonomousWorkScheduler: AutonomousWorkScheduler? = null
 ) {
     val settingsFlow: Flow<SovereignSettings> = preferences.settingsFlow
     val chatMessagesFlow: Flow<List<ChatMessageEntity>> = database.chatDao().observeMessages()
@@ -62,6 +73,8 @@ class AthensRepository(
         ?: MutableStateFlow<String?>(null).asStateFlow()
     val lastProtocolReport: StateFlow<ProtocolExecutionReport?> = protocolEngine?.lastReport
         ?: MutableStateFlow<ProtocolExecutionReport?>(null).asStateFlow()
+    val autonomousState: StateFlow<AutonomousEngineState> = autonomousTaskPlanner?.state
+        ?: MutableStateFlow(AutonomousEngineState()).asStateFlow()
     val sensorySnapshot: StateFlow<SensoryCortexSnapshot> = sensoryCortexManager?.snapshot
         ?: MutableStateFlow(SensoryCortexSnapshot()).asStateFlow()
     val localEngineState: StateFlow<LocalEngineState> = localInferenceEngine.state
@@ -209,6 +222,68 @@ class AthensRepository(
         val bridge = termuxSshBridge
             ?: return SshExecutionResult(false, "", 0, "", command, -1, "", "", 1L, "TermuxSshBridge unavailable")
         return bridge.executeCommand(command = command)
+    }
+
+    suspend fun runAutonomousGoal(
+        goal: String,
+        stepsJson: String = "",
+        timeoutMs: Long = 60_000L
+    ): Result<AutonomousExecutionReport> {
+        val planner = autonomousTaskPlanner
+            ?: return Result.failure(IllegalStateException("AutonomousTaskPlanner unavailable"))
+        val settings = preferences.currentSettings()
+        val offlineOnly = settings.routingPolicy == RoutingPolicy.LOCAL_ONLY
+        return runCatching {
+            planner.planAndExecute(
+                goal = goal,
+                stepsJson = stepsJson,
+                offlineOnly = offlineOnly,
+                overallTimeoutMs = timeoutMs
+            )
+        }
+    }
+
+    suspend fun enqueueAutonomousGoal(
+        goal: String,
+        stepsJson: String = "",
+        timeoutMs: Long = 45_000L
+    ): Result<String> {
+        val scheduler = autonomousWorkScheduler
+            ?: return Result.failure(IllegalStateException("AutonomousWorkScheduler unavailable"))
+        val settings = preferences.currentSettings()
+        val offlineOnly = settings.routingPolicy == RoutingPolicy.LOCAL_ONLY
+        return scheduler.enqueueGoal(
+            goal = goal,
+            stepsJson = stepsJson,
+            offlineOnly = offlineOnly,
+            timeoutMs = timeoutMs
+        )
+    }
+
+    fun cancelAutonomousWork(): Result<Unit> {
+        val scheduler = autonomousWorkScheduler
+            ?: return Result.failure(IllegalStateException("AutonomousWorkScheduler unavailable"))
+        return scheduler.cancelAll()
+    }
+
+    suspend fun runSandboxScript(
+        script: String,
+        language: SandboxLanguage = SandboxLanguage.ATHENS_SCRIPT,
+        timeoutMs: Long = SandboxExecutionRequest.DEFAULT_SANDBOX_TIMEOUT_MS
+    ): SandboxExecutionResult {
+        val sandbox = dynamicScriptSandbox
+            ?: return SandboxExecutionResult(false, language, "", errorMessage = "DynamicScriptSandbox unavailable")
+        val settings = preferences.currentSettings()
+        val res = sandbox.execute(
+            SandboxExecutionRequest(
+                script = script,
+                language = language,
+                timeoutMs = timeoutMs,
+                offlineOnly = settings.routingPolicy == RoutingPolicy.LOCAL_ONLY
+            )
+        )
+        autonomousTaskPlanner?.recordSandboxResult(res)
+        return res
     }
 
     suspend fun clearAuditLogs() = database.auditLogDao().clearLogs()

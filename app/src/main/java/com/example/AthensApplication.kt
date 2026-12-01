@@ -6,6 +6,9 @@ import com.example.core.ai.AmmsModelManager
 import com.example.core.ai.GeminiRestClient
 import com.example.core.ai.IntelligenceRouter
 import com.example.core.ai.LocalInferenceEngine
+import com.example.core.autonomous.AutonomousTaskPlanner
+import com.example.core.autonomous.AutonomousWorkScheduler
+import com.example.core.autonomous.DynamicScriptSandbox
 import com.example.core.bridge.HttpWebhookBridge
 import com.example.core.bridge.MqttIoTBridge
 import com.example.core.automation.SystemIntentController
@@ -120,6 +123,41 @@ class AthensServiceContainer(application: Application) {
         )
     }
 
+    val dynamicScriptSandbox: DynamicScriptSandbox by lazy {
+        DynamicScriptSandbox(
+            telemetryCollector = telemetryCollector,
+            auditLogDao = database.auditLogDao(),
+            memoryManager = totalRecallMemoryManager,
+            protocolEngine = protocolEngine,
+            httpWebhookBridge = httpWebhookBridge,
+            termuxSshBridge = termuxSshBridge,
+            toolExecutor = { toolName, args, offline ->
+                if (offline) toolRegistry.executeOfflineTool(toolName, args)
+                else toolRegistry.executeCloudTool(toolName, args)
+            }
+        )
+    }
+
+    val autonomousWorkScheduler: AutonomousWorkScheduler by lazy {
+        AutonomousWorkScheduler(application)
+    }
+
+    val autonomousTaskPlanner: AutonomousTaskPlanner by lazy {
+        AutonomousTaskPlanner(
+            auditLogDao = database.auditLogDao(),
+            dynamicScriptSandbox = dynamicScriptSandbox,
+            memoryManager = totalRecallMemoryManager,
+            protocolEngine = protocolEngine,
+            httpWebhookBridge = httpWebhookBridge,
+            termuxSshBridge = termuxSshBridge,
+            onSpeakSummary = { text -> voiceCortexCoordinator.speakAnnouncement(text) },
+            toolExecutor = { toolName, args, offline ->
+                if (offline) toolRegistry.executeOfflineTool(toolName, args)
+                else toolRegistry.executeCloudTool(toolName, args)
+            }
+        )
+    }
+
     val toolRegistry: SovereignToolRegistry by lazy {
         SovereignToolRegistry(
             telemetryCollector = telemetryCollector,
@@ -135,7 +173,10 @@ class AthensServiceContainer(application: Application) {
             termuxSshBridge = termuxSshBridge,
             automationController = crossAppAutomationController,
             systemIntentController = systemIntentController,
-            mqttIoTBridge = mqttIoTBridge
+            mqttIoTBridge = mqttIoTBridge,
+            dynamicScriptSandbox = dynamicScriptSandbox,
+            autonomousTaskPlanner = autonomousTaskPlanner,
+            autonomousWorkScheduler = autonomousWorkScheduler
         )
     }
 
@@ -188,7 +229,10 @@ class AthensServiceContainer(application: Application) {
             sensoryCortexManager = sensoryCortexManager,
             protocolEngine = protocolEngine,
             httpWebhookBridge = httpWebhookBridge,
-            termuxSshBridge = termuxSshBridge
+            termuxSshBridge = termuxSshBridge,
+            dynamicScriptSandbox = dynamicScriptSandbox,
+            autonomousTaskPlanner = autonomousTaskPlanner,
+            autonomousWorkScheduler = autonomousWorkScheduler
         )
     }
 

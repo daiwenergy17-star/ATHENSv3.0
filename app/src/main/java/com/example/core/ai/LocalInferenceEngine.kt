@@ -614,10 +614,51 @@ internal object OfflineIntentFastPath {
     )
     private val politeSuffixRegex = Regex("""(?:\s+(?:ครับ|ค่ะ|หน่อย|ให้หน่อย|ที|ด้วย|นะ|เลย|please))+$""", RegexOption.IGNORE_CASE)
     private val clauseSplitRegex = Regex("""\s+(?:แล้ว|และ|พร้อม|กับ|then|and)\s+""", RegexOption.IGNORE_CASE)
+    private val sandboxPrefixRegex = Regex("""^(?:athens[\s,]+)?(?:ช่วย)?(?:รันสคริปต์|รัน\s*sandbox|run\s+script|execute\s+script|sandbox)\s*[:\-]?\s*([\s\S]+)$""", RegexOption.IGNORE_CASE)
+    private val autonomousPrefixRegex = Regex("""^(?:athens[\s,]+)?(?:ช่วย)?(?:วางแผนวิจัย|วิจัยอัตโนมัติ|ทำงานอัตโนมัติ|รันภารกิจอัตโนมัติ|run\s+autonomous|autonomous\s+task|r&d\s+plan)\s*[:\-]?\s*([\s\S]+)$""", RegexOption.IGNORE_CASE)
 
     fun detect(rawPrompt: String): List<FastPathInvocation> {
         val prompt = rawPrompt.trim()
         if (prompt.isEmpty()) return emptyList()
+
+        sandboxPrefixRegex.find(prompt)?.let { match ->
+            val rawScript = politeSuffixRegex.replace(match.groupValues[1].trim(), "").trim()
+            if (rawScript.isNotEmpty()) {
+                val lang = if (rawScript.contains("telemetry", ignoreCase = true) && !rawScript.contains("let ", ignoreCase = true) && !rawScript.contains("return ", ignoreCase = true) && rawScript.lines().size > 1) {
+                    "COMMAND_PIPELINE"
+                } else {
+                    "ATHENS_SCRIPT"
+                }
+                return listOf(
+                    FastPathInvocation(
+                        toolName = "execute_sandbox_script",
+                        arguments = buildJsonObject {
+                            put("script", rawScript)
+                            put("language", lang)
+                            put("timeout_ms", 5000)
+                        }
+                    )
+                )
+            }
+        }
+
+        autonomousPrefixRegex.find(prompt)?.let { match ->
+            val goal = politeSuffixRegex.replace(match.groupValues[1].trim(), "").trim()
+            if (goal.isNotEmpty()) {
+                val runBg = goal.contains("เบื้องหลัง") || goal.contains("background", ignoreCase = true)
+                return listOf(
+                    FastPathInvocation(
+                        toolName = "run_autonomous_task",
+                        arguments = buildJsonObject {
+                            put("goal", goal)
+                            put("run_in_background", runBg)
+                            put("timeout_ms", 45000)
+                        }
+                    )
+                )
+            }
+        }
+
         val calls = mutableListOf<FastPathInvocation>()
 
         val alarmMatch = alarmRegex.find(prompt)
@@ -787,6 +828,22 @@ internal object OfflineIntentFastPath {
                 } else {
                     val err = obj?.get("error")?.jsonPrimitive?.contentOrNull ?: "ไม่สามารถตั้งปลุกได้"
                     "ตั้งปลุกไม่สำเร็จ: $err ครับ"
+                }
+            }
+            "run_autonomous_task" -> {
+                val summary = obj?.get("butlerSummary")?.jsonPrimitive?.contentOrNull
+                    ?: obj?.get("message")?.jsonPrimitive?.contentOrNull
+                    ?: obj?.get("error")?.jsonPrimitive?.contentOrNull
+                summary ?: if (event.success) "ภารกิจอัตโนมัติทำงานเสร็จสิ้นครับ" else "ภารกิจอัตโนมัติไม่สำเร็จครับ"
+            }
+            "execute_sandbox_script" -> {
+                val ok = obj?.get("success")?.jsonPrimitive?.booleanOrNull == true && event.success
+                if (ok) {
+                    val out = obj["output"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "OK" }
+                    "รัน Sandbox สำเร็จ ผลลัพธ์คือ $out ครับ"
+                } else {
+                    val err = obj?.get("error")?.jsonPrimitive?.contentOrNull ?: "รันสคริปต์ใน Sandbox ไม่สำเร็จ"
+                    "รัน Sandbox ไม่สำเร็จ: $err ครับ"
                 }
             }
             else -> if (event.success) "${event.toolName} ทำงานเรียบร้อยครับ" else "${event.toolName} ล้มเหลวครับ"
