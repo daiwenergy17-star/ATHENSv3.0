@@ -23,6 +23,7 @@ import com.example.R
 import com.example.core.permissions.PermissionHelper
 import com.example.core.proactive.ProactiveAlertBus
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import com.example.core.vision.CameraXCaptureActivity
 import com.example.core.vision.ScreenCaptureConsentActivity
 import com.example.core.vision.ScreenCaptureController
@@ -459,7 +460,7 @@ class AthensAmbientService : Service() {
         }
     }
 
-    private fun stopLiveSession() {
+    private fun stopLiveSession(updateForeground: Boolean = true) {
         liveStartupJob?.cancel()
         liveStartupJob = null
         liveAudioJob?.cancel()
@@ -470,7 +471,9 @@ class AthensAmbientService : Service() {
         liveClient = null
         _liveMicAmplitude.value = 0f
         _liveSessionState.value = GeminiLiveSessionState()
-        promoteToForeground(voiceCortex.state.value, liveMicActive = false)
+        if (updateForeground) {
+            promoteToForeground(voiceCortex.state.value, liveMicActive = false)
+        }
     }
 
     private fun calculateNormalizedRms(pcm16: ByteArray): Float {
@@ -493,7 +496,7 @@ class AthensAmbientService : Service() {
     }
 
     override fun onDestroy() {
-        stopLiveSession()
+        stopLiveSession(updateForeground = false)
         runCatching { unregisterReceiver(screenOffReceiver) }
         observerJob?.cancel()
         mediaProjectionFgsRequested = false
