@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -29,12 +30,21 @@ import com.example.core.vision.SensoryCortexManager
 import com.example.core.voice.VoiceCortexCoordinator
 import com.example.core.voice.VoiceCortexState
 import com.example.core.voice.VoicePhase
+import com.example.core.voice.GeminiLiveConnectionStatus
+import com.example.core.voice.GeminiLiveSessionState
+import com.example.core.voice.GeminiLiveWebSocketClient
+import com.example.core.voice.LiveAudioRecordManager
+import com.example.core.voice.LiveAudioTrackPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -49,6 +59,15 @@ class AthensAmbientService : Service() {
     private var observerJob: Job? = null
     private var mediaProjectionFgsRequested = false
     private val proactiveAlertText = MutableStateFlow<String?>(null)
+    private var liveClient: GeminiLiveWebSocketClient? = null
+    private var liveStartupJob: Job? = null
+    private var liveAudioJob: Job? = null
+    private var liveStateObserverJob: Job? = null
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) stopLiveSession()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -63,6 +82,9 @@ class AthensAmbientService : Service() {
             voiceStateFlow = voiceCortex.state,
             sensoryStateFlow = sensoryCortexManager.snapshot,
             proactiveAlertFlow = proactiveAlertText,
+            liveSessionFlow = liveSessionState,
+            liveAmplitudeFlow = liveMicAmplitude,
+            onToggleLiveSession = { toggleLiveSession() },
             onToggleMicOrBargeIn = { voiceCortex.toggleVoiceInput() },
             onStopVoice = { voiceCortex.stopAllVoiceActivity() },
             onSetExpanded = { expanded -> voiceCortex.setHudExpanded(expanded) },
@@ -82,6 +104,12 @@ class AthensAmbientService : Service() {
             }
         )
 
+        ContextCompat.registerReceiver(
+            this,
+            screenOffReceiver,
+            IntentFilter(Intent.ACTION_SCREEN_OFF),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         voiceCortex.setServiceRunning(true)
         serviceScope.launch {
             ProactiveAlertBus.events.collectLatest { alert ->
@@ -117,6 +145,9 @@ class AthensAmbientService : Service() {
             }
             ACTION_VOICE_LISTEN -> voiceCortex.toggleVoiceInput()
             ACTION_VOICE_STOP -> voiceCortex.stopAllVoiceActivity()
+            ACTION_LIVE_START -> startLiveSession()
+            ACTION_LIVE_STOP -> stopLiveSession()
+            ACTION_LIVE_TOGGLE -> toggleLiveSession()
             ACTION_LAUNCH_CAMERAX -> {
                 val autoAnalyze = intent.getBooleanExtra(EXTRA_AUTO_ANALYZE, true)
                 launchCameraXScreen(autoAnalyze)
@@ -258,9 +289,9 @@ class AthensAmbientService : Service() {
         }
     }
 
-    private fun promoteToForeground(state: VoiceCortexState) {
+    private fun promoteToForeground(state: VoiceCortexState, liveMicActive: Boolean = liveClient != null) {
         // HUD visibility alone must never request microphone or mediaProjection foreground-service types.
-        val micActive = state.phase == VoicePhase.LISTENING || state.phase == VoicePhase.SPEAKING
+        val micActive = liveMicActive || state.phase == VoicePhase.LISTENING || state.phase == VoicePhase.SPEAKING
         val micReady = micActive && PermissionHelper.hasRecordAudioPermission(this)
         val projectionReady = mediaProjectionFgsRequested || screenCaptureController.isActive
 
@@ -359,7 +390,111 @@ class AthensAmbientService : Service() {
         }
     }
 
+    private fun toggleLiveSession() {
+        when (_liveSessionState.value.status) {
+            GeminiLiveConnectionStatus.Disconnected,
+            GeminiLiveConnectionStatus.Error -> startLiveSession()
+            else -> stopLiveSession()
+        }
+    }
+
+    private fun startLiveSession() {
+        if (liveClient != null || liveStartupJob?.isActive == true) return
+        if (!PermissionHelper.hasRecordAudioPermission(this)) {
+            _liveSessionState.value = GeminiLiveSessionState(
+                status = GeminiLiveConnectionStatus.Error,
+                errorMessage = "Microphone permission is required for Live Mode."
+            )
+            return
+        }
+
+        liveStartupJob = serviceScope.launch {
+            try {
+                val apiKey = (application as AthensApplication)
+                    .container.preferences.currentSettings().resolveEffectiveApiKey()
+                check(apiKey.isNotBlank()) { "Gemini API key is not configured." }
+
+                // Promote with the microphone type before opening AudioRecord.
+                promoteToForeground(voiceCortex.state.value, liveMicActive = true)
+                val client = GeminiLiveWebSocketClient(
+                    apiKey = apiKey,
+                    audioPlayback = LiveAudioTrackPlayer()
+                )
+                liveClient = client
+                liveStateObserverJob = launch {
+                    client.state.collect { state -> _liveSessionState.value = state }
+                }
+                client.connect()
+
+                val readyState = client.state.first {
+                    it.isSetupComplete ||
+                        it.status == GeminiLiveConnectionStatus.Error ||
+                        it.status == GeminiLiveConnectionStatus.Disconnected
+                }
+                check(readyState.isSetupComplete) {
+                    readyState.errorMessage ?: "Gemini Live setup did not complete."
+                }
+
+                liveAudioJob = launch {
+                    LiveAudioRecordManager().audioChunks().collect { pcmChunk ->
+                        _liveMicAmplitude.value = calculateNormalizedRms(pcmChunk)
+                        client.sendAudioChunk(pcmChunk)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _liveSessionState.value = GeminiLiveSessionState(
+                    status = GeminiLiveConnectionStatus.Error,
+                    errorMessage = error.message ?: "Unable to start Live Mode."
+                )
+                liveAudioJob?.cancel()
+                liveClient?.release()
+                liveClient = null
+                liveStateObserverJob?.cancel()
+                liveStateObserverJob = null
+                _liveMicAmplitude.value = 0f
+                promoteToForeground(voiceCortex.state.value, liveMicActive = false)
+            }
+        }
+    }
+
+    private fun stopLiveSession() {
+        liveStartupJob?.cancel()
+        liveStartupJob = null
+        liveAudioJob?.cancel()
+        liveAudioJob = null
+        liveStateObserverJob?.cancel()
+        liveStateObserverJob = null
+        liveClient?.release()
+        liveClient = null
+        _liveMicAmplitude.value = 0f
+        _liveSessionState.value = GeminiLiveSessionState()
+        promoteToForeground(voiceCortex.state.value, liveMicActive = false)
+    }
+
+    private fun calculateNormalizedRms(pcm16: ByteArray): Float {
+        if (pcm16.size < 2) return 0f
+        var sumSquares = 0.0
+        var samples = 0
+        var index = 0
+        while (index + 1 < pcm16.size) {
+            val sample = ((pcm16[index + 1].toInt() shl 8) or
+                (pcm16[index].toInt() and 0xFF)).toShort().toInt()
+            val normalized = sample / 32768.0
+            sumSquares += normalized * normalized
+            samples++
+            index += 2
+        }
+        if (samples == 0) return 0f
+        return (kotlin.math.sqrt(sumSquares / samples) * 3.5)
+            .toFloat()
+            .coerceIn(0f, 1f)
+    }
+
     override fun onDestroy() {
+        stopLiveSession()
+        runCatching { unregisterReceiver(screenOffReceiver) }
         observerJob?.cancel()
         mediaProjectionFgsRequested = false
         screenCaptureController.release()
@@ -375,6 +510,10 @@ class AthensAmbientService : Service() {
     companion object {
         private const val CHANNEL_ID = "athens_ambient_channel"
         private const val NOTIFICATION_ID = 2042
+        private val _liveSessionState = MutableStateFlow(GeminiLiveSessionState())
+        val liveSessionState: StateFlow<GeminiLiveSessionState> = _liveSessionState.asStateFlow()
+        private val _liveMicAmplitude = MutableStateFlow(0f)
+        val liveMicAmplitude: StateFlow<Float> = _liveMicAmplitude.asStateFlow()
 
         const val ACTION_START_AMBIENT = "com.example.action.START_AMBIENT"
         const val ACTION_SHOW_HUD = "com.example.action.SHOW_HUD"
@@ -382,6 +521,9 @@ class AthensAmbientService : Service() {
         const val ACTION_TOGGLE_HUD = "com.example.action.TOGGLE_HUD"
         const val ACTION_VOICE_LISTEN = "com.example.action.VOICE_LISTEN"
         const val ACTION_VOICE_STOP = "com.example.action.VOICE_STOP"
+        const val ACTION_LIVE_START = "com.example.action.LIVE_START"
+        const val ACTION_LIVE_STOP = "com.example.action.LIVE_STOP"
+        const val ACTION_LIVE_TOGGLE = "com.example.action.LIVE_TOGGLE"
         const val ACTION_LAUNCH_CAMERAX = "com.example.action.LAUNCH_CAMERAX"
         const val ACTION_CAPTURE_SCREEN = "com.example.action.CAPTURE_SCREEN"
         const val ACTION_ATTACH_MEDIA_PROJECTION = "com.example.action.ATTACH_MEDIA_PROJECTION"
