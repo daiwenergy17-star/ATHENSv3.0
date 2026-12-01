@@ -337,9 +337,16 @@ internal class LocalStopSequenceFilter(
     fun append(chunk: String): LocalStopFilterResult {
         if (stopped || chunk.isEmpty()) return LocalStopFilterResult("", stopped)
         pending.append(chunk)
-        val matchIndex = stopSequences.map { pending.indexOf(it) }.filter { it >= 0 }.minOrNull()
-        if (matchIndex != null) {
-            val visible = pending.substring(0, matchIndex)
+        val matchedStop = stopSequences
+            .mapNotNull { sequence ->
+                pending.indexOf(sequence).takeIf { it >= 0 }?.let { index -> index to sequence }
+            }
+            .minByOrNull { it.first }
+        if (matchedStop != null) {
+            val (matchIndex, stopSequence) = matchedStop
+            val visible = pending.substring(0, matchIndex).let {
+                if (stopSequence == "<|im_start|>") it.trimEnd() else it
+            }
             pending.clear()
             stopped = true
             return LocalStopFilterResult(visible, true)
