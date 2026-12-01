@@ -127,7 +127,8 @@ class GeminiLiveWebSocketClient(
                 it.copy(
                     status = GeminiLiveConnectionStatus.Listening,
                     turnComplete = false,
-                    errorMessage = null
+                    errorMessage = null,
+                    outputAmplitude = 0f
                 )
             }
         }
@@ -233,7 +234,8 @@ class GeminiLiveWebSocketClient(
                     status = GeminiLiveConnectionStatus.Idle,
                     isSetupComplete = true,
                     turnComplete = false,
-                    errorMessage = null
+                    errorMessage = null,
+                    outputAmplitude = 0f
                 )
             }
             return
@@ -354,7 +356,8 @@ class GeminiLiveWebSocketClient(
             it.copy(
                 status = GeminiLiveConnectionStatus.Error,
                 errorMessage = message,
-                isSetupComplete = false
+                isSetupComplete = false,
+                outputAmplitude = 0f
             )
         }
     }
