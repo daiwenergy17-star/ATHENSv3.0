@@ -3,6 +3,7 @@ package com.example.core.automation
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
@@ -72,7 +73,7 @@ class CrossAppAutomationController(
                             if (budget.visitedNodes >= budget.maxNodes) { budget.markTruncated(); break }
                             val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
                             try { visit(child, depth + 1)?.let(children::add) }
-                            finally { runCatching { child.recycle() } }
+                            finally { releaseNode(child) }
                         }
                     } else if (node.childCount > 0) budget.markTruncated()
                     return UiTreeNode(
@@ -90,7 +91,7 @@ class CrossAppAutomationController(
                     nodes = listOfNotNull(visit(root, 0)),
                     truncated = budget.truncated
                 ))
-            } finally { runCatching { root.recycle() } }
+            } finally { releaseNode(root) }
         }
 
     suspend fun performAction(action: String, query: String = "", text: String = "", packageName: String = ""): Result<String> {
@@ -111,10 +112,10 @@ class CrossAppAutomationController(
                             try {
                                 val parent = if (it.isClickable) null else it.parent
                                 try { (if (it.isClickable) it else parent)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true }
-                                finally { if (parent != null) runCatching { parent.recycle() } }
-                            } finally { runCatching { it.recycle() } }
+                                finally { releaseNode(parent) }
+                            } finally { releaseNode(it) }
                         } ?: false
-                    } finally { runCatching { root.recycle() } }
+                    } finally { releaseNode(root) }
                     """{"success":$success,"action":"clickByText"}"""
                 }
                 "inputText" -> {
@@ -131,9 +132,9 @@ class CrossAppAutomationController(
                                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
                                 }
                                 it.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                            } finally { runCatching { it.recycle() } }
+                            } finally { releaseNode(it) }
                         } ?: false
-                    } finally { runCatching { root.recycle() } }
+                    } finally { releaseNode(root) }
                     """{"success":$success,"action":"inputText","textRedacted":true}"""
                 }
                 "scrollForward", "scrollBackward" -> {
@@ -142,9 +143,9 @@ class CrossAppAutomationController(
                         val node = findNode(root) { it.isScrollable }
                         node?.let {
                             try { it.performAction(if (action == "scrollForward") AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) }
-                            finally { runCatching { it.recycle() } }
+                            finally { releaseNode(it) }
                         } ?: false
-                    } finally { runCatching { root.recycle() } }
+                    } finally { releaseNode(root) }
                     """{"success":$success,"action":"$action"}"""
                 }
                 "BACK", "HOME", "RECENTS", "NOTIFICATIONS" -> {
@@ -218,26 +219,50 @@ class CrossAppAutomationController(
 
     private fun findNode(root: AccessibilityNodeInfo, predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(AccessibilityNodeInfo.obtain(root))
+        queue.add(copyNode(root))
         var visited = 0
         while (queue.isNotEmpty() && visited++ < 100) {
             val node = queue.removeFirst()
             if (!isSafeUiNode(node.isPassword)) {
-                runCatching { node.recycle() }
+                releaseNode(node)
                 continue
             }
             if (runCatching { predicate(node) }.getOrDefault(false)) {
-                queue.forEach { runCatching { it.recycle() } }
+                queue.forEach { releaseNode(it) }
                 return node
             }
             for (i in 0 until node.childCount) {
                 val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
-                if (!isSafeUiNode(child.isPassword)) runCatching { child.recycle() } else queue.add(child)
+                if (!isSafeUiNode(child.isPassword)) releaseNode(child) else queue.add(child)
             }
-            runCatching { node.recycle() }
+            releaseNode(node)
         }
-        queue.forEach { runCatching { it.recycle() } }
+        queue.forEach { releaseNode(it) }
         return null
+    }
+
+    private fun copyNode(node: AccessibilityNodeInfo): AccessibilityNodeInfo {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            AccessibilityNodeInfo(node)
+        } else {
+            legacyObtainNode(node)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun legacyObtainNode(node: AccessibilityNodeInfo): AccessibilityNodeInfo =
+        AccessibilityNodeInfo.obtain(node)
+
+    private fun releaseNode(node: AccessibilityNodeInfo?) {
+        if (node == null) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching { legacyRecycleNode(node) }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun legacyRecycleNode(node: AccessibilityNodeInfo) {
+        node.recycle()
     }
 
     private fun packageLabel(pkg: String): String? = runCatching {

@@ -32,6 +32,7 @@ enum class BritishWitLevel(val displayLabel: String) {
 data class SovereignSettings(
     val routingPolicy: RoutingPolicy = RoutingPolicy.AUTO,
     val geminiModelId: String = DEFAULT_GEMINI_MODEL,
+    val liveModelId: String = DEFAULT_LIVE_MODEL,
     val customGeminiApiKey: String = "",
     val preferredBackend: String = "AUTO",
     val sovereignOverrideEnabled: Boolean = true,
@@ -68,6 +69,16 @@ data class SovereignSettings(
 
     companion object {
         const val DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+        const val DEFAULT_LIVE_MODEL = "models/gemini-3.8-live"
+
+        fun normalizeGeminiModelId(raw: String): String =
+            raw.trim().removePrefix("models/").ifBlank { DEFAULT_GEMINI_MODEL }
+
+        fun normalizeLiveModelId(raw: String): String {
+            val clean = raw.trim()
+            if (clean.isBlank()) return DEFAULT_LIVE_MODEL
+            return if (clean.startsWith("models/")) clean else "models/$clean"
+        }
     }
 }
 
@@ -76,6 +87,7 @@ class SovereignPreferences(private val context: Context) {
     private object Keys {
         val ROUTING_POLICY = stringPreferencesKey("routing_policy")
         val GEMINI_MODEL_ID = stringPreferencesKey("gemini_model_id")
+        val LIVE_MODEL_ID = stringPreferencesKey("live_model_id")
         val CUSTOM_GEMINI_KEY = stringPreferencesKey("custom_gemini_api_key")
         val PREFERRED_BACKEND = stringPreferencesKey("preferred_backend")
         val SOVEREIGN_OVERRIDE = booleanPreferencesKey("sovereign_override_enabled")
@@ -100,7 +112,10 @@ class SovereignPreferences(private val context: Context) {
             routingPolicy = prefs[Keys.ROUTING_POLICY]?.let { raw ->
                 RoutingPolicy.entries.firstOrNull { it.name == raw }
             } ?: RoutingPolicy.AUTO,
-            geminiModelId = SovereignSettings.DEFAULT_GEMINI_MODEL,
+            geminiModelId = prefs[Keys.GEMINI_MODEL_ID]?.let { SovereignSettings.normalizeGeminiModelId(it) }
+                ?: SovereignSettings.DEFAULT_GEMINI_MODEL,
+            liveModelId = prefs[Keys.LIVE_MODEL_ID]?.let { SovereignSettings.normalizeLiveModelId(it) }
+                ?: SovereignSettings.DEFAULT_LIVE_MODEL,
             customGeminiApiKey = prefs[Keys.CUSTOM_GEMINI_KEY] ?: "",
             preferredBackend = prefs[Keys.PREFERRED_BACKEND] ?: "AUTO",
             sovereignOverrideEnabled = prefs[Keys.SOVEREIGN_OVERRIDE] ?: true,
@@ -129,9 +144,15 @@ class SovereignPreferences(private val context: Context) {
         context.sovereignDataStore.edit { it[Keys.ROUTING_POLICY] = policy.name }
     }
 
-    suspend fun setGeminiModelId(@Suppress("UNUSED_PARAMETER") modelId: String) {
+    suspend fun setGeminiModelId(modelId: String) {
         context.sovereignDataStore.edit {
-            it[Keys.GEMINI_MODEL_ID] = SovereignSettings.DEFAULT_GEMINI_MODEL
+            it[Keys.GEMINI_MODEL_ID] = SovereignSettings.normalizeGeminiModelId(modelId)
+        }
+    }
+
+    suspend fun setLiveModelId(modelId: String) {
+        context.sovereignDataStore.edit {
+            it[Keys.LIVE_MODEL_ID] = SovereignSettings.normalizeLiveModelId(modelId)
         }
     }
 

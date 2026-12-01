@@ -20,12 +20,12 @@ class ProactiveEngineWorker(
         if (!settings.proactiveAlertsEnabled) return Result.success()
 
         when (inputData.getString(KEY_TRIGGER_ACTION)) {
-            Intent.ACTION_POWER_CONNECTED -> ProactiveAlertBus.publish(
+            Intent.ACTION_POWER_CONNECTED -> publishWithFallback(
                 key = "power-connected",
                 message = "เชื่อมต่อสายชาร์จแล้ว",
                 cooldownMs = 5_000L
             )
-            Intent.ACTION_POWER_DISCONNECTED -> ProactiveAlertBus.publish(
+            Intent.ACTION_POWER_DISCONNECTED -> publishWithFallback(
                 key = "power-disconnected",
                 message = "ถอดสายชาร์จแล้ว",
                 cooldownMs = 5_000L
@@ -41,10 +41,10 @@ class ProactiveEngineWorker(
             val status = batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
             val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
             if (percent < 20 && !charging) {
-                ProactiveAlertBus.publish("battery-low", "แบตเตอรี่เหลือ $percent% ควรเชื่อมต่อที่ชาร์จ", 45L * 60L * 1000L)
+                publishWithFallback("battery-low", "แบตเตอรี่เหลือ $percent% ควรเชื่อมต่อที่ชาร์จ", 45L * 60L * 1000L)
             }
             if (status == BatteryManager.BATTERY_STATUS_FULL) {
-                ProactiveAlertBus.publish("battery-full", "แบตเตอรี่ชาร์จเต็มแล้ว", 2L * 60L * 60L * 1000L, speak = false)
+                publishWithFallback("battery-full", "แบตเตอรี่ชาร์จเต็มแล้ว", 2L * 60L * 60L * 1000L, speak = false)
             }
         }
 
@@ -68,6 +68,27 @@ class ProactiveEngineWorker(
             importance = 1
         )
         return Result.success()
+    }
+
+    private suspend fun publishWithFallback(
+        key: String,
+        message: String,
+        cooldownMs: Long,
+        speak: Boolean = true
+    ) {
+        val published = ProactiveAlertBus.publish(
+            key = key,
+            message = message,
+            cooldownMs = cooldownMs,
+            speak = speak
+        )
+        if (published) {
+            ProactiveNotificationHelper.postFallbackNotificationIfServiceInactive(
+                context = applicationContext,
+                key = key,
+                message = message
+            )
+        }
     }
 
     companion object {

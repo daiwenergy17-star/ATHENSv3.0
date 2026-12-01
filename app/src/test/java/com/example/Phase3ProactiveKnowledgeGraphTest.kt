@@ -11,15 +11,28 @@ import com.example.core.proactive.CalendarContextIngestor
 import com.example.core.proactive.ProactiveAlertBus
 import com.example.data.local.AthensDatabase
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class Phase3ProactiveKnowledgeGraphTest {
+
+    @After
+    fun tearDown() {
+        val app = ApplicationProvider.getApplicationContext<Context>() as? AthensApplication
+        if (app != null) {
+            runBlocking { withTimeout(5_000) { app.shutdownForTests() } }
+        }
+    }
 
     @Test
     fun proactiveAlertBus_enforcesPerKeyCooldown() = runTest {

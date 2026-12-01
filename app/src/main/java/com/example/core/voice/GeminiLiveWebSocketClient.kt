@@ -1,7 +1,10 @@
 package com.example.core.voice
 
+import com.example.core.tools.SovereignToolRegistry
+import com.example.core.tools.ToolExecutionEvent
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -50,10 +53,18 @@ class GeminiLiveWebSocketClient(
         GeminiLiveSocketFactory { request, listener ->
             okHttpClient.newWebSocket(request, listener)
         },
-    private val coroutineDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val coroutineDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val toolDeclarations: JsonArray? = null,
+    private val onExecuteTool: (suspend (name: String, args: JsonObject) -> ToolExecutionEvent)? = null,
+    private val toolRegistry: SovereignToolRegistry? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + coroutineDispatcher)
     private val audioQueue = Channel<ByteArray>(Channel.UNLIMITED)
+    private var activeToolJob: Job? = null
+    private val effectiveToolDeclarations: JsonArray? =
+        toolDeclarations ?: toolRegistry?.geminiToolDeclarations()
+    private val effectiveToolExecutor: (suspend (String, JsonObject) -> ToolExecutionEvent)? =
+        onExecuteTool ?: toolRegistry?.let { reg -> { name, args -> reg.executeCloudTool(name, args) } }
 
     init {
         // A single consumer preserves the exact order of streamed PCM frames.
@@ -155,6 +166,8 @@ class GeminiLiveWebSocketClient(
     }
 
     fun disconnect() {
+        activeToolJob?.cancel()
+        activeToolJob = null
         val current = webSocket
         webSocket = null
         current?.close(NORMAL_CLOSE_CODE, "ATHENS session closed")
@@ -187,9 +200,16 @@ class GeminiLiveWebSocketClient(
         }
     }
 
-    private fun buildSetupMessage(): String {
+    internal fun buildSetupMessage(): String {
+        val normalizedModel = model.trim().let {
+            when {
+                it.isBlank() -> DEFAULT_MODEL
+                it.startsWith("models/") -> it
+                else -> "models/$it"
+            }
+        }
         val setup = buildJsonObject {
-            put("model", model)
+            put("model", normalizedModel)
             put(
                 "generationConfig",
                 buildJsonObject {
@@ -216,6 +236,9 @@ class GeminiLiveWebSocketClient(
                     put("parts", buildJsonArray { add(buildJsonObject { put("text", systemInstruction) }) })
                 }
             )
+            if (effectiveToolDeclarations != null && effectiveToolDeclarations.isNotEmpty()) {
+                put("tools", effectiveToolDeclarations)
+            }
             put("inputAudioTranscription", buildJsonObject {})
             put("outputAudioTranscription", buildJsonObject {})
         }
@@ -241,6 +264,21 @@ class GeminiLiveWebSocketClient(
             return
         }
 
+        val cancellation = message["toolCallCancellation"] as? JsonObject
+        if (cancellation != null) {
+            activeToolJob?.cancel()
+            activeToolJob = null
+            _state.update { it.copy(activeToolName = null) }
+            return
+        }
+
+        val toolCall = message["toolCall"] as? JsonObject
+        val functionCalls = toolCall?.get("functionCalls") as? JsonArray
+        if (functionCalls != null && functionCalls.isNotEmpty()) {
+            handleToolCallBatch(functionCalls)
+            return
+        }
+
         val serverContent = message["serverContent"] as? JsonObject ?: return
 
         val inputText = serverContent.objectText("inputTranscription")
@@ -260,7 +298,8 @@ class GeminiLiveWebSocketClient(
                 it.copy(
                     status = GeminiLiveConnectionStatus.Interrupted,
                     turnComplete = false,
-                    outputAmplitude = 0f
+                    outputAmplitude = 0f,
+                    activeToolName = null
                 )
             }
             return
@@ -302,8 +341,75 @@ class GeminiLiveWebSocketClient(
                 it.copy(
                     status = GeminiLiveConnectionStatus.Idle,
                     turnComplete = true,
-                    outputAmplitude = 0f
+                    outputAmplitude = 0f,
+                    activeToolName = null
                 )
+            }
+        }
+    }
+
+    private fun handleToolCallBatch(functionCalls: JsonArray) {
+        activeToolJob?.cancel()
+        activeToolJob = scope.launch {
+            val responses = mutableListOf<JsonObject>()
+            try {
+                for (element in functionCalls) {
+                    val callObj = element as? JsonObject ?: continue
+                    val callId = callObj["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val fnName = callObj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (fnName.isBlank()) continue
+                    val fnArgs = callObj["args"] as? JsonObject ?: buildJsonObject {}
+
+                    _state.update { it.copy(activeToolName = fnName, errorMessage = null) }
+
+                    val executor = effectiveToolExecutor
+                    val responseObj: JsonObject = if (executor == null) {
+                        buildJsonObject { put("error", "No tool executor configured for $fnName") }
+                    } else {
+                        runCatching { executor(fnName, fnArgs) }.fold(
+                            onSuccess = { event ->
+                                val parsed = runCatching { Json.parseToJsonElement(event.resultJson) }.getOrNull()
+                                if (parsed is JsonObject) {
+                                    parsed
+                                } else {
+                                    buildJsonObject {
+                                        put("success", event.success)
+                                        put("result", parsed ?: JsonPrimitive(event.resultJson))
+                                    }
+                                }
+                            },
+                            onFailure = { error ->
+                                if (error is kotlinx.coroutines.CancellationException) throw error
+                                buildJsonObject {
+                                    put("success", false)
+                                    put("error", error.localizedMessage ?: "Tool execution failed")
+                                }
+                            }
+                        )
+                    }
+
+                    responses.add(
+                        buildJsonObject {
+                            if (callId.isNotBlank()) put("id", callId)
+                            put("name", fnName)
+                            put("response", responseObj)
+                        }
+                    )
+                }
+
+                if (responses.isNotEmpty() && kotlin.coroutines.coroutineContext[Job]?.isActive == true) {
+                    val frame = buildJsonObject {
+                        put(
+                            "toolResponse",
+                            buildJsonObject {
+                                put("functionResponses", JsonArray(responses))
+                            }
+                        )
+                    }
+                    webSocket?.send(frame.toString())
+                }
+            } finally {
+                _state.update { it.copy(activeToolName = null) }
             }
         }
     }

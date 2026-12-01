@@ -49,8 +49,21 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class ExampleRobolectricTest {
 
+    private val composeRule = createAndroidComposeRule<MainActivity>()
+
+    private val shutdownRule = object : org.junit.rules.TestWatcher() {
+        override fun finished(description: org.junit.runner.Description) {
+            val app = ApplicationProvider.getApplicationContext<Context>() as? AthensApplication
+            if (app != null) {
+                runBlocking { withTimeout(5_000) { app.shutdownForTests() } }
+            }
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        }
+    }
+
     @get:Rule
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val ruleChain: org.junit.rules.RuleChain =
+        org.junit.rules.RuleChain.outerRule(shutdownRule).around(composeRule)
 
     private lateinit var db: AthensDatabase
 
@@ -65,12 +78,7 @@ class ExampleRobolectricTest {
 
     @After
     fun tearDown() {
-        try {
-            val app = ApplicationProvider.getApplicationContext<Context>() as? AthensApplication
-            if (app != null) runBlocking { withTimeout(5_000) { app.shutdownForTests() } }
-        } finally {
-            if (::db.isInitialized) db.close()
-        }
+        if (::db.isInitialized) db.close()
     }
 
     @Test
@@ -734,5 +742,28 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("audit_filter_bridge").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("audit_filter_memory").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("audit_filter_vision").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `sovereign preferences persists selected rest and live gemini model ids with normalization`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = SovereignPreferences(context)
+
+        val initial = prefs.currentSettings()
+        assertEquals("gemini-3.5-flash-lite", initial.geminiModelId)
+        assertEquals("models/gemini-3.8-live", initial.liveModelId)
+
+        prefs.setGeminiModelId("models/gemini-2.5-pro")
+        prefs.setLiveModelId("gemini-2.5-flash-native-audio-preview-12-2025")
+
+        val updated = prefs.currentSettings()
+        assertEquals("gemini-2.5-pro", updated.geminiModelId)
+        assertEquals("models/gemini-2.5-flash-native-audio-preview-12-2025", updated.liveModelId)
+
+        prefs.setGeminiModelId("   ")
+        prefs.setLiveModelId("   ")
+        val reset = prefs.currentSettings()
+        assertEquals(com.example.data.local.SovereignSettings.DEFAULT_GEMINI_MODEL, reset.geminiModelId)
+        assertEquals(com.example.data.local.SovereignSettings.DEFAULT_LIVE_MODEL, reset.liveModelId)
     }
 }

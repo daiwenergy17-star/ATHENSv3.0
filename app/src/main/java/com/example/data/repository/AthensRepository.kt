@@ -88,6 +88,7 @@ class AthensRepository(
 
     suspend fun setRoutingPolicy(policy: RoutingPolicy) = preferences.setRoutingPolicy(policy)
     suspend fun setGeminiModelId(modelId: String) = preferences.setGeminiModelId(modelId)
+    suspend fun setLiveModelId(modelId: String) = preferences.setLiveModelId(modelId)
     suspend fun setCustomGeminiApiKey(apiKey: String) = preferences.setCustomGeminiApiKey(apiKey)
     suspend fun setPreferredBackend(backend: String) = preferences.setPreferredBackend(backend)
     suspend fun setWitLevel(level: BritishWitLevel) = preferences.setWitLevel(level)

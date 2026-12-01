@@ -112,6 +112,7 @@ fun ModelsScreen(
     onRequestContextPermissions: () -> Unit,
     onSelectVoiceLanguage: (String) -> Unit,
     onSelectGeminiModel: (String) -> Unit,
+    onSelectLiveModel: (String) -> Unit = {},
     onSaveApiKey: (String) -> Unit,
     onTestGeminiConnection: () -> Unit,
     onSelectBackend: (String) -> Unit,
@@ -240,23 +241,60 @@ fun ModelsScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
+                    val restModels = listOf(
+                        SovereignSettings.DEFAULT_GEMINI_MODEL to "gemini-3.5-flash-lite (Default)",
+                        "gemini-3.5-flash" to "gemini-3.5-flash",
+                        "gemini-2.5-flash" to "gemini-2.5-flash",
+                        "gemini-2.5-pro" to "gemini-2.5-pro"
+                    )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        FilterChip(
-                            selected = true,
-                            onClick = { onSelectGeminiModel(SovereignSettings.DEFAULT_GEMINI_MODEL) },
-                            label = { Text("gemini-3.5-flash-lite (Locked Default)") },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("gemini_model_gemini-3.5-flash-lite")
-                        )
+                        restModels.forEach { (id, label) ->
+                            FilterChip(
+                                selected = settings.geminiModelId == id,
+                                onClick = { onSelectGeminiModel(id) },
+                                label = { Text(label) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("gemini_model_$id")
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "GEMINI LIVE VOICE MODEL (BIDIRECTIONAL AUDIO + TOOLS)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = HolographicCyan
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val liveModels = listOf(
+                        SovereignSettings.DEFAULT_LIVE_MODEL to "gemini-3.8-live (Default)",
+                        "models/gemini-2.5-flash-native-audio-preview-12-2025" to "gemini-2.5-flash-native-audio",
+                        "models/gemini-3.1-flash-live-preview" to "gemini-3.1-flash-live"
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        liveModels.forEach { (id, label) ->
+                            val cleanTag = id.removePrefix("models/")
+                            FilterChip(
+                                selected = settings.liveModelId == id,
+                                onClick = { onSelectLiveModel(id) },
+                                label = { Text(label) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("live_model_$cleanTag")
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Direct Gemini REST API • Fixed Model (HTTP 503 Auto-Retry 2x Active)",
+                        text = "Direct Gemini REST (${settings.geminiModelId}) • Live (${settings.liveModelId.removePrefix("models/")}) • 503 Auto-Retry 2x",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )

@@ -23,5 +23,6 @@ data class GeminiLiveSessionState(
     val outputTranscription: String? = null,
     val turnComplete: Boolean = false,
     val errorMessage: String? = null,
-    val outputAmplitude: Float = 0f
+    val outputAmplitude: Float = 0f,
+    val activeToolName: String? = null
 )

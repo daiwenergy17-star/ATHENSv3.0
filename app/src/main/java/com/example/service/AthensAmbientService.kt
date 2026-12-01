@@ -21,7 +21,9 @@ import com.example.AthensApplication
 import com.example.MainActivity
 import com.example.R
 import com.example.core.permissions.PermissionHelper
+import com.example.core.persona.AthensPersona
 import com.example.core.proactive.ProactiveAlertBus
+import com.example.service.FloatingHudOverlay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import com.example.core.vision.CameraXCaptureActivity
@@ -60,6 +62,8 @@ class AthensAmbientService : Service() {
     private var observerJob: Job? = null
     private var mediaProjectionFgsRequested = false
     private val proactiveAlertText = MutableStateFlow<String?>(null)
+    private val proactiveAlertRevision = MutableStateFlow(0L)
+    private var proactiveAutoDismissJob: Job? = null
     private var liveClient: GeminiLiveWebSocketClient? = null
     private var liveStartupJob: Job? = null
     private var liveAudioJob: Job? = null
@@ -74,6 +78,7 @@ class AthensAmbientService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isServiceActive = true
         val app = application as AthensApplication
         voiceCortex = app.container.voiceCortexCoordinator
         sensoryCortexManager = app.container.sensoryCortexManager
@@ -88,6 +93,11 @@ class AthensAmbientService : Service() {
             liveSessionFlow = liveSessionState,
             liveAmplitudeFlow = liveMicAmplitude,
             onToggleLiveSession = { toggleLiveSession() },
+            proactiveAlertRevisionFlow = proactiveAlertRevision,
+            onDismissProactiveAlert = {
+                proactiveAutoDismissJob?.cancel()
+                proactiveAlertText.value = null
+            },
             onToggleMicOrBargeIn = { voiceCortex.toggleVoiceInput() },
             onStopVoice = { voiceCortex.stopAllVoiceActivity() },
             onSetExpanded = { expanded -> voiceCortex.setHudExpanded(expanded) },
@@ -121,6 +131,12 @@ class AthensAmbientService : Service() {
                 }.getOrNull() ?: return@collectLatest
                 if (settings.proactiveAlertsEnabled) {
                     proactiveAlertText.value = alert.message
+                    proactiveAlertRevision.value = proactiveAlertRevision.value + 1L
+                    proactiveAutoDismissJob?.cancel()
+                    proactiveAutoDismissJob = serviceScope.launch {
+                        delay(PROACTIVE_BANNER_AUTO_DISMISS_MS)
+                        proactiveAlertText.value = null
+                    }
                     if (alert.speak && settings.voiceAutoSpeak) voiceCortex.speakAnnouncement(alert.message)
                 }
             }
@@ -413,16 +429,31 @@ class AthensAmbientService : Service() {
 
         liveStartupJob = serviceScope.launch {
             try {
-                val apiKey = (application as AthensApplication)
-                    .container.preferences.currentSettings().resolveEffectiveApiKey()
+                val app = application as AthensApplication
+                val settings = app.container.preferences.currentSettings()
+                val apiKey = settings.resolveEffectiveApiKey()
                 check(apiKey.isNotBlank()) { "Gemini API key is not configured." }
+
+                val liveContext = runCatching {
+                    app.container.totalRecallMemoryManager.buildLiveSessionContextBlock(
+                        limit = 5,
+                        activeVisualSummary = app.container.sensoryCortexManager.snapshot.value.lastVisualSummary
+                    )
+                }.getOrDefault("")
+                val liveInstruction = AthensPersona.buildLiveSystemInstruction(
+                    witLevel = settings.witLevel,
+                    memoryContext = liveContext
+                )
 
                 // Promote with the microphone type before opening AudioRecord.
                 liveSessionRequested = true
                 promoteToForeground(voiceCortex.state.value, liveMicActive = true)
                 val client = GeminiLiveWebSocketClient(
                     apiKey = apiKey,
-                    audioPlayback = LiveAudioTrackPlayer()
+                    audioPlayback = LiveAudioTrackPlayer(),
+                    model = settings.liveModelId,
+                    systemInstruction = liveInstruction,
+                    toolRegistry = if (settings.automaticToolCalling) app.container.toolRegistry else null
                 )
                 liveClient = client
                 liveStateObserverJob = launch {
@@ -501,6 +532,8 @@ class AthensAmbientService : Service() {
     }
 
     override fun onDestroy() {
+        isServiceActive = false
+        proactiveAutoDismissJob?.cancel()
         stopLiveSession(updateForeground = false)
         runCatching { unregisterReceiver(screenOffReceiver) }
         observerJob?.cancel()
@@ -518,6 +551,9 @@ class AthensAmbientService : Service() {
     companion object {
         private const val CHANNEL_ID = "athens_ambient_channel"
         private const val NOTIFICATION_ID = 2042
+        @Volatile
+        var isServiceActive: Boolean = false
+            internal set
         private val _liveSessionState = MutableStateFlow(GeminiLiveSessionState())
         val liveSessionState: StateFlow<GeminiLiveSessionState> = _liveSessionState.asStateFlow()
         private val _liveMicAmplitude = MutableStateFlow(0f)

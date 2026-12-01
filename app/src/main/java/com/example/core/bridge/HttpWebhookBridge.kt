@@ -32,8 +32,9 @@ data class WebhookResult(
 class HttpWebhookBridge(
     private val preferences: SovereignPreferences,
     private val auditLogDao: AuditLogDao,
-    private val baseClient: OkHttpClient = OkHttpClient()
+    private val baseClient: OkHttpClient? = null
 ) {
+    private val lazyBaseClient: OkHttpClient by lazy { baseClient ?: OkHttpClient() }
     suspend fun executeRequest(
         url: String,
         method: String = "POST",
@@ -78,7 +79,7 @@ class HttpWebhookBridge(
         val result = try {
             withTimeout(effectiveTimeout) {
                 withContext(Dispatchers.IO) {
-                    val callClient = baseClient.newBuilder()
+                    val callClient = lazyBaseClient.newBuilder()
                         .connectTimeout(effectiveTimeout, TimeUnit.MILLISECONDS)
                         .readTimeout(effectiveTimeout, TimeUnit.MILLISECONDS)
                         .writeTimeout(effectiveTimeout, TimeUnit.MILLISECONDS)

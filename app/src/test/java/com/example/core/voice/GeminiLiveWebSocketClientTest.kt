@@ -103,15 +103,152 @@ class GeminiLiveWebSocketClientTest {
         assertEquals(GeminiLiveConnectionStatus.Interrupted, client.state.value.status)
     }
 
+    @Test
+    fun setupFrameIncludesToolsDeclarationsAndCustomSystemInstruction() = runTest {
+        val factory = FakeSocketFactory()
+        val playback = FakeAudioPlayback()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val declarations = kotlinx.serialization.json.buildJsonArray {
+            add(
+                kotlinx.serialization.json.buildJsonObject {
+                    put(
+                        "functionDeclarations",
+                        kotlinx.serialization.json.buildJsonArray {
+                            add(
+                                kotlinx.serialization.json.buildJsonObject {
+                                    put("name", kotlinx.serialization.json.JsonPrimitive("get_device_telemetry"))
+                                    put("description", kotlinx.serialization.json.JsonPrimitive("Read device telemetry"))
+                                }
+                            )
+                        }
+                    )
+                }
+            )
+        }
+        val client = newClient(
+            factory = factory,
+            playback = playback,
+            dispatcher = dispatcher,
+            model = "gemini-2.5-flash-native-audio-preview-12-2025",
+            systemInstruction = "Custom memory block: Server IP 100.64.0.12",
+            toolDeclarations = declarations
+        )
+
+        client.connect()
+        factory.open()
+
+        val setup = factory.socket.sentMessages.single()
+        assertTrue(setup.contains("models/gemini-2.5-flash-native-audio-preview-12-2025"))
+        assertTrue(setup.contains("Server IP 100.64.0.12"))
+        assertTrue(setup.contains("\"tools\""))
+        assertTrue(setup.contains("get_device_telemetry"))
+    }
+
+    @Test
+    fun toolCallBatchExecutesToolAndSendsMatchingToolResponse() = runTest {
+        val factory = FakeSocketFactory()
+        val playback = FakeAudioPlayback()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val invoked = mutableListOf<Pair<String, String>>()
+        val client = newClient(
+            factory = factory,
+            playback = playback,
+            dispatcher = dispatcher,
+            onExecuteTool = { name, args ->
+                invoked += name to args.toString()
+                com.example.core.tools.ToolExecutionEvent(
+                    toolName = name,
+                    argumentsJson = args.toString(),
+                    resultJson = """{"batteryPct":88,"charging":true}""",
+                    success = true,
+                    durationMs = 4L
+                )
+            }
+        )
+
+        client.connect()
+        factory.open()
+        factory.listener.onMessage(factory.socket, """{"setupComplete":{}}""")
+
+        factory.listener.onMessage(
+            factory.socket,
+            """{"toolCall":{"functionCalls":[{"id":"call-42","name":"get_device_telemetry","args":{"verbose":true}}]}}"""
+        )
+
+        advanceUntilIdle()
+
+        assertEquals(1, invoked.size)
+        assertEquals("get_device_telemetry", invoked.first().first)
+        val sentToolResponse = factory.socket.sentMessages.last()
+        assertTrue(sentToolResponse.contains("\"toolResponse\""))
+        assertTrue(sentToolResponse.contains("\"id\":\"call-42\""))
+        assertTrue(sentToolResponse.contains("\"name\":\"get_device_telemetry\""))
+        assertTrue(sentToolResponse.contains("\"batteryPct\":88"))
+        assertEquals(null, client.state.value.activeToolName)
+    }
+
+    @Test
+    fun toolCallCancellationClearsActiveToolAndSuppressesDelayedResponse() = runTest {
+        val factory = FakeSocketFactory()
+        val playback = FakeAudioPlayback()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val client = newClient(
+            factory = factory,
+            playback = playback,
+            dispatcher = dispatcher,
+            onExecuteTool = { name, args ->
+                gate.await()
+                com.example.core.tools.ToolExecutionEvent(
+                    toolName = name,
+                    argumentsJson = args.toString(),
+                    resultJson = """{"ok":true}""",
+                    success = true,
+                    durationMs = 1L
+                )
+            }
+        )
+
+        client.connect()
+        factory.open()
+        factory.listener.onMessage(factory.socket, """{"setupComplete":{}}""")
+        val initialSentCount = factory.socket.sentMessages.size
+
+        factory.listener.onMessage(
+            factory.socket,
+            """{"toolCall":{"functionCalls":[{"id":"call-cancel","name":"slow_tool","args":{}}]}}"""
+        )
+        dispatcher.scheduler.runCurrent()
+        assertEquals("slow_tool", client.state.value.activeToolName)
+
+        factory.listener.onMessage(
+            factory.socket,
+            """{"toolCallCancellation":{"ids":["call-cancel"]}}"""
+        )
+        assertEquals(null, client.state.value.activeToolName)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(initialSentCount, factory.socket.sentMessages.size)
+    }
+
     private fun newClient(
         factory: FakeSocketFactory,
         playback: FakeAudioPlayback,
-        dispatcher: CoroutineDispatcher
+        dispatcher: CoroutineDispatcher,
+        model: String = GeminiLiveWebSocketClient.DEFAULT_MODEL,
+        systemInstruction: String = GeminiLiveWebSocketClient.DEFAULT_SYSTEM_INSTRUCTION,
+        toolDeclarations: kotlinx.serialization.json.JsonArray? = null,
+        onExecuteTool: (suspend (String, kotlinx.serialization.json.JsonObject) -> com.example.core.tools.ToolExecutionEvent)? = null
     ) = GeminiLiveWebSocketClient(
         apiKey = "test-api-key",
         audioPlayback = playback,
+        model = model,
+        systemInstruction = systemInstruction,
         socketFactory = factory,
-        coroutineDispatcher = dispatcher
+        coroutineDispatcher = dispatcher,
+        toolDeclarations = toolDeclarations,
+        onExecuteTool = onExecuteTool
     )
 
     private class FakeSocketFactory : GeminiLiveSocketFactory {

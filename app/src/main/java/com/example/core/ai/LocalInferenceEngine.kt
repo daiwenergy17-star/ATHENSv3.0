@@ -28,6 +28,11 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -47,9 +52,22 @@ sealed interface LocalStreamEvent {
 
 data class LocalChatTurn(val role: String, val content: String)
 
+internal data class ParsedLocalToolCall(
+    val name: String,
+    val arguments: JsonObject
+)
+
+internal interface LocalSessionRunner : AutoCloseable {
+    suspend fun streamResponse(
+        chatMlPrompt: String,
+        stopSequences: List<String>,
+        onDelta: (String) -> Unit
+    )
+}
+
 class LocalInferenceEngine(
     private val resourceGuard: ResourceGuard,
-    @Suppress("unused") private val toolRegistry: SovereignToolRegistry
+    private val toolRegistry: SovereignToolRegistry
 ) {
     private val mutex = Mutex()
     private var engine: Engine? = null
@@ -159,8 +177,8 @@ class LocalInferenceEngine(
 
     fun streamPrompt(
         prompt: String,
-        @Suppress("UNUSED_PARAMETER") witLevel: BritishWitLevel,
-        @Suppress("UNUSED_PARAMETER") automaticToolCalling: Boolean,
+        witLevel: BritishWitLevel,
+        automaticToolCalling: Boolean,
         memoryContext: String = "",
         history: List<LocalChatTurn> = emptyList()
     ): Flow<LocalStreamEvent> = callbackFlow {
@@ -178,35 +196,15 @@ class LocalInferenceEngine(
 
         val job = launch(Dispatchers.IO) {
             try {
-                val systemInstruction = runCatching {
-                    AthensPersona.buildLocalSystemInstruction(memoryContext)
-                }.getOrElse {
-                    "You are ATHENS, a helpful local Android assistant. Respond clearly and concisely."
-                }
-                val chatMlPrompt = buildChatMlPrompt(systemInstruction, history, prompt)
-                val session = activeEngine.createSession(
-                    SessionConfig(
-                        samplerConfig = SamplerConfig(
-                            topK = LOCAL_TOP_K,
-                            topP = LOCAL_TOP_P,
-                            temperature = LOCAL_TEMPERATURE
-                        )
-                    )
+                streamPromptWithRunnerInternal(
+                    prompt = prompt,
+                    witLevel = witLevel,
+                    automaticToolCalling = automaticToolCalling,
+                    memoryContext = memoryContext,
+                    history = history,
+                    createRunner = { LiteRtSessionRunner(activeEngine) },
+                    emitEvent = { event -> trySend(event) }
                 )
-
-                val fullBuilder = StringBuilder()
-                session.use {
-                    it.collectChatMlStream(chatMlPrompt) { visibleText ->
-                        if (visibleText.isNotEmpty()) {
-                            fullBuilder.append(visibleText)
-                            trySend(LocalStreamEvent.TextDelta(visibleText))
-                        }
-                    }
-                }
-                val finalText = fullBuilder.toString().ifBlank {
-                    "ดำเนินการด้วย Local LiteRT-LM เรียบร้อยแล้วครับนายท่าน"
-                }
-                trySend(LocalStreamEvent.Completed(finalText, emptyList()))
                 close()
             } catch (e: CancellationException) {
                 close(e)
@@ -220,57 +218,209 @@ class LocalInferenceEngine(
         awaitClose { job.cancel() }
     }.flowOn(Dispatchers.IO)
 
-    private suspend fun Session.collectChatMlStream(
-        chatMlPrompt: String,
-        onVisibleText: (String) -> Unit
-    ) = suspendCancellableCoroutine<Unit> { continuation ->
-        val stopFilter = LocalStopSequenceFilter(LOCAL_STOP_SEQUENCES)
-        val stopTriggered = AtomicBoolean(false)
-        val terminal = AtomicBoolean(false)
+    internal fun streamPromptWithRunner(
+        prompt: String,
+        witLevel: BritishWitLevel,
+        automaticToolCalling: Boolean,
+        memoryContext: String = "",
+        history: List<LocalChatTurn> = emptyList(),
+        createRunner: () -> LocalSessionRunner
+    ): Flow<LocalStreamEvent> = callbackFlow {
+        val job = launch(Dispatchers.IO) {
+            try {
+                streamPromptWithRunnerInternal(
+                    prompt = prompt,
+                    witLevel = witLevel,
+                    automaticToolCalling = automaticToolCalling,
+                    memoryContext = memoryContext,
+                    history = history,
+                    createRunner = createRunner,
+                    emitEvent = { event -> trySend(event) }
+                )
+                close()
+            } catch (e: CancellationException) {
+                close(e)
+                throw e
+            } catch (t: Throwable) {
+                close(t)
+            }
+        }
+        awaitClose { job.cancel() }
+    }.flowOn(Dispatchers.IO)
 
-        fun complete(result: Result<Unit>) {
-            if (terminal.compareAndSet(false, true) && continuation.isActive) {
-                continuation.resumeWith(result)
+    private suspend fun streamPromptWithRunnerInternal(
+        prompt: String,
+        @Suppress("UNUSED_PARAMETER") witLevel: BritishWitLevel,
+        automaticToolCalling: Boolean,
+        memoryContext: String,
+        history: List<LocalChatTurn>,
+        createRunner: () -> LocalSessionRunner,
+        emitEvent: (LocalStreamEvent) -> Unit
+    ) {
+        val baseInstruction = runCatching {
+            AthensPersona.buildLocalSystemInstruction(memoryContext)
+        }.getOrElse {
+            "You are ATHENS, a helpful local Android assistant. Respond clearly and concisely."
+        }
+        val systemInstruction = if (automaticToolCalling) {
+            "$baseInstruction\n\n${toolRegistry.offlineToolPromptCatalog()}"
+        } else {
+            baseInstruction
+        }
+
+        val workingHistory = history.toMutableList()
+        var currentUserTurn = prompt
+        val toolsExecuted = mutableListOf<ToolExecutionEvent>()
+        var finalVisibleAnswer = ""
+
+        for (round in 0..MAX_TOOL_ROUNDS) {
+            val canCheckToolCall = automaticToolCalling && round < MAX_TOOL_ROUNDS
+            val chatMlPrompt = buildChatMlPrompt(systemInstruction, workingHistory, currentUserTurn)
+            val roundRaw = StringBuilder()
+            val roundVisible = StringBuilder()
+            val preEmitBuffer = StringBuilder()
+            var directPassThrough = !canCheckToolCall
+            var suppressedToolStream = false
+
+            createRunner().use { runner ->
+                runner.streamResponse(chatMlPrompt, LOCAL_STOP_SEQUENCES) { visibleText ->
+                    if (visibleText.isEmpty()) return@streamResponse
+                    roundRaw.append(visibleText)
+                    if (suppressedToolStream) return@streamResponse
+
+                    if (directPassThrough) {
+                        roundVisible.append(visibleText)
+                        emitEvent(LocalStreamEvent.TextDelta(visibleText))
+                        return@streamResponse
+                    }
+
+                    preEmitBuffer.append(visibleText)
+                    val trimmed = preEmitBuffer.toString().trimStart()
+                    if (trimmed.contains("<tool_call") || trimmed.startsWith("{")) {
+                        if (trimmed.contains("</tool_call>")) {
+                            suppressedToolStream = true
+                        }
+                        return@streamResponse
+                    }
+
+                    val mightStartTag = trimmed.isEmpty() ||
+                        "<tool_call>".startsWith(trimmed) ||
+                        "```".startsWith(trimmed) ||
+                        trimmed.startsWith("```")
+                    if (!mightStartTag && (preEmitBuffer.length >= 12 || visibleText.contains('\n'))) {
+                        val flushed = preEmitBuffer.toString()
+                        preEmitBuffer.clear()
+                        directPassThrough = true
+                        roundVisible.append(flushed)
+                        emitEvent(LocalStreamEvent.TextDelta(flushed))
+                    }
+                }
+            }
+
+            val rawResponse = roundRaw.toString()
+            val parsedCall = if (canCheckToolCall) LocalToolCallParser.parse(rawResponse) else null
+
+            if (parsedCall != null) {
+                val toolEvent = toolRegistry.executeOfflineTool(parsedCall.name, parsedCall.arguments)
+                toolsExecuted.add(toolEvent)
+                emitEvent(LocalStreamEvent.ToolInvoked(toolEvent))
+
+                workingHistory.add(LocalChatTurn(role = "user", content = currentUserTurn))
+                workingHistory.add(LocalChatTurn(role = "assistant", content = rawResponse.trim()))
+                currentUserTurn = buildString {
+                    append("<tool_response>\n")
+                    append("""{"name":"${parsedCall.name}","success":${toolEvent.success},"result":${toolEvent.resultJson}}""")
+                    append("\n</tool_response>\n")
+                    append("จากผลลัพธ์ด้านบน กรุณาสรุปคำตอบเป็นภาษาไทยให้ถูกต้องครบถ้วนครับ")
+                }
+                continue
+            }
+
+            if (preEmitBuffer.isNotEmpty()) {
+                val trailing = preEmitBuffer.toString()
+                preEmitBuffer.clear()
+                roundVisible.append(trailing)
+                emitEvent(LocalStreamEvent.TextDelta(trailing))
+            }
+
+            finalVisibleAnswer = roundVisible.toString().ifBlank { rawResponse }.trim()
+            break
+        }
+
+        val finalText = finalVisibleAnswer.ifBlank {
+            "ดำเนินการด้วย Local LiteRT-LM เรียบร้อยแล้วครับนายท่าน"
+        }
+        emitEvent(LocalStreamEvent.Completed(finalText, toolsExecuted.toList()))
+    }
+
+    private class LiteRtSessionRunner(engine: Engine) : LocalSessionRunner {
+        private val session: Session = engine.createSession(
+            SessionConfig(
+                samplerConfig = SamplerConfig(
+                    topK = LOCAL_TOP_K,
+                    topP = LOCAL_TOP_P,
+                    temperature = LOCAL_TEMPERATURE
+                )
+            )
+        )
+
+        override suspend fun streamResponse(
+            chatMlPrompt: String,
+            stopSequences: List<String>,
+            onDelta: (String) -> Unit
+        ) = suspendCancellableCoroutine<Unit> { continuation ->
+            val stopFilter = LocalStopSequenceFilter(stopSequences)
+            val stopTriggered = AtomicBoolean(false)
+            val terminal = AtomicBoolean(false)
+
+            fun complete(result: Result<Unit>) {
+                if (terminal.compareAndSet(false, true) && continuation.isActive) {
+                    continuation.resumeWith(result)
+                }
+            }
+
+            continuation.invokeOnCancellation {
+                if (!terminal.get()) runCatching { session.cancelProcess() }
+            }
+
+            try {
+                session.generateContentStream(
+                    inputData = listOf(InputData.Text(chatMlPrompt)),
+                    responseCallback = object : ResponseCallback {
+                        override fun onNext(response: String) {
+                            if (terminal.get() || stopTriggered.get() || response.isEmpty()) return
+                            val filtered = stopFilter.append(response)
+                            if (filtered.visibleText.isNotEmpty()) onDelta(filtered.visibleText)
+                            if (filtered.shouldStop && stopTriggered.compareAndSet(false, true)) {
+                                runCatching { session.cancelProcess() }
+                                    .onFailure { Log.w(TAG, "Unable to cancel Session after stop marker", it) }
+                            }
+                        }
+
+                        override fun onDone() {
+                            if (!stopTriggered.get()) {
+                                val trailing = stopFilter.finish()
+                                if (trailing.isNotEmpty()) onDelta(trailing)
+                            }
+                            complete(Result.success(Unit))
+                        }
+
+                        override fun onError(throwable: Throwable) {
+                            if (stopTriggered.get() && throwable is CancellationException) {
+                                complete(Result.success(Unit))
+                            } else {
+                                complete(Result.failure(throwable))
+                            }
+                        }
+                    }
+                )
+            } catch (t: Throwable) {
+                complete(Result.failure(t))
             }
         }
 
-        continuation.invokeOnCancellation {
-            if (!terminal.get()) runCatching { cancelProcess() }
-        }
-
-        try {
-            generateContentStream(
-                inputData = listOf(InputData.Text(chatMlPrompt)),
-                responseCallback = object : ResponseCallback {
-                    override fun onNext(response: String) {
-                        if (terminal.get() || stopTriggered.get() || response.isEmpty()) return
-                        val filtered = stopFilter.append(response)
-                        if (filtered.visibleText.isNotEmpty()) onVisibleText(filtered.visibleText)
-                        if (filtered.shouldStop && stopTriggered.compareAndSet(false, true)) {
-                            runCatching { cancelProcess() }
-                                .onFailure { Log.w(TAG, "Unable to cancel Session after stop marker", it) }
-                        }
-                    }
-
-                    override fun onDone() {
-                        if (!stopTriggered.get()) {
-                            val trailing = stopFilter.finish()
-                            if (trailing.isNotEmpty()) onVisibleText(trailing)
-                        }
-                        complete(Result.success(Unit))
-                    }
-
-                    override fun onError(throwable: Throwable) {
-                        if (stopTriggered.get() && throwable is CancellationException) {
-                            complete(Result.success(Unit))
-                        } else {
-                            complete(Result.failure(throwable))
-                        }
-                    }
-                }
-            )
-        } catch (t: Throwable) {
-            complete(Result.failure(t))
+        override fun close() {
+            runCatching { session.close() }
         }
     }
 
@@ -312,6 +462,7 @@ class LocalInferenceEngine(
         const val LOCAL_TOP_K = 40
         const val LOCAL_TOP_P = 0.8
         const val LOCAL_TEMPERATURE = 0.35
+        const val MAX_TOOL_ROUNDS = 2
         internal val LOCAL_STOP_SEQUENCES = listOf(
             "<|im_end|>",
             "<|endoftext|>",
@@ -320,6 +471,45 @@ class LocalInferenceEngine(
             "User:"
         )
         private const val TAG = "LocalInferenceEngine"
+    }
+}
+
+internal object LocalToolCallParser {
+    private val json = Json { ignoreUnknownKeys = true }
+    private val tagRegex = Regex("""<tool_call>\s*([\s\S]*?)\s*</tool_call>""", RegexOption.IGNORE_CASE)
+
+    fun parse(rawOutput: String): ParsedLocalToolCall? {
+        val trimmed = rawOutput.trim()
+        if (trimmed.isBlank()) return null
+        val taggedCandidate = tagRegex.find(trimmed)?.groupValues?.getOrNull(1)?.trim()
+        val candidate = stripCodeFences(taggedCandidate ?: trimmed)
+        val jsonCandidate = extractJsonObject(candidate) ?: return null
+
+        val obj = runCatching { json.parseToJsonElement(jsonCandidate).jsonObject }.getOrNull() ?: return null
+        val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        if (name.isBlank()) return null
+
+        val argsElement = obj["arguments"] ?: obj["args"]
+        val argsObj = runCatching { argsElement?.jsonObject }.getOrNull() ?: JsonObject(emptyMap())
+        return ParsedLocalToolCall(name = name, arguments = argsObj)
+    }
+
+    private fun stripCodeFences(raw: String): String {
+        val clean = raw.trim()
+        if (!clean.startsWith("```")) return clean
+        return clean
+            .removePrefix("```json")
+            .removePrefix("```JSON")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+    }
+
+    private fun extractJsonObject(raw: String): String? {
+        val start = raw.indexOf('{')
+        val end = raw.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        return raw.substring(start, end + 1)
     }
 }
 

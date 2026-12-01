@@ -151,7 +151,7 @@ class TermuxSshBridge(
             }
             session = jsch.getSession(username, host, port).apply {
                 if (password.isNotBlank() && privateKey.isBlank()) {
-                    setPassword(password)
+                    setPassword(password.toByteArray(StandardCharsets.UTF_8))
                 }
                 setConfig("StrictHostKeyChecking", "no")
                 setConfig("PreferredAuthentications", "publickey,password,keyboard-interactive")

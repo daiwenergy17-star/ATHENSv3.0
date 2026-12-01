@@ -164,6 +164,10 @@ class AthensViewModel(
         viewModelScope.launch { repository.setGeminiModelId(modelId) }
     }
 
+    fun setLiveModelId(modelId: String) {
+        viewModelScope.launch { repository.setLiveModelId(modelId) }
+    }
+
     fun saveCustomGeminiApiKey(apiKey: String) {
         viewModelScope.launch {
             repository.setCustomGeminiApiKey(apiKey)

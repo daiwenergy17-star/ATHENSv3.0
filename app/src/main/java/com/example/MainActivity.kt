@@ -465,6 +465,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             },
                             onSelectVoiceLanguage = viewModel::setVoiceLanguageTag,
                             onSelectGeminiModel = viewModel::setGeminiModelId,
+                            onSelectLiveModel = viewModel::setLiveModelId,
                             onSaveApiKey = viewModel::saveCustomGeminiApiKey,
                             onTestGeminiConnection = viewModel::testGeminiConnection,
                             onSelectBackend = viewModel::setPreferredBackend,

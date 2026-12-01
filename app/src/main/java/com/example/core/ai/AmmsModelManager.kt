@@ -55,10 +55,12 @@ class AmmsModelManager(
         }
     }
 
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .build()
+    private val httpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .build()
+    }
 
     private val _downloadProgress = MutableStateFlow<ModelDownloadProgress?>(null)
     val downloadProgress: StateFlow<ModelDownloadProgress?> = _downloadProgress.asStateFlow()

@@ -632,6 +632,86 @@ class SovereignToolRegistry(
         )
     }
 
+    fun offlineToolPromptCatalog(): String = """
+        [OFFLINE TOOLS AVAILABLE]
+        When you need verified device status, time, math, memory, protocols, or offline Android OS actions, output ONLY:
+        <tool_call>{"name":"TOOL_NAME","arguments":{...}}</tool_call>
+        Then wait for <tool_response> before giving your final answer.
+        Available offline tools:
+        - get_device_telemetry()
+        - get_current_datetime()
+        - evaluate_math_or_unit(expression)
+        - search_audit_logs(query, limit)
+        - get_model_status()
+        - test_proactive_alert()
+        - search_total_recall_memory(query, limit)
+        - save_memory_note(title, content, tags)
+        - summarize_recent_context(topic, limit)
+        - list_protocols()
+        - run_protocol(protocol_name) // offline-safe steps only
+        - read_screen_ui()
+        - click_ui_element(query)
+        - input_ui_text(text, label)
+        - scroll_screen(direction: "forward"|"backward")
+        - global_nav_action(action: "BACK"|"HOME"|"RECENTS"|"NOTIFICATIONS")
+        - open_app(package_or_name)
+        - dial_phone(phone_number)
+        - send_sms(phone_number, message)
+        - open_navigation(destination)
+        - set_alarm(hour, minute, label)
+        - create_calendar_event(title, begin_millis, end_millis)
+    """.trimIndent()
+
+    suspend fun executeOfflineTool(name: String, args: JsonObject): ToolExecutionEvent {
+        val normalized = name.trim()
+        if (normalized !in OFFLINE_TOOL_NAMES) {
+            val errorJson = """{"success":false,"error":"Tool '$normalized' is unavailable in Offline LiteRT-LM mode."}"""
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "TOOL",
+                    actionName = "$normalized [Offline]",
+                    inputPayload = args.toString().take(500),
+                    outputPayload = errorJson,
+                    success = false,
+                    durationMs = 1L
+                )
+            )
+            return ToolExecutionEvent(
+                toolName = normalized,
+                argumentsJson = args.toString(),
+                resultJson = errorJson,
+                success = false,
+                durationMs = 1L
+            )
+        }
+        if (normalized == "run_protocol") {
+            val start = SystemClock.elapsedRealtime()
+            val nameOrId = args["protocol_name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val resultString = handleRunOfflineProtocol(nameOrId)
+            val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+            val ok = !resultString.contains("\"success\":false")
+            val argsStr = args.toString()
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "TOOL",
+                    actionName = "run_protocol [Offline]",
+                    inputPayload = argsStr.take(500),
+                    outputPayload = resultString.take(1200),
+                    success = ok,
+                    durationMs = duration
+                )
+            )
+            return ToolExecutionEvent(
+                toolName = normalized,
+                argumentsJson = argsStr,
+                resultJson = resultString,
+                success = ok,
+                durationMs = duration
+            )
+        }
+        return executeCloudTool(normalized, args)
+    }
+
 
 
     fun createLiteRtToolSet(
@@ -954,7 +1034,7 @@ class SovereignToolRegistry(
                 var success = true
                 val output = try {
                     val rawOutput = block()
-                    (sanitizePayload(rawOutput) as? String) ?: rawOutput.toString()
+                    (sanitizePayload(rawOutput) as? String) ?: rawOutput
                 } catch (e: Exception) {
                     success = false
                     """{"error":"${e.localizedMessage ?: "Execution error"}"}"""

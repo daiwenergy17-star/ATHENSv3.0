@@ -69,4 +69,30 @@ class LocalQwenPromptAndStopFilterTest {
         assertFalse(prompt.contains("must not be injected"))
         assertFalse(prompt.contains("{{"))
     }
+
+    @Test
+    fun localToolCallParserHandlesTaggedFencedStandaloneAndInvalidOutputs() {
+        val tagged = LocalToolCallParser.parse(
+            """<tool_call>{"name":"evaluate_math_or_unit","arguments":{"expression":"6*7"}}</tool_call>"""
+        )
+        assertEquals("evaluate_math_or_unit", tagged?.name)
+        assertEquals("6*7", tagged?.arguments?.get("expression")?.toString()?.trim('"'))
+
+        val fenced = LocalToolCallParser.parse(
+            """
+            ```json
+            {"name":"get_device_telemetry","args":{}}
+            ```
+            """.trimIndent()
+        )
+        assertEquals("get_device_telemetry", fenced?.name)
+        assertTrue(fenced?.arguments?.isEmpty() == true)
+
+        val standalone = LocalToolCallParser.parse("""{"name":"get_current_datetime","arguments":{}}""")
+        assertEquals("get_current_datetime", standalone?.name)
+
+        assertEquals(null, LocalToolCallParser.parse(""))
+        assertEquals(null, LocalToolCallParser.parse("สวัสดีครับนายท่าน"))
+        assertEquals(null, LocalToolCallParser.parse("""{"arguments":{"x":1}}"""))
+    }
 }

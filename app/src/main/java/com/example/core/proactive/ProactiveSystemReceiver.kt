@@ -20,14 +20,27 @@ class ProactiveSystemReceiver : BroadcastReceiver() {
             else -> null
         }
         if (powerAlert != null) {
+            val alertKey = if (action == Intent.ACTION_POWER_CONNECTED) "power-connected" else "power-disconnected"
             val pendingResult = goAsync()
             CoroutineScope(Dispatchers.Default).launch {
                 try {
-                    ProactiveAlertBus.publish(
-                        key = if (action == Intent.ACTION_POWER_CONNECTED) "power-connected" else "power-disconnected",
+                    val alertsEnabled = runCatching {
+                        (context.applicationContext as? com.example.AthensApplication)
+                            ?.container?.preferences?.currentSettings()?.proactiveAlertsEnabled
+                    }.getOrNull() ?: true
+                    if (!alertsEnabled) return@launch
+                    val published = ProactiveAlertBus.publish(
+                        key = alertKey,
                         message = powerAlert,
                         cooldownMs = 5_000L
                     )
+                    if (published) {
+                        ProactiveNotificationHelper.postFallbackNotificationIfServiceInactive(
+                            context = context,
+                            key = alertKey,
+                            message = powerAlert
+                        )
+                    }
                 } finally {
                     pendingResult.finish()
                 }

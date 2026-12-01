@@ -186,7 +186,7 @@ class IntelligenceRouter(
                             userPrompt = prompt,
                             activeVisualSummary = sensoryCortexManager?.snapshot?.value?.lastVisualSummary.orEmpty(),
                             maxChars = 420
-                        )?.toString().orEmpty()
+                        ).orEmpty()
                     }.getOrDefault("")
                     val localPlainTextPrompt = runCatching { prompt.trim() }.getOrDefault("")
                     val localHistory = history.map { message ->

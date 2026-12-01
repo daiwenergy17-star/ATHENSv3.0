@@ -58,6 +58,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,6 +102,7 @@ import com.example.ui.theme.HolographicCyan
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.SovereignAmber
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
@@ -120,7 +122,9 @@ class FloatingHudOverlay(
     private val onCaptureScreen: () -> Unit = {},
     private val liveSessionFlow: StateFlow<GeminiLiveSessionState> = AthensAmbientService.liveSessionState,
     private val liveAmplitudeFlow: StateFlow<Float> = AthensAmbientService.liveMicAmplitude,
-    private val onToggleLiveSession: () -> Unit = {}
+    private val onToggleLiveSession: () -> Unit = {},
+    private val proactiveAlertRevisionFlow: StateFlow<Long> = MutableStateFlow(0L),
+    private val onDismissProactiveAlert: () -> Unit = {}
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var rootContainer: DraggableOverlayContainer? = null
@@ -186,12 +190,15 @@ class FloatingHudOverlay(
                     val voiceState by voiceStateFlow.collectAsStateWithLifecycle()
                     val sensoryState by sensoryStateFlow.collectAsStateWithLifecycle()
                     val proactiveAlert by proactiveAlertFlow.collectAsStateWithLifecycle()
+                    val proactiveAlertRevision by proactiveAlertRevisionFlow.collectAsStateWithLifecycle()
                     val liveSession by liveSessionFlow.collectAsStateWithLifecycle()
                     val liveAmplitude by liveAmplitudeFlow.collectAsStateWithLifecycle()
                     FloatingHudRoot(
                         state = voiceState,
                         sensoryState = sensoryState,
                         proactiveAlert = proactiveAlert,
+                        proactiveAlertRevision = proactiveAlertRevision,
+                        onDismissProactiveAlert = onDismissProactiveAlert,
                         liveSessionState = liveSession,
                         liveAmplitude = liveAmplitude,
                         onToggleLiveSession = onToggleLiveSession,
@@ -433,6 +440,8 @@ private fun FloatingHudRoot(
     state: VoiceCortexState,
     sensoryState: SensoryCortexSnapshot,
     proactiveAlert: String?,
+    proactiveAlertRevision: Long = 0L,
+    onDismissProactiveAlert: () -> Unit = {},
     liveSessionState: GeminiLiveSessionState,
     liveAmplitude: Float,
     onToggleLiveSession: () -> Unit,
@@ -462,23 +471,11 @@ private fun FloatingHudRoot(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!proactiveAlert.isNullOrBlank()) {
-            Surface(
-                color = DeepNavySurface,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, SovereignAmber.copy(alpha = 0.65f)),
-                modifier = Modifier.widthIn(max = 300.dp)
-            ) {
-                Text(
-                    text = proactiveAlert,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                )
-            }
-        }
+        ProactiveAlertBanner(
+            alertText = proactiveAlert,
+            revision = proactiveAlertRevision,
+            onDismiss = onDismissProactiveAlert
+        )
         AnimatedContent(
         targetState = state.isHudExpanded,
         label = "hud_expand"
@@ -873,6 +870,59 @@ private fun ExpandedHudPanel(
                         maxLines = 1
                     )
                 }
+            }
+        }
+    }
+}
+
+internal const val PROACTIVE_BANNER_AUTO_DISMISS_MS = 9_000L
+
+@Composable
+internal fun ProactiveAlertBanner(
+    alertText: String?,
+    revision: Long = 0L,
+    autoDismissMillis: Long = PROACTIVE_BANNER_AUTO_DISMISS_MS,
+    onDismiss: () -> Unit
+) {
+    if (alertText.isNullOrBlank()) return
+
+    LaunchedEffect(alertText, revision) {
+        delay(autoDismissMillis)
+        onDismiss()
+    }
+
+    Surface(
+        color = DeepNavySurface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, SovereignAmber.copy(alpha = 0.65f)),
+        modifier = Modifier
+            .widthIn(max = 300.dp)
+            .testTag("hud_proactive_banner")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
+        ) {
+            Text(
+                text = alertText,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .size(40.dp)
+                    .testTag("hud_proactive_dismiss_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Dismiss proactive alert",
+                    tint = SovereignAmber,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }

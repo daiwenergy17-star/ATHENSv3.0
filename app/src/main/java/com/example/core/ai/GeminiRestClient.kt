@@ -57,11 +57,13 @@ class GeminiRestClient(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
-        .build()
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
 
     fun streamConversation(
         apiKey: String,
@@ -129,7 +131,7 @@ class GeminiRestClient(
                 }
             }.toString()
 
-            val cleanModelId = DEFAULT_MODEL_ID
+            val cleanModelId = modelId.trim().removePrefix("models/").ifBlank { DEFAULT_MODEL_ID }
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModelId:streamGenerateContent?alt=sse&key=$apiKey"
             val request = Request.Builder()
                 .url(url)
@@ -298,7 +300,7 @@ class GeminiRestClient(
                 }
             }.toString()
 
-            val cleanModelId = DEFAULT_MODEL_ID
+            val cleanModelId = modelId.trim().removePrefix("models/").ifBlank { DEFAULT_MODEL_ID }
             val request = Request.Builder()
                 .url("https://generativelanguage.googleapis.com/v1beta/models/$cleanModelId:generateContent?key=$apiKey")
                 .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))

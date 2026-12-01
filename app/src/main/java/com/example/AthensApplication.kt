@@ -1,7 +1,6 @@
 package com.example
 
 import android.app.Application
-import android.content.ComponentCallbacks2
 import com.example.core.automation.CrossAppAutomationController
 import com.example.core.ai.AmmsModelManager
 import com.example.core.ai.GeminiRestClient
@@ -245,7 +244,7 @@ class AthensApplication : Application() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL &&
+        if (level >= TRIM_MEMORY_RUNNING_CRITICAL_LEVEL &&
             ::container.isInitialized &&
             container.localInferenceEngine.state.value.isLoaded
         ) {
@@ -253,5 +252,9 @@ class AthensApplication : Application() {
                 container.ammsModelManager.unloadOnLowMemory("Android onTrimMemory level=$level")
             }
         }
+    }
+
+    companion object {
+        private const val TRIM_MEMORY_RUNNING_CRITICAL_LEVEL = 15
     }
 }

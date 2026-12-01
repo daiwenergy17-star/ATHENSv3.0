@@ -304,6 +304,22 @@ class TotalRecallMemoryManager(
         )
     }
 
+    suspend fun buildLiveSessionContextBlock(
+        limit: Int = 5,
+        activeVisualSummary: String = "",
+        maxChars: Int = 720
+    ): String {
+        val safeLimit = limit.coerceIn(1, 10)
+        val total = memoryDao.countMemories()
+        val recent = if (total > 0) memoryDao.getRecentMemories(safeLimit) else emptyList()
+        return formatCrossContextBlock(
+            entries = recent,
+            activeVisualSummary = activeVisualSummary,
+            pendingVisualSource = null,
+            maxChars = maxChars
+        )
+    }
+
     suspend fun buildCrossContextBlock(
         userPrompt: String,
         activeVisualSummary: String = "",
