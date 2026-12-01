@@ -727,11 +727,34 @@ class SovereignToolRegistry(
                 systemIntentController?.setAlarm(hour, minute, label) ?: """{"success":false}"""
             }
 
-        @Tool(description = "Open calendar editor with event title and epoch-millisecond time range.")
-        fun create_calendar_event(@ToolParam(description = "Event title.") title: String, @ToolParam(description = "Start epoch milliseconds.") begin_millis: Long, @ToolParam(description = "End epoch milliseconds.") end_millis: Long): String =
-            executeSync("create_calendar_event", """{"title":"$title","begin_millis":$begin_millis,"end_millis":$end_millis}""") {
-                systemIntentController?.createCalendarEvent(title, begin_millis, end_millis) ?: """{"success":false}"""
+        @Tool(description = "Open calendar editor with event title and epoch-millisecond time range supplied as decimal strings.")
+        fun create_calendar_event(
+            @ToolParam(description = "Event title.")
+            title: String,
+            @ToolParam(description = "Start epoch milliseconds as a decimal string.")
+            begin_millis: String,
+            @ToolParam(description = "End epoch milliseconds as a decimal string.")
+            end_millis: String
+        ): String = executeSync(
+            "create_calendar_event",
+            buildJsonObject {
+                put("title", title)
+                put("begin_millis", begin_millis)
+                put("end_millis", end_millis)
+            }.toString()
+        ) {
+            val beginMillis = begin_millis.toLongOrNull()
+            val endMillis = end_millis.toLongOrNull()
+            if (beginMillis == null || endMillis == null || endMillis <= beginMillis) {
+                buildJsonObject {
+                    put("success", false)
+                    put("error", "begin_millis and end_millis must be valid increasing epoch-millisecond strings.")
+                }.toString()
+            } else {
+                systemIntentController?.createCalendarEvent(title, beginMillis, endMillis)
+                    ?: """{"success":false,"error":"OS Intent controller unavailable"}"""
             }
+        }
 
         private fun executeSync(name: String, argsJson: String, block: suspend () -> String): String = runBlocking {
             val start = SystemClock.elapsedRealtime()
