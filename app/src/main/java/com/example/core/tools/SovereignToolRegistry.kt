@@ -1327,7 +1327,7 @@ class SovereignToolRegistry(
     companion object {
         const val YOUTUBE_MUSIC_PACKAGE = YouTubeMusicLauncher.YOUTUBE_MUSIC_PACKAGE
         internal val OFFLINE_TOOL_NAMES = setOf(
-                "get_device_telemetry", "get_current_datetime", "evaluate_math_or_unit", "search_audit_logs",
+                "get_device_telemetry", "get_current_datetime", "evaluate_math_or_unit", "search_audit_logs", "test_proactive_alert",
                 "get_model_status", "search_total_recall_memory", "save_memory_note", "summarize_recent_context",
                 "list_protocols", "run_protocol", "read_screen_ui", "click_ui_element", "input_ui_text",
                 "scroll_screen", "global_nav_action", "open_app", "dial_phone", "send_sms",
