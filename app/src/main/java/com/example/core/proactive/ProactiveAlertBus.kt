@@ -19,10 +19,12 @@ object ProactiveAlertBus {
     private val lastPublishedAt = mutableMapOf<String, Long>()
     private val mutableAlerts = MutableSharedFlow<ProactiveAlert>(
         replay = 1,
-        extraBufferCapacity = 16,
+        extraBufferCapacity = 64,
         onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
-    val alerts: SharedFlow<ProactiveAlert> = mutableAlerts
+    val events: SharedFlow<ProactiveAlert> = mutableAlerts
+    /** Backwards-compatible alias for existing consumers. */
+    val alerts: SharedFlow<ProactiveAlert> = events
 
     suspend fun publish(
         key: String,
