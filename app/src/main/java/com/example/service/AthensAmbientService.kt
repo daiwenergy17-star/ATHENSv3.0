@@ -64,6 +64,8 @@ class AthensAmbientService : Service() {
     private var liveStartupJob: Job? = null
     private var liveAudioJob: Job? = null
     private var liveStateObserverJob: Job? = null
+    @Volatile
+    private var liveSessionRequested = false
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_SCREEN_OFF) stopLiveSession()
@@ -290,7 +292,7 @@ class AthensAmbientService : Service() {
         }
     }
 
-    private fun promoteToForeground(state: VoiceCortexState, liveMicActive: Boolean = liveClient != null) {
+    private fun promoteToForeground(state: VoiceCortexState, liveMicActive: Boolean = liveSessionRequested) {
         // HUD visibility alone must never request microphone or mediaProjection foreground-service types.
         val micActive = liveMicActive || state.phase == VoicePhase.LISTENING || state.phase == VoicePhase.SPEAKING
         val micReady = micActive && PermissionHelper.hasRecordAudioPermission(this)
@@ -416,6 +418,7 @@ class AthensAmbientService : Service() {
                 check(apiKey.isNotBlank()) { "Gemini API key is not configured." }
 
                 // Promote with the microphone type before opening AudioRecord.
+                liveSessionRequested = true
                 promoteToForeground(voiceCortex.state.value, liveMicActive = true)
                 val client = GeminiLiveWebSocketClient(
                     apiKey = apiKey,
@@ -452,6 +455,7 @@ class AthensAmbientService : Service() {
                 liveAudioJob?.cancel()
                 liveClient?.release()
                 liveClient = null
+                liveSessionRequested = false
                 liveStateObserverJob?.cancel()
                 liveStateObserverJob = null
                 _liveMicAmplitude.value = 0f
@@ -469,6 +473,7 @@ class AthensAmbientService : Service() {
         liveStateObserverJob = null
         liveClient?.release()
         liveClient = null
+        liveSessionRequested = false
         _liveMicAmplitude.value = 0f
         _liveSessionState.value = GeminiLiveSessionState()
         if (updateForeground) {
