@@ -1,6 +1,6 @@
 package com.example.core.voice
 
-import android.util.Base64
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +26,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.util.Base64
 
 fun interface GeminiLiveSocketFactory {
     fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket
@@ -48,9 +49,10 @@ class GeminiLiveWebSocketClient(
     private val socketFactory: GeminiLiveSocketFactory =
         GeminiLiveSocketFactory { request, listener ->
             okHttpClient.newWebSocket(request, listener)
-        }
+        },
+    private val coroutineDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + coroutineDispatcher)
     private val audioQueue = Channel<ByteArray>(Channel.UNLIMITED)
 
     init {
@@ -112,7 +114,7 @@ class GeminiLiveWebSocketClient(
                         "audio",
                         buildJsonObject {
                             put("mimeType", INPUT_AUDIO_MIME_TYPE)
-                            put("data", Base64.encodeToString(pcm16Mono16k, Base64.NO_WRAP))
+                            put("data", Base64.getEncoder().encodeToString(pcm16Mono16k))
                         }
                     )
                 }
@@ -274,7 +276,7 @@ class GeminiLiveWebSocketClient(
             if (!mimeType.startsWith("audio/pcm") || encodedData.isBlank()) return@forEach
 
             val pcmBytes = runCatching {
-                Base64.decode(encodedData, Base64.DEFAULT)
+                Base64.getDecoder().decode(encodedData)
             }.getOrNull() ?: return@forEach
 
             _state.update {
