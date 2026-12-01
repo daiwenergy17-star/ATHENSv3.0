@@ -19,6 +19,19 @@ class ProactiveEngineWorker(
             ?: return Result.retry()
         if (!settings.proactiveAlertsEnabled) return Result.success()
 
+        when (inputData.getString(KEY_TRIGGER_ACTION)) {
+            Intent.ACTION_POWER_CONNECTED -> ProactiveAlertBus.publish(
+                key = "power-connected",
+                message = "เชื่อมต่อสายชาร์จแล้ว",
+                cooldownMs = 5_000L
+            )
+            Intent.ACTION_POWER_DISCONNECTED -> ProactiveAlertBus.publish(
+                key = "power-disconnected",
+                message = "ถอดสายชาร์จแล้ว",
+                cooldownMs = 5_000L
+            )
+        }
+
         val batteryIntent = applicationContext.registerReceiver(null, IntentFilterCompat.batteryChanged())
             ?: return Result.retry()
         val level = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
@@ -55,6 +68,10 @@ class ProactiveEngineWorker(
             importance = 1
         )
         return Result.success()
+    }
+
+    companion object {
+        const val KEY_TRIGGER_ACTION = "proactive_trigger_action"
     }
 }
 
