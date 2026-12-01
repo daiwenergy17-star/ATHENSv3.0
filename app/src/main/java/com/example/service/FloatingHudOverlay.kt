@@ -485,7 +485,11 @@ private fun FloatingHudRoot(
         if (!expanded) {
             CollapsedHudOrb(
                 phase = state.phase,
-                rmsNormalized = if (liveSessionState.status == GeminiLiveConnectionStatus.Listening) liveAmplitude else state.rmsNormalized,
+                rmsNormalized = when (liveSessionState.status) {
+                    GeminiLiveConnectionStatus.Listening -> liveAmplitude
+                    GeminiLiveConnectionStatus.Speaking -> liveSessionState.outputAmplitude
+                    else -> state.rmsNormalized
+                },
                 accent = accent,
                 liveStatus = liveSessionState.status,
                 onClick = onTapOrb
