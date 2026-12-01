@@ -211,6 +211,32 @@ class AthensServiceContainer(application: Application) {
         )
     }
 
+    val gitHubEvolutionClient: com.example.core.evolution.GitHubEvolutionClient by lazy {
+        com.example.core.evolution.GitHubEvolutionClient(
+            preferences = preferences,
+            auditLogDao = database.auditLogDao()
+        )
+    }
+
+    val ciBuildMonitor: com.example.core.evolution.CiBuildMonitor by lazy {
+        com.example.core.evolution.CiBuildMonitor(
+            preferences = preferences,
+            auditLogDao = database.auditLogDao(),
+            memoryManager = totalRecallMemoryManager
+        )
+    }
+
+    val selfOtaInstaller: com.example.core.evolution.SelfOtaInstaller by lazy {
+        com.example.core.evolution.SelfOtaInstaller(
+            context = application,
+            preferences = preferences,
+            auditLogDao = database.auditLogDao(),
+            rootEscalationEngine = rootEscalationEngine,
+            memoryManager = totalRecallMemoryManager,
+            ciBuildMonitor = ciBuildMonitor
+        )
+    }
+
     val toolRegistry: SovereignToolRegistry by lazy {
         SovereignToolRegistry(
             telemetryCollector = telemetryCollector,
@@ -235,7 +261,10 @@ class AthensServiceContainer(application: Application) {
             networkDiscoveryEngine = networkDiscoveryEngine,
             systemShellBridge = systemShellBridge,
             rootEscalationEngine = rootEscalationEngine,
-            adaptiveExecutionLoop = adaptiveExecutionLoop
+            adaptiveExecutionLoop = adaptiveExecutionLoop,
+            gitHubEvolutionClient = gitHubEvolutionClient,
+            ciBuildMonitor = ciBuildMonitor,
+            selfOtaInstaller = selfOtaInstaller
         )
     }
 
@@ -297,7 +326,10 @@ class AthensServiceContainer(application: Application) {
             networkDiscoveryEngine = networkDiscoveryEngine,
             systemShellBridge = systemShellBridge,
             rootEscalationEngine = rootEscalationEngine,
-            adaptiveExecutionLoop = adaptiveExecutionLoop
+            adaptiveExecutionLoop = adaptiveExecutionLoop,
+            gitHubEvolutionClient = gitHubEvolutionClient,
+            ciBuildMonitor = ciBuildMonitor,
+            selfOtaInstaller = selfOtaInstaller
         )
     }
 

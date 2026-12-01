@@ -14,6 +14,9 @@ import com.example.core.bridge.MqttPublishRequest
 import com.example.core.bridge.TermuxSshBridge
 import com.example.core.automation.CrossAppAutomationController
 import com.example.core.automation.SystemIntentController
+import com.example.core.evolution.CiBuildMonitor
+import com.example.core.evolution.GitHubEvolutionClient
+import com.example.core.evolution.SelfOtaInstaller
 import com.example.core.media.MediaPipelineManager
 import com.example.core.media.YouTubeMusicLauncher
 import com.example.core.memory.MemoryIngestResult
@@ -108,8 +111,40 @@ class SovereignToolRegistry(
     private val networkDiscoveryEngine: NetworkDiscoveryEngine? = null,
     private val systemShellBridge: SystemShellBridge? = null,
     private val rootEscalationEngine: RootEscalationEngine? = null,
-    private val adaptiveExecutionLoop: AdaptiveExecutionLoop? = null
+    private val adaptiveExecutionLoop: AdaptiveExecutionLoop? = null,
+    private val gitHubEvolutionClient: GitHubEvolutionClient? = null,
+    private val ciBuildMonitor: CiBuildMonitor? = null,
+    private val selfOtaInstaller: SelfOtaInstaller? = null
 ) {
+    private val effectiveGitHubClient: GitHubEvolutionClient by lazy {
+        gitHubEvolutionClient ?: GitHubEvolutionClient(
+            preferences = preferences,
+            auditLogDao = auditLogDao
+        )
+    }
+
+    private val effectiveCiMonitor: CiBuildMonitor by lazy {
+        ciBuildMonitor ?: CiBuildMonitor(
+            preferences = preferences,
+            auditLogDao = auditLogDao,
+            memoryManager = memoryManager
+        )
+    }
+
+    private val effectiveOtaInstaller: SelfOtaInstaller? by lazy {
+        selfOtaInstaller ?: context?.let { ctx ->
+            effectiveRootEscalation?.let { engine ->
+                SelfOtaInstaller(
+                    context = ctx,
+                    preferences = preferences,
+                    auditLogDao = auditLogDao,
+                    rootEscalationEngine = engine,
+                    memoryManager = memoryManager,
+                    ciBuildMonitor = effectiveCiMonitor
+                )
+            }
+        }
+    }
     private val effectiveWeatherClient: GlobalWeatherClient by lazy {
         globalWeatherClient ?: GlobalWeatherClient(auditLogDao = auditLogDao)
     }
@@ -656,6 +691,50 @@ class SovereignToolRegistry(
                     ),
                     required = listOf("target_action")
                 ))
+                add(functionTool(
+                    name = "inspect_self_code",
+                    description = "Inspect ATHENS's own GitHub repository structure or read a specific source file from branch (uses saved GitHub PAT & Repo in Settings).",
+                    properties = listOf(
+                        Triple("mode", "STRING", "Operation: 'list' (default) to list directory contents, or 'read' to read and decode file content."),
+                        Triple("path", "STRING", "Relative repository path (e.g. 'app/src/main/java/com/example/MainActivity.kt' or empty for root)."),
+                        Triple("branch", "STRING", "Git branch or ref to inspect (defaults to 'main').")
+                    ),
+                    required = emptyList()
+                ))
+                add(functionTool(
+                    name = "propose_self_patch",
+                    description = "Create an auto-branch (athens-auto/<timestamp>-<slug>) from main, commit a Base64 code patch to that branch, and automatically open a Pull Request (never pushes directly to protected main).",
+                    properties = listOf(
+                        Triple("slug", "STRING", "Short kebab-case change identifier for the auto-branch name."),
+                        Triple("file_path", "STRING", "Target repository file path to create or update."),
+                        Triple("new_content", "STRING", "Complete UTF-8 source text of the updated file."),
+                        Triple("commit_message", "STRING", "Clear commit message describing the fix or feature."),
+                        Triple("pr_title", "STRING", "Optional Pull Request title."),
+                        Triple("pr_body", "STRING", "Optional Pull Request summary body."),
+                        Triple("base_branch", "STRING", "Optional base branch to fork from (defaults to 'main').")
+                    ),
+                    required = listOf("slug", "file_path", "new_content", "commit_message")
+                ))
+                add(functionTool(
+                    name = "check_ci_build_status",
+                    description = "Check GitHub Actions CI build status for a branch or commit SHA, extract compiler/test failure excerpts for self-healing diagnosis, or discover APK artifact URLs when green.",
+                    properties = listOf(
+                        Triple("branch", "STRING", "Optional branch filter (e.g. 'main' or 'athens-auto/...')."),
+                        Triple("commit_sha", "STRING", "Optional head commit SHA prefix filter."),
+                        Triple("max_retries", "INTEGER", "Bounded self-healing retry budget (1-5, default 3)."),
+                        Triple("current_retry", "INTEGER", "Current self-healing attempt count (0-5, default 0).")
+                    ),
+                    required = emptyList()
+                ))
+                add(functionTool(
+                    name = "trigger_self_ota_update",
+                    description = "Download the latest green GitHub Actions APK artifact, unzip safely to app cache, and install via 2-tier escalation (Silent Root/Shizuku pm install -r, or Standard FileProvider + REQUEST_INSTALL_PACKAGES).",
+                    properties = listOf(
+                        Triple("artifact_url", "STRING", "Optional direct GitHub artifact zip or APK download URL; blank auto-picks the latest green CI APK artifact."),
+                        Triple("branch", "STRING", "Branch to query for green CI APK artifacts if artifact_url is empty (defaults to 'main').")
+                    ),
+                    required = emptyList()
+                ))
             }
         })
     }
@@ -930,6 +1009,30 @@ class SovereignToolRegistry(
                     timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: AdaptiveExecutionRequest.DEFAULT_TIMEOUT_MS,
                     offlineOnly = false
                 )
+                "inspect_self_code" -> handleInspectSelfCode(
+                    mode = args["mode"]?.jsonPrimitive?.contentOrNull ?: "list",
+                    path = args["path"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    branch = args["branch"]?.jsonPrimitive?.contentOrNull ?: "main"
+                )
+                "propose_self_patch" -> handleProposeSelfPatch(
+                    slug = args["slug"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    filePath = args["file_path"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    newContent = args["new_content"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    commitMessage = args["commit_message"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    prTitle = args["pr_title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    prBody = args["pr_body"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    baseBranch = args["base_branch"]?.jsonPrimitive?.contentOrNull ?: "main"
+                )
+                "check_ci_build_status" -> handleCheckCiBuildStatus(
+                    branch = args["branch"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    commitSha = args["commit_sha"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    maxRetries = args["max_retries"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: com.example.core.evolution.CiBuildMonitor.DEFAULT_MAX_RETRIES,
+                    currentRetry = args["current_retry"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+                )
+                "trigger_self_ota_update" -> handleTriggerSelfOtaUpdate(
+                    artifactUrl = args["artifact_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    branch = args["branch"]?.jsonPrimitive?.contentOrNull ?: "main"
+                )
                 else -> {
                     success = false
                     """{"error":"Unknown sovereign tool: $name"}"""
@@ -945,15 +1048,23 @@ class SovereignToolRegistry(
             "input_ui_text" -> """{"text":"[REDACTED]","label":"${args["label"]?.jsonPrimitive?.contentOrNull.orEmpty()}"}"""
             "send_sms" -> """{"phone_number":"[REDACTED]","message":"[REDACTED]"}"""
             "publish_mqtt_message" -> """{"host":"${args["host"]?.jsonPrimitive?.contentOrNull.orEmpty()}","topic":"${args["topic"]?.jsonPrimitive?.contentOrNull.orEmpty()}","payload":"[REDACTED]","username":"[REDACTED]","password":"[REDACTED]"}"""
+            "propose_self_patch" -> """{"slug":"${args["slug"]?.jsonPrimitive?.contentOrNull.orEmpty()}","file_path":"${args["file_path"]?.jsonPrimitive?.contentOrNull.orEmpty()}","commit_message":"${args["commit_message"]?.jsonPrimitive?.contentOrNull.orEmpty().take(120)}"}"""
             else -> args.toString()
         }
+        val topLevelOnlyTools = setOf(
+            "execute_with_escalation",
+            "inspect_self_code",
+            "propose_self_patch",
+            "check_ci_build_status",
+            "trigger_self_ota_update"
+        )
         if (name in setOf("read_screen_ui", "click_ui_element", "input_ui_text", "scroll_screen", "global_nav_action", "open_app",
                 "dial_phone", "send_sms", "open_navigation", "set_alarm", "create_calendar_event", "publish_mqtt_message",
                 "run_autonomous_task", "execute_sandbox_script", "get_global_weather", "fetch_satellite_layer",
                 "list_remote_cameras", "capture_stream_feed", "scan_local_network", "send_raw_socket_command",
                 "execute_system_shell", "tap_screen_coordinates", "swipe_screen_gesture",
-                "probe_system_access_tiers", "execute_with_escalation")) {
-            val failedTopLevel = if (name == "execute_with_escalation") {
+                "probe_system_access_tiers") || name in topLevelOnlyTools) {
+            val failedTopLevel = if (name in topLevelOnlyTools) {
                 resultString.startsWith("{\"success\":false") || resultString.startsWith("{\"error\"")
             } else {
                 resultString.contains("\"success\":false") || resultString.contains("\"available\":false")
@@ -1685,6 +1796,41 @@ class SovereignToolRegistry(
                 timeoutMs = AdaptiveExecutionRequest.DEFAULT_TIMEOUT_MS,
                 offlineOnly = false
             )
+        }
+
+        @Tool(description = "Inspect ATHENS GitHub repo files or read source code.")
+        fun inspect_self_code(
+            @ToolParam(description = "list or read") mode: String,
+            @ToolParam(description = "Repository file or directory path") path: String,
+            @ToolParam(description = "Branch name, e.g. main") branch: String
+        ): String = executeSync("inspect_self_code", """{"mode":"$mode","path":"$path","branch":"$branch"}""") {
+            handleInspectSelfCode(mode, path, branch)
+        }
+
+        @Tool(description = "Create an auto-branch, commit a Base64 patch, and open a PR on GitHub.")
+        fun propose_self_patch(
+            @ToolParam(description = "Short branch slug") slug: String,
+            @ToolParam(description = "Target file path") file_path: String,
+            @ToolParam(description = "Updated UTF-8 file text") new_content: String,
+            @ToolParam(description = "Commit message") commit_message: String
+        ): String = executeSync("propose_self_patch", """{"slug":"$slug","file_path":"$file_path"}""") {
+            handleProposeSelfPatch(slug, file_path, new_content, commit_message, "", "", "main")
+        }
+
+        @Tool(description = "Check GitHub Actions CI build status, error log excerpt, and APK artifacts.")
+        fun check_ci_build_status(
+            @ToolParam(description = "Optional branch filter") branch: String,
+            @ToolParam(description = "Optional commit SHA prefix") commit_sha: String
+        ): String = executeSync("check_ci_build_status", """{"branch":"$branch","commit_sha":"$commit_sha"}""") {
+            handleCheckCiBuildStatus(branch, commit_sha, com.example.core.evolution.CiBuildMonitor.DEFAULT_MAX_RETRIES, 0)
+        }
+
+        @Tool(description = "Download and install the latest green CI APK OTA update.")
+        fun trigger_self_ota_update(
+            @ToolParam(description = "Optional direct artifact URL or blank for latest green CI") artifact_url: String,
+            @ToolParam(description = "Branch name, e.g. main") branch: String
+        ): String = executeSync("trigger_self_ota_update", """{"branch":"$branch"}""") {
+            handleTriggerSelfOtaUpdate(artifact_url, branch)
         }
 
         private fun executeSync(
@@ -2552,6 +2698,172 @@ class SovereignToolRegistry(
             put("summary", report.summary)
             put("totalDurationMs", report.totalDurationMs)
             put("attempts", attemptsArr)
+        }.toString()
+    }
+
+    private suspend fun handleInspectSelfCode(
+        mode: String,
+        path: String,
+        branch: String
+    ): String {
+        val op = mode.trim().lowercase(Locale.US).ifBlank { "list" }
+        val cleanBranch = branch.trim().ifBlank { "main" }
+        return if (op == "read") {
+            val res = effectiveGitHubClient.readRepoFile(path = path, ref = cleanBranch)
+            buildJsonObject {
+                put("success", res.success)
+                put("mode", "read")
+                put("path", res.path)
+                put("branch", res.branch)
+                put("sha", res.sha)
+                put("sizeBytes", res.sizeBytes)
+                put("truncated", res.truncated)
+                put("contentText", res.contentText)
+                if (res.errorMessage.isNotBlank()) put("error", res.errorMessage)
+            }.toString()
+        } else {
+            effectiveGitHubClient.listRepoFiles(path = path, ref = cleanBranch).fold(
+                onSuccess = { nodes ->
+                    val arr = buildJsonArray {
+                        nodes.take(60).forEach { n ->
+                            add(buildJsonObject {
+                                put("name", n.name)
+                                put("path", n.path)
+                                put("type", n.type)
+                                put("size", n.size)
+                            })
+                        }
+                    }
+                    buildJsonObject {
+                        put("success", true)
+                        put("mode", "list")
+                        put("path", path.trim().trim('/'))
+                        put("branch", cleanBranch)
+                        put("count", nodes.size)
+                        put("nodes", arr)
+                    }.toString()
+                },
+                onFailure = { err ->
+                    buildJsonObject {
+                        put("success", false)
+                        put("mode", "list")
+                        put("error", err.localizedMessage ?: "Failed to list repo files")
+                    }.toString()
+                }
+            )
+        }
+    }
+
+    private suspend fun handleProposeSelfPatch(
+        slug: String,
+        filePath: String,
+        newContent: String,
+        commitMessage: String,
+        prTitle: String,
+        prBody: String,
+        baseBranch: String
+    ): String {
+        val r = effectiveGitHubClient.proposeSelfPatch(
+            slug = slug,
+            filePath = filePath,
+            newContent = newContent,
+            commitMessage = commitMessage,
+            prTitle = prTitle,
+            prBody = prBody,
+            baseBranch = baseBranch
+        )
+        return buildJsonObject {
+            put("success", r.success)
+            put("repo", r.repo)
+            put("branchName", r.branchName)
+            put("baseBranch", r.baseBranch)
+            put("filePath", r.filePath)
+            put("commitSha", r.commitSha)
+            put("prNumber", r.prNumber)
+            put("prUrl", r.prUrl)
+            put("message", r.message)
+            put("durationMs", r.durationMs)
+            if (r.errorMessage.isNotBlank()) put("error", r.errorMessage)
+        }.toString()
+    }
+
+    private suspend fun handleCheckCiBuildStatus(
+        branch: String,
+        commitSha: String,
+        maxRetries: Int,
+        currentRetry: Int
+    ): String {
+        val r = effectiveCiMonitor.checkCiStatus(
+            branch = branch,
+            commitSha = commitSha,
+            maxRetries = maxRetries,
+            currentRetryAttempt = currentRetry
+        )
+        val jobsArr = buildJsonArray {
+            r.failedJobs.forEach { j ->
+                add(buildJsonObject {
+                    put("jobId", j.jobId)
+                    put("jobName", j.jobName)
+                    put("conclusion", j.conclusion)
+                    putJsonArray("failedSteps") { j.failedSteps.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
+                })
+            }
+        }
+        val artifactsArr = buildJsonArray {
+            r.apkArtifacts.forEach { a ->
+                add(buildJsonObject {
+                    put("artifactId", a.artifactId)
+                    put("name", a.name)
+                    put("sizeInBytes", a.sizeInBytes)
+                    put("archiveDownloadUrl", a.archiveDownloadUrl)
+                    put("expired", a.expired)
+                })
+            }
+        }
+        return buildJsonObject {
+            put("success", r.success)
+            put("repo", r.repo)
+            put("branch", r.branch)
+            put("runId", r.runId)
+            put("runNumber", r.runNumber)
+            put("workflowName", r.workflowName)
+            put("status", r.status)
+            put("conclusion", r.conclusion)
+            put("commitSha", r.commitSha)
+            put("htmlUrl", r.htmlUrl)
+            put("retryQuotaRemaining", r.retryQuotaRemaining)
+            put("shouldHealRetry", r.shouldHealRetry)
+            put("recommendedDownloadUrl", r.recommendedDownloadUrl)
+            put("errorLogExcerpt", r.errorLogExcerpt)
+            put("failedJobs", jobsArr)
+            put("apkArtifacts", artifactsArr)
+            put("message", r.message)
+            put("durationMs", r.durationMs)
+            if (r.errorMessage.isNotBlank()) put("error", r.errorMessage)
+        }.toString()
+    }
+
+    private suspend fun handleTriggerSelfOtaUpdate(
+        artifactUrl: String,
+        branch: String
+    ): String {
+        val installer = effectiveOtaInstaller
+            ?: return """{"success":false,"error":"SelfOtaInstaller unavailable (Android context missing)"}"""
+        val r = installer.downloadAndInstallOta(
+            artifactUrl = artifactUrl,
+            branch = branch
+        )
+        return buildJsonObject {
+            put("success", r.success)
+            put("methodUsed", r.methodUsed.name)
+            put("artifactUrl", r.artifactUrl)
+            put("extractedApkPath", r.extractedApkPath)
+            put("apkSizeBytes", r.apkSizeBytes)
+            put("requiresInstallPermission", r.requiresInstallPermission)
+            put("installCommandOutput", r.installCommandOutput)
+            put("message", r.message)
+            put("durationMs", r.durationMs)
+            if (r.errorMessage.isNotBlank()) put("error", r.errorMessage)
         }.toString()
     }
 

@@ -146,6 +146,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     val protocolFeedback by viewModel.protocolFeedback.collectAsStateWithLifecycle()
     val autonomousState by viewModel.autonomousState.collectAsStateWithLifecycle()
     val omniState by viewModel.omniState.collectAsStateWithLifecycle()
+    val evolutionState by viewModel.evolutionState.collectAsStateWithLifecycle()
     val accessibilityState by AthensAccessibilityService.state.collectAsStateWithLifecycle()
 
     var permissionSnapshot by remember { mutableStateOf(PermissionHelper.capture(context)) }
@@ -518,7 +519,12 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             onScanLocalNetwork = viewModel::scanLocalNetwork,
                             onExecuteSystemShell = viewModel::executeSystemShell,
                             onProbeAccessTiers = viewModel::probeAccessTiers,
-                            onExecuteWithEscalation = viewModel::executeWithEscalation
+                            onExecuteWithEscalation = viewModel::executeWithEscalation,
+                            evolutionState = evolutionState,
+                            onSaveGitHubConfig = viewModel::saveGitHubEvolutionConfig,
+                            onTestGitHubConnection = viewModel::testGitHubConnection,
+                            onCheckCiBuildStatus = viewModel::checkCiBuildStatus,
+                            onTriggerSelfOtaUpdate = viewModel::triggerSelfOtaUpdate
                         )
                     }
                     composable<AuditRoute> {

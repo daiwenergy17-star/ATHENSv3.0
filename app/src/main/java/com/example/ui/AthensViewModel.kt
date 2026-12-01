@@ -14,6 +14,7 @@ import com.example.core.ai.RouterStreamEvent
 import com.example.core.autonomous.AutonomousEngineState
 import com.example.core.autonomous.SandboxExecutionRequest
 import com.example.core.autonomous.SandboxLanguage
+import com.example.core.evolution.EvolutionSuiteState
 import com.example.core.omni.OmniSuiteState
 import com.example.core.protocol.ProtocolActionType
 import com.example.core.protocol.ProtocolExecutionReport
@@ -118,6 +119,7 @@ class AthensViewModel(
     val lastProtocolReport: StateFlow<ProtocolExecutionReport?> = repository.lastProtocolReport
     val autonomousState: StateFlow<AutonomousEngineState> = repository.autonomousState
     val omniState: StateFlow<OmniSuiteState> = repository.omniState
+    val evolutionState: StateFlow<EvolutionSuiteState> = repository.evolutionState
 
     val sensorySnapshot: StateFlow<SensoryCortexSnapshot> = repository.sensorySnapshot
 
@@ -698,6 +700,46 @@ class AthensViewModel(
                 preferredStartTier = preferredStartTier
             )
             _ammsFeedback.value = AmmsFeedback(report.summary, !report.success)
+        }
+    }
+
+    fun saveGitHubEvolutionConfig(pat: String, repo: String) {
+        viewModelScope.launch {
+            repository.saveGitHubEvolutionConfig(pat, repo)
+            _ammsFeedback.value = AmmsFeedback("บันทึกการตั้งค่า GitHub Self-Evolution แล้วครับนายท่าน", false)
+        }
+    }
+
+    fun testGitHubConnection(repoOverride: String = "", patOverride: String = "") {
+        viewModelScope.launch {
+            val res = repository.testGitHubConnection(repoOverride, patOverride)
+            _ammsFeedback.value = if (res.success) {
+                AmmsFeedback("เชื่อมต่อ GitHub (${res.repo}) สำเร็จ • ${res.permissionsSummary}", false)
+            } else {
+                AmmsFeedback("เชื่อมต่อ GitHub ล้มเหลว: ${res.errorMessage}", true)
+            }
+        }
+    }
+
+    fun checkCiBuildStatus(branch: String = "main") {
+        viewModelScope.launch {
+            val report = repository.checkCiBuildStatus(branch.ifBlank { "main" })
+            _ammsFeedback.value = if (report.success) {
+                AmmsFeedback(report.message, report.shouldHealRetry)
+            } else {
+                AmmsFeedback("ตรวจสอบ CI ล้มเหลว: ${report.errorMessage}", true)
+            }
+        }
+    }
+
+    fun triggerSelfOtaUpdate(artifactUrl: String = "", branch: String = "main") {
+        viewModelScope.launch {
+            val report = repository.triggerSelfOtaUpdate(artifactUrl, branch.ifBlank { "main" })
+            _ammsFeedback.value = if (report.success) {
+                AmmsFeedback(report.message, false)
+            } else {
+                AmmsFeedback(report.message.ifBlank { report.errorMessage }, report.methodUsed == com.example.core.evolution.OtaInstallMethod.FAILED)
+            }
         }
     }
 

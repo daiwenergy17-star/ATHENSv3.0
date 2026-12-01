@@ -72,6 +72,7 @@ import com.example.core.ai.ModelDownloadProgress
 import com.example.core.ai.ModelImportProgress
 import com.example.core.autonomous.AutonomousEngineState
 import com.example.core.autonomous.SandboxLanguage
+import com.example.core.evolution.EvolutionSuiteState
 import com.example.core.omni.OmniSuiteState
 import com.example.core.protocol.ProtocolStep
 import com.example.data.local.LocalModelEntity
@@ -159,6 +160,11 @@ fun ModelsScreen(
     onExecuteSystemShell: (String, String) -> Unit = { _, _ -> },
     onProbeAccessTiers: () -> Unit = {},
     onExecuteWithEscalation: (String, String, String) -> Unit = { _, _, _ -> },
+    evolutionState: EvolutionSuiteState = EvolutionSuiteState(),
+    onSaveGitHubConfig: (String, String) -> Unit = { _, _ -> },
+    onTestGitHubConnection: (String, String) -> Unit = { _, _ -> },
+    onCheckCiBuildStatus: (String) -> Unit = {},
+    onTriggerSelfOtaUpdate: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var apiKeyInput by rememberSaveable(settings.customGeminiApiKey) {
@@ -693,6 +699,17 @@ fun ModelsScreen(
                     onExecuteSystemShell = onExecuteSystemShell,
                     onProbeAccessTiers = onProbeAccessTiers,
                     onExecuteWithEscalation = onExecuteWithEscalation
+                )
+            }
+
+            item {
+                SelfEvolutionCard(
+                    settings = settings,
+                    evolutionState = evolutionState,
+                    onSaveGitHubConfig = onSaveGitHubConfig,
+                    onTestGitHubConnection = onTestGitHubConnection,
+                    onCheckCiBuildStatus = onCheckCiBuildStatus,
+                    onTriggerSelfOtaUpdate = onTriggerSelfOtaUpdate
                 )
             }
         }

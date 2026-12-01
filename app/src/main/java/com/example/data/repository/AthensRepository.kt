@@ -21,6 +21,14 @@ import com.example.core.bridge.HttpWebhookBridge
 import com.example.core.bridge.SshExecutionResult
 import com.example.core.bridge.TermuxSshBridge
 import com.example.core.bridge.WebhookResult
+import com.example.core.evolution.CiBuildMonitor
+import com.example.core.evolution.CiStatusReport
+import com.example.core.evolution.EvolutionSuiteState
+import com.example.core.evolution.GitHubConnectionResult
+import com.example.core.evolution.GitHubEvolutionClient
+import com.example.core.evolution.OtaInstallMethod
+import com.example.core.evolution.OtaUpdateReport
+import com.example.core.evolution.SelfOtaInstaller
 import com.example.core.memory.MemoryIngestResult
 import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.omni.AccessTier
@@ -83,7 +91,10 @@ class AthensRepository(
     private val networkDiscoveryEngine: NetworkDiscoveryEngine? = null,
     private val systemShellBridge: SystemShellBridge? = null,
     private val rootEscalationEngine: RootEscalationEngine? = null,
-    private val adaptiveExecutionLoop: AdaptiveExecutionLoop? = null
+    private val adaptiveExecutionLoop: AdaptiveExecutionLoop? = null,
+    private val gitHubEvolutionClient: GitHubEvolutionClient? = null,
+    private val ciBuildMonitor: CiBuildMonitor? = null,
+    private val selfOtaInstaller: SelfOtaInstaller? = null
 ) {
     val settingsFlow: Flow<SovereignSettings> = preferences.settingsFlow
     val chatMessagesFlow: Flow<List<ChatMessageEntity>> = database.chatDao().observeMessages()
@@ -107,6 +118,9 @@ class AthensRepository(
 
     private val _omniState = MutableStateFlow(OmniSuiteState())
     val omniState: StateFlow<OmniSuiteState> = _omniState.asStateFlow()
+
+    private val _evolutionState = MutableStateFlow(EvolutionSuiteState())
+    val evolutionState: StateFlow<EvolutionSuiteState> = _evolutionState.asStateFlow()
 
     suspend fun initializeDefaults() {
         ammsModelManager.ensureSeedCatalog(AthensDatabase.defaultCatalogModels)
@@ -508,6 +522,55 @@ class AthensRepository(
         } finally {
             if (_omniState.value.isBusy) {
                 _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "")
+            }
+        }
+    }
+
+    suspend fun saveGitHubEvolutionConfig(pat: String, repo: String) {
+        preferences.setGitHubEvolutionConfig(pat, repo)
+    }
+
+    suspend fun testGitHubConnection(repoOverride: String = "", patOverride: String = ""): GitHubConnectionResult {
+        val client = gitHubEvolutionClient
+            ?: return GitHubConnectionResult(false, repoOverride, errorMessage = "GitHubEvolutionClient unavailable")
+        _evolutionState.value = _evolutionState.value.copy(isBusy = true, activeOperation = "Testing GitHub API...")
+        return try {
+            val res = client.testConnection(repoOverride = repoOverride, patOverride = patOverride)
+            _evolutionState.value = _evolutionState.value.copy(isBusy = false, activeOperation = "", lastConnection = res)
+            res
+        } finally {
+            if (_evolutionState.value.isBusy) {
+                _evolutionState.value = _evolutionState.value.copy(isBusy = false, activeOperation = "")
+            }
+        }
+    }
+
+    suspend fun checkCiBuildStatus(branch: String = "main"): CiStatusReport {
+        val monitor = ciBuildMonitor
+            ?: return CiStatusReport(false, "", branch, errorMessage = "CiBuildMonitor unavailable")
+        _evolutionState.value = _evolutionState.value.copy(isBusy = true, activeOperation = "Checking GitHub Actions CI...")
+        return try {
+            val report = monitor.checkCiStatus(branch = branch)
+            _evolutionState.value = _evolutionState.value.copy(isBusy = false, activeOperation = "", lastCiStatus = report)
+            report
+        } finally {
+            if (_evolutionState.value.isBusy) {
+                _evolutionState.value = _evolutionState.value.copy(isBusy = false, activeOperation = "")
+            }
+        }
+    }
+
+    suspend fun triggerSelfOtaUpdate(artifactUrl: String = "", branch: String = "main"): OtaUpdateReport {
+        val installer = selfOtaInstaller
+            ?: return OtaUpdateReport(false, OtaInstallMethod.FAILED, errorMessage = "SelfOtaInstaller unavailable")
+        _evolutionState.value = _evolutionState.value.copy(isBusy = true, activeOperation = "Downloading & Installing OTA APK...")
+        return try {
+            val report = installer.downloadAndInstallOta(artifactUrl = artifactUrl, branch = branch)
+            _evolutionState.value = _evolutionState.value.copy(isBusy = false, activeOperation = "", lastOtaResult = report)
+            report
+        } finally {
+            if (_evolutionState.value.isBusy) {
+                _evolutionState.value = _evolutionState.value.copy(isBusy = false, activeOperation = "")
             }
         }
     }

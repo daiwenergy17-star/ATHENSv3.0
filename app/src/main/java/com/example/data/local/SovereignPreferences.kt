@@ -52,7 +52,9 @@ data class SovereignSettings(
     val defaultSshUsername: String = "",
     val defaultSshPassword: String = "",
     val defaultSshPrivateKey: String = "",
-    val remoteCamerasJson: String = ""
+    val remoteCamerasJson: String = "",
+    val githubPat: String = "",
+    val githubRepo: String = DEFAULT_GITHUB_REPO
 ) {
     fun resolveEffectiveApiKey(): String {
         val custom = customGeminiApiKey.trim()
@@ -71,6 +73,7 @@ data class SovereignSettings(
     companion object {
         const val DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
         const val DEFAULT_LIVE_MODEL = "models/gemini-3.8-live"
+        const val DEFAULT_GITHUB_REPO = "daiwenergy17-star/ATHENSv3.0"
 
         fun normalizeGeminiModelId(raw: String): String =
             raw.trim().removePrefix("models/").ifBlank { DEFAULT_GEMINI_MODEL }
@@ -80,6 +83,14 @@ data class SovereignSettings(
             if (clean.isBlank()) return DEFAULT_LIVE_MODEL
             return if (clean.startsWith("models/")) clean else "models/$clean"
         }
+
+        fun normalizeGitHubRepo(raw: String): String =
+            raw.trim()
+                .removePrefix("https://github.com/")
+                .removePrefix("http://github.com/")
+                .removeSuffix(".git")
+                .trim('/')
+                .ifBlank { DEFAULT_GITHUB_REPO }
     }
 }
 
@@ -107,6 +118,8 @@ class SovereignPreferences(private val context: Context) {
         val DEFAULT_SSH_PASSWORD = stringPreferencesKey("default_ssh_password")
         val DEFAULT_SSH_PRIVATE_KEY = stringPreferencesKey("default_ssh_private_key")
         val REMOTE_CAMERAS_JSON = stringPreferencesKey("remote_cameras_json")
+        val GITHUB_PAT = stringPreferencesKey("github_pat")
+        val GITHUB_REPO = stringPreferencesKey("github_repo")
     }
 
     val settingsFlow: Flow<SovereignSettings> = context.sovereignDataStore.data.map { prefs ->
@@ -137,7 +150,10 @@ class SovereignPreferences(private val context: Context) {
             defaultSshUsername = prefs[Keys.DEFAULT_SSH_USERNAME] ?: "",
             defaultSshPassword = prefs[Keys.DEFAULT_SSH_PASSWORD] ?: "",
             defaultSshPrivateKey = prefs[Keys.DEFAULT_SSH_PRIVATE_KEY] ?: "",
-            remoteCamerasJson = prefs[Keys.REMOTE_CAMERAS_JSON] ?: ""
+            remoteCamerasJson = prefs[Keys.REMOTE_CAMERAS_JSON] ?: "",
+            githubPat = prefs[Keys.GITHUB_PAT] ?: "",
+            githubRepo = prefs[Keys.GITHUB_REPO]?.let { SovereignSettings.normalizeGitHubRepo(it) }
+                ?: SovereignSettings.DEFAULT_GITHUB_REPO
         )
     }
 
@@ -217,6 +233,13 @@ class SovereignPreferences(private val context: Context) {
     suspend fun setRemoteCamerasJson(json: String) {
         context.sovereignDataStore.edit {
             it[Keys.REMOTE_CAMERAS_JSON] = json
+        }
+    }
+
+    suspend fun setGitHubEvolutionConfig(pat: String, repo: String) {
+        context.sovereignDataStore.edit {
+            it[Keys.GITHUB_PAT] = pat.trim()
+            it[Keys.GITHUB_REPO] = SovereignSettings.normalizeGitHubRepo(repo)
         }
     }
 }

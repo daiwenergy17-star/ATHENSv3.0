@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="athens_ota_cache"
+        path="athens_ota/" />
+    <files-path
+        name="athens_ota_files"
+        path="athens_ota/" />
+</paths>
