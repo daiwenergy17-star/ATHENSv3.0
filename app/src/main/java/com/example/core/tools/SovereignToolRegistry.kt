@@ -15,6 +15,7 @@ import com.example.core.memory.MemoryIngestResult
 import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.protocol.ProtocolEngine
 import com.example.core.protocol.ProtocolJsonCodec
+import com.example.core.proactive.ProactiveAlertBus
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
@@ -388,6 +389,7 @@ class SovereignToolRegistry(
                 add(functionTool("set_alarm", "Open Android alarm clock to create an alarm.", listOf(Triple("hour", "INTEGER", "Hour 0-23."), Triple("minute", "INTEGER", "Minute 0-59."), Triple("label", "STRING", "Alarm label."))))
                 add(functionTool("create_calendar_event", "Open calendar editor with event title and epoch-millisecond times.", listOf(Triple("title", "STRING", "Event title."), Triple("begin_millis", "INTEGER", "Start epoch milliseconds."), Triple("end_millis", "INTEGER", "End epoch milliseconds."))))
                 add(functionTool("get_upcoming_calendar_events", "Read today's and tomorrow's calendar events. If READ_CALENDAR is not granted, return permission guidance without crashing.", emptyList()))
+                add(functionTool("test_proactive_alert", "ทดสอบระบบแจ้งเตือนเชิงรุก: publish a diagnostic event to the ATHENS Floating HUD and TTS pipeline.", emptyList()))
                 add(functionTool("query_knowledge_graph", "Search ATHENS predictive knowledge graph and return related entities and weighted relationships.", listOf(Triple("query", "STRING", "Entity name or topic to search."))))
                 add(functionTool("upsert_knowledge_relation", "Store a relationship between two knowledge entities.", listOf(Triple("subject", "STRING", "Source entity name."), Triple("relation", "STRING", "Relationship label."), Triple("target", "STRING", "Target entity name."), Triple("weight", "NUMBER", "Relationship strength from 0 to 1."))))
                 add(functionTool("publish_mqtt_message", "Publish an MQTT 3.1.1 message over TCP/TLS with QoS 0/1 and bounded timeout.", listOf(Triple("host", "STRING", "Broker host."), Triple("port", "INTEGER", "Broker port."), Triple("topic", "STRING", "MQTT topic."), Triple("payload", "STRING", "Message payload."), Triple("username", "STRING", "Optional username."), Triple("password", "STRING", "Optional password."), Triple("qos", "INTEGER", "QoS 0 or 1."), Triple("use_tls", "BOOLEAN", "Use TLS."), Triple("timeout_ms", "INTEGER", "Timeout 500-30000 ms.")), listOf("host", "topic", "payload")))
@@ -424,6 +426,19 @@ class SovereignToolRegistry(
         var success = true
         val resultString = try {
             when (name) {
+                "test_proactive_alert" -> {
+                    val published = ProactiveAlertBus.publish(
+                        key = "manual-test-${System.currentTimeMillis()}",
+                        message = "ทดสอบระบบแจ้งเตือนเชิงรุก: Floating HUD และ TTS ทำงานแล้ว",
+                        cooldownMs = 0L,
+                        speak = true
+                    )
+                    buildJsonObject {
+                        put("published", published)
+                        put("message", "ทดสอบระบบแจ้งเตือนเชิงรุก")
+                        put("hudAndTts", "Event queued; verify the Ambient Service is running and proactive/voice auto-speak settings are enabled.")
+                    }.toString()
+                }
                 "get_upcoming_calendar_events" -> {
                     val ctx = context
                     val manager = memoryManager
@@ -769,6 +784,20 @@ class SovereignToolRegistry(
         @Tool(description = "Get current AMMS local model and Cloud Gemini router status.")
         fun get_model_status(): String = executeSync("get_model_status", "{}") {
             handleModelStatus()
+        }
+
+        @Tool(description = "ทดสอบระบบแจ้งเตือนเชิงรุก โดยส่งข้อความทดสอบไปยัง Floating HUD และ TTS")
+        fun test_proactive_alert(): String = executeSync("test_proactive_alert", "{}") {
+            val published = ProactiveAlertBus.publish(
+                key = "manual-test-${System.currentTimeMillis()}",
+                message = "ทดสอบระบบแจ้งเตือนเชิงรุก: Floating HUD และ TTS ทำงานแล้ว",
+                cooldownMs = 0L,
+                speak = true
+            )
+            buildJsonObject {
+                put("published", published)
+                put("message", "ทดสอบระบบแจ้งเตือนเชิงรุก")
+            }.toString()
         }
 
         @Tool(description = "Search ATHENS Total Recall Memory for past notifications or remembered notes.")
@@ -1298,7 +1327,7 @@ class SovereignToolRegistry(
     companion object {
         const val YOUTUBE_MUSIC_PACKAGE = YouTubeMusicLauncher.YOUTUBE_MUSIC_PACKAGE
         internal val OFFLINE_TOOL_NAMES = setOf(
-                "get_device_telemetry", "get_current_datetime", "evaluate_math_or_unit", "search_audit_logs",
+                "get_device_telemetry", "get_current_datetime", "evaluate_math_or_unit", "search_audit_logs", "test_proactive_alert",
                 "get_model_status", "search_total_recall_memory", "save_memory_note", "summarize_recent_context",
                 "list_protocols", "run_protocol", "read_screen_ui", "click_ui_element", "input_ui_text",
                 "scroll_screen", "global_nav_action", "open_app", "dial_phone", "send_sms",
