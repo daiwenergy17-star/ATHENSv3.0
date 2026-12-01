@@ -1,17 +1,23 @@
 package com.example
 
+import android.content.Context
 import android.content.Intent
 import android.provider.AlarmClock
 import android.provider.CalendarContract
+import androidx.test.core.app.ApplicationProvider
 import com.example.core.automation.SystemIntentFactory
 import com.example.core.bridge.MqttIoTBridge
 import com.example.core.bridge.MqttPacketCodec
 import com.example.core.persona.AthensPersona
+import com.example.core.proactive.ProactiveAlertBus
 import com.example.core.protocol.ProtocolActionType
 import com.example.core.protocol.ProtocolEngine
 import com.example.core.tools.SovereignToolRegistry
 import com.example.data.local.BritishWitLevel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.io.ByteArrayInputStream
+import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,10 +26,23 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class Phase1Phase4CloseoutTest {
+
+    @After
+    fun tearDown() {
+        runBlocking {
+            ProactiveAlertBus.resetForTests()
+            val app = ApplicationProvider.getApplicationContext<Context>() as? AthensApplication
+            if (app != null) {
+                withTimeout(5_000) { app.shutdownForTests() }
+            }
+        }
+        ShadowLooper.idleMainLooper()
+    }
 
     @Test
     fun `local persona is concise Thai and enforces ATHENS address protocol`() {

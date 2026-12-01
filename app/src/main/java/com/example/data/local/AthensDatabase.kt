@@ -155,7 +155,27 @@ abstract class AthensDatabase : RoomDatabase() {
             }
         }
 
+        internal fun supportsSqliteFts5(db: SupportSQLiteDatabase): Boolean {
+            return runCatching {
+                db.query("PRAGMA compile_options").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val option = cursor.getString(0).orEmpty()
+                        if (option.equals("ENABLE_FTS5", ignoreCase = true) ||
+                            option.equals("SQLITE_ENABLE_FTS5", ignoreCase = true)
+                        ) {
+                            return@runCatching true
+                        }
+                    }
+                    false
+                }
+            }.getOrDefault(false)
+        }
+
         internal fun ensureFts5VirtualTableAndTriggers(db: SupportSQLiteDatabase): Boolean {
+            if (!supportsSqliteFts5(db)) {
+                Log.i(TAG, "SQLite FTS5 compile option absent; using LIKE/token Total Recall search.")
+                return false
+            }
             return runCatching {
                 db.execSQL(
                     """

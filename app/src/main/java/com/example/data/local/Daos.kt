@@ -108,6 +108,9 @@ interface MemoryDao {
     @RawQuery
     suspend fun searchMemoriesFtsRaw(query: SupportSQLiteQuery): List<MemoryEntryEntity>
 
+    @RawQuery
+    suspend fun countRaw(query: SupportSQLiteQuery): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMemory(entry: MemoryEntryEntity): Long
 

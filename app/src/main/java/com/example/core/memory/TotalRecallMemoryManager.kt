@@ -177,7 +177,18 @@ class TotalRecallMemoryManager(
 
         val results = linkedMapOf<Long, MemoryEntryEntity>()
         val ftsMatchExpression = buildFtsMatchExpression(cleanQuery)
-        if (ftsMatchExpression != null) {
+        val hasFtsTable = if (ftsMatchExpression != null) {
+            runCatching {
+                memoryDao.countRaw(
+                    SimpleSQLiteQuery(
+                        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'memory_entries_fts'"
+                    )
+                ) > 0
+            }.getOrDefault(false)
+        } else {
+            false
+        }
+        if (hasFtsTable && ftsMatchExpression != null) {
             runCatching {
                 val sql = SimpleSQLiteQuery(
                     """

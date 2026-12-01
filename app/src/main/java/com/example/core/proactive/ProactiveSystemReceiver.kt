@@ -6,6 +6,8 @@ import android.content.Intent
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -22,7 +24,8 @@ class ProactiveSystemReceiver : BroadcastReceiver() {
         if (powerAlert != null) {
             val alertKey = if (action == Intent.ACTION_POWER_CONNECTED) "power-connected" else "power-disconnected"
             val pendingResult = goAsync()
-            CoroutineScope(Dispatchers.Default).launch {
+            val exceptionHandler = CoroutineExceptionHandler { _, _ -> }
+            CoroutineScope(Dispatchers.Default + exceptionHandler).launch {
                 try {
                     val alertsEnabled = runCatching {
                         (context.applicationContext as? com.example.AthensApplication)
@@ -41,8 +44,12 @@ class ProactiveSystemReceiver : BroadcastReceiver() {
                             message = powerAlert
                         )
                     }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    // Prevent background broadcast failures from propagating uncaught exceptions
                 } finally {
-                    pendingResult.finish()
+                    runCatching { pendingResult.finish() }
                 }
             }
         }

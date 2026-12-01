@@ -10,6 +10,7 @@ import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.proactive.CalendarContextIngestor
 import com.example.core.proactive.ProactiveAlertBus
 import com.example.data.local.AthensDatabase
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -17,25 +18,40 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class Phase3ProactiveKnowledgeGraphTest {
 
+    private var activeDb: AthensDatabase? = null
+
+    @Before
+    fun setUp() {
+        runBlocking { ProactiveAlertBus.resetForTests() }
+    }
+
     @After
     fun tearDown() {
-        val app = ApplicationProvider.getApplicationContext<Context>() as? AthensApplication
-        if (app != null) {
-            runBlocking { withTimeout(5_000) { app.shutdownForTests() } }
+        runCatching { activeDb?.close() }
+        activeDb = null
+        runBlocking {
+            ProactiveAlertBus.resetForTests()
+            val app = ApplicationProvider.getApplicationContext<Context>() as? AthensApplication
+            if (app != null) {
+                withTimeout(5_000) { app.shutdownForTests() }
+            }
         }
+        ShadowLooper.idleMainLooper()
     }
 
     @Test
-    fun proactiveAlertBus_enforcesPerKeyCooldown() = runTest {
+    fun proactiveAlertBus_enforcesPerKeyCooldown() = runTest(StandardTestDispatcher()) {
         ProactiveAlertBus.resetForTests()
         try {
             assertTrue(ProactiveAlertBus.publish("battery-low-test", "Battery low", 60_000L, now = 100_000L))
@@ -47,13 +63,16 @@ class Phase3ProactiveKnowledgeGraphTest {
     }
 
     @Test
-    fun knowledgeGraph_upsertAndQueryReturnsRelationship() = runTest {
+    fun knowledgeGraph_upsertAndQueryReturnsRelationship() = runTest(StandardTestDispatcher()) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, AthensDatabase::class.java)
             .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
             .addMigrations(AthensDatabase.MIGRATION_1_2, AthensDatabase.MIGRATION_2_3, AthensDatabase.MIGRATION_3_4)
             .addCallback(AthensDatabase.TOTAL_RECALL_CALLBACK)
             .build()
+        activeDb = db
         try {
             val manager = TotalRecallMemoryManager(
                 memoryDao = db.memoryDao(),
@@ -71,17 +90,21 @@ class Phase3ProactiveKnowledgeGraphTest {
             assertTrue(graph.contains("นายท่าน"))
             assertTrue(graph.contains("ASSISTANT_FOR"))
         } finally {
-            db.close()
+            runCatching { db.close() }
+            activeDb = null
         }
     }
 
     @Test
-    fun calendarAndLocationPermissionDenied_returnsGuidanceWithoutCrash() = runTest {
+    fun calendarAndLocationPermissionDenied_returnsGuidanceWithoutCrash() = runTest(StandardTestDispatcher()) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, AthensDatabase::class.java)
             .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
             .addCallback(AthensDatabase.TOTAL_RECALL_CALLBACK)
             .build()
+        activeDb = db
         try {
             val manager = TotalRecallMemoryManager(db.memoryDao(), db.auditLogDao(), context.packageName, db.knowledgeGraphDao())
             val ingestor = CalendarContextIngestor(context, manager)
@@ -94,7 +117,8 @@ class Phase3ProactiveKnowledgeGraphTest {
                 assertTrue(ingestor.latestLocationSummary().contains("ACCESS_COARSE_LOCATION"))
             }
         } finally {
-            db.close()
+            runCatching { db.close() }
+            activeDb = null
         }
     }
 

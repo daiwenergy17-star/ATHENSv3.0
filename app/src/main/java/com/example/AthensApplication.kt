@@ -28,9 +28,11 @@ import com.example.core.tools.SovereignToolRegistry
 import com.example.core.vision.ScreenCaptureController
 import com.example.core.vision.SensoryCortexManager
 import com.example.core.voice.VoiceCortexCoordinator
+import android.util.Log
 import com.example.data.local.AthensDatabase
 import com.example.data.local.SovereignPreferences
 import com.example.data.repository.AthensRepository
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -345,10 +347,10 @@ class AthensServiceContainer(application: Application) {
 
     internal fun closeForTests() {
         if (voiceCortexCoordinatorDelegate.isInitialized()) {
-            voiceCortexCoordinator.shutdownForTests()
+            runCatching { voiceCortexCoordinator.shutdownForTests() }
         }
         if (databaseDelegate.isInitialized()) {
-            database.close()
+            runCatching { database.close() }
         }
     }
 }
@@ -357,7 +359,11 @@ class AthensApplication : Application() {
     lateinit var container: AthensServiceContainer
         private set
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val appExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "Background appScope error caught", throwable)
+    }
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + appExceptionHandler)
 
     override fun onCreate() {
         super.onCreate()
@@ -365,20 +371,29 @@ class AthensApplication : Application() {
         val proactiveWork = PeriodicWorkRequestBuilder<ProactiveEngineWorker>(15, TimeUnit.MINUTES).build()
         runCatching {
             WorkManager.getInstance(this).enqueueUniquePeriodicWork(
-                "athens-proactive-engine", ExistingPeriodicWorkPolicy.KEEP, proactiveWork
+                PROACTIVE_WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, proactiveWork
             )
         }
         appScope.launch {
-            container.repository.initializeDefaults()
+            runCatching {
+                container.repository.initializeDefaults()
+            }.onFailure { err ->
+                Log.w(TAG, "Repository default initialization failed", err)
+            }
         }
     }
 
     internal suspend fun shutdownForTests() {
+        runCatching {
+            WorkManager.getInstance(this).cancelUniqueWork(PROACTIVE_WORK_NAME)
+        }
         try {
-            appScope.coroutineContext[Job]?.cancelAndJoin()
+            runCatching {
+                appScope.coroutineContext[Job]?.cancelAndJoin()
+            }
         } finally {
             if (::container.isInitialized) {
-                container.closeForTests()
+                runCatching { container.closeForTests() }
             }
         }
     }
@@ -390,12 +405,16 @@ class AthensApplication : Application() {
             container.localInferenceEngine.state.value.isLoaded
         ) {
             appScope.launch {
-                container.ammsModelManager.unloadOnLowMemory("Android onTrimMemory level=$level")
+                runCatching {
+                    container.ammsModelManager.unloadOnLowMemory("Android onTrimMemory level=$level")
+                }
             }
         }
     }
 
     companion object {
+        private const val TAG = "AthensApplication"
+        private const val PROACTIVE_WORK_NAME = "athens-proactive-engine"
         private const val TRIM_MEMORY_RUNNING_CRITICAL_LEVEL = 15
     }
 }

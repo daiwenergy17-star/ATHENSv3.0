@@ -35,6 +35,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.net.DatagramPacket
@@ -43,6 +44,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -81,7 +83,7 @@ class OmniPenetrationAndEyeTest {
 
     @After
     fun tearDown() {
-        db.close()
+        runCatching { db.close() }
         runBlocking {
             ProactiveAlertBus.resetForTests()
             val app = context as? AthensApplication
@@ -89,6 +91,7 @@ class OmniPenetrationAndEyeTest {
                 withTimeout(5_000) { app.shutdownForTests() }
             }
         }
+        ShadowLooper.idleMainLooper()
     }
 
     @Test
@@ -505,6 +508,7 @@ class OmniPenetrationAndEyeTest {
         override fun close() {
             runCatching { serverSocket.close() }
             executor.shutdownNow()
+            runCatching { executor.awaitTermination(1, TimeUnit.SECONDS) }
         }
     }
 
@@ -512,29 +516,31 @@ class OmniPenetrationAndEyeTest {
         val server = ServerSocket(0, 16, InetAddress.getLoopbackAddress())
         val executor = Executors.newCachedThreadPool()
         executor.submit {
-            while (!server.isClosed) {
-                val client = runCatching { server.accept() }.getOrNull() ?: break
-                executor.submit {
-                    runCatching {
-                        client.use { sock ->
-                            val reader = sock.getInputStream().bufferedReader(StandardCharsets.US_ASCII)
-                            val requestLine = reader.readLine().orEmpty()
-                            while (true) {
-                                val line = reader.readLine() ?: break
-                                if (line.isEmpty()) break
+            runCatching {
+                while (!server.isClosed) {
+                    val client = runCatching { server.accept() }.getOrNull() ?: break
+                    executor.submit {
+                        runCatching {
+                            client.use { sock ->
+                                val reader = sock.getInputStream().bufferedReader(StandardCharsets.US_ASCII)
+                                val requestLine = reader.readLine().orEmpty()
+                                while (true) {
+                                    val line = reader.readLine() ?: break
+                                    if (line.isEmpty()) break
+                                }
+                                val path = requestLine.split(' ').getOrNull(1) ?: "/"
+                                val resp = handler(path)
+                                val headers = buildString {
+                                    append("HTTP/1.1 ${resp.status} OK\r\n")
+                                    append("Content-Type: ${resp.contentType}\r\n")
+                                    append("Content-Length: ${resp.body.size}\r\n")
+                                    append("Connection: close\r\n\r\n")
+                                }
+                                val out = sock.getOutputStream()
+                                out.write(headers.toByteArray(StandardCharsets.US_ASCII))
+                                out.write(resp.body)
+                                out.flush()
                             }
-                            val path = requestLine.split(' ').getOrNull(1) ?: "/"
-                            val resp = handler(path)
-                            val headers = buildString {
-                                append("HTTP/1.1 ${resp.status} OK\r\n")
-                                append("Content-Type: ${resp.contentType}\r\n")
-                                append("Content-Length: ${resp.body.size}\r\n")
-                                append("Connection: close\r\n\r\n")
-                            }
-                            val out = sock.getOutputStream()
-                            out.write(headers.toByteArray(StandardCharsets.US_ASCII))
-                            out.write(resp.body)
-                            out.flush()
                         }
                     }
                 }

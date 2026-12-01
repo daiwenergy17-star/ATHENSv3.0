@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Base64
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.AthensApplication
 import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.omni.AdbDetectionInfo
 import com.example.core.omni.RootDetectionInfo
@@ -12,11 +13,13 @@ import com.example.core.omni.RootEscalationEngine
 import com.example.core.omni.ShellProcessResult
 import com.example.core.omni.ShizukuDetectionInfo
 import com.example.core.omni.SystemShellBridge
+import com.example.core.proactive.ProactiveAlertBus
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.tools.SovereignToolRegistry
 import com.example.data.local.AthensDatabase
 import com.example.data.local.SovereignPreferences
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -35,6 +38,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -43,6 +47,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -80,7 +85,15 @@ class SelfEvolutionEngineTest {
 
     @After
     fun tearDown() {
-        db.close()
+        runCatching { db.close() }
+        runBlocking {
+            ProactiveAlertBus.resetForTests()
+            val app = context as? AthensApplication
+            if (app != null) {
+                withTimeout(5_000) { app.shutdownForTests() }
+            }
+        }
+        ShadowLooper.idleMainLooper()
     }
 
     @Test
@@ -549,59 +562,63 @@ class SelfEvolutionEngineTest {
 
         fun start(handler: (method: String, path: String, body: String) -> HttpStubReply) {
             pool.execute {
-                while (running && !socket.isClosed) {
-                    val client = runCatching { socket.accept() }.getOrNull() ?: break
-                    pool.execute {
-                        client.use { s ->
-                            s.soTimeout = 3000
-                            val input = BufferedInputStream(s.getInputStream())
-                            val requestLine = readLine(input) ?: return@use
-                            val parts = requestLine.split(" ")
-                            val method = parts.getOrElse(0) { "GET" }
-                            val path = parts.getOrElse(1) { "/" }
+                runCatching {
+                    while (running && !socket.isClosed) {
+                        val client = runCatching { socket.accept() }.getOrNull() ?: break
+                        pool.execute {
+                            runCatching {
+                                client.use { s ->
+                                    s.soTimeout = 3000
+                                    val input = BufferedInputStream(s.getInputStream())
+                                    val requestLine = readLine(input) ?: return@use
+                                    val parts = requestLine.split(" ")
+                                    val method = parts.getOrElse(0) { "GET" }
+                                    val path = parts.getOrElse(1) { "/" }
 
-                            var contentLength = 0
-                            while (true) {
-                                val headerLine = readLine(input) ?: break
-                                if (headerLine.isEmpty()) break
-                                val idx = headerLine.indexOf(':')
-                                if (idx > 0) {
-                                    val k = headerLine.substring(0, idx).trim()
-                                    val v = headerLine.substring(idx + 1).trim()
-                                    if (k.equals("Content-Length", ignoreCase = true)) {
-                                        contentLength = v.toIntOrNull() ?: 0
+                                    var contentLength = 0
+                                    while (true) {
+                                        val headerLine = readLine(input) ?: break
+                                        if (headerLine.isEmpty()) break
+                                        val idx = headerLine.indexOf(':')
+                                        if (idx > 0) {
+                                            val k = headerLine.substring(0, idx).trim()
+                                            val v = headerLine.substring(idx + 1).trim()
+                                            if (k.equals("Content-Length", ignoreCase = true)) {
+                                                contentLength = v.toIntOrNull() ?: 0
+                                            }
+                                        }
                                     }
+                                    val bodyBytes = if (contentLength > 0) {
+                                        ByteArray(contentLength).also { buf ->
+                                            var read = 0
+                                            while (read < contentLength) {
+                                                val r = input.read(buf, read, contentLength - read)
+                                                if (r <= 0) break
+                                                read += r
+                                            }
+                                        }
+                                    } else ByteArray(0)
+                                    val bodyStr = String(bodyBytes, StandardCharsets.UTF_8)
+
+                                    val reply = handler(method, path, bodyStr)
+                                    val statusText = when (reply.code) {
+                                        200 -> "OK"
+                                        201 -> "Created"
+                                        404 -> "Not Found"
+                                        else -> "Error"
+                                    }
+                                    val headerBytes = (
+                                        "HTTP/1.1 ${reply.code} $statusText\r\n" +
+                                            "Content-Type: ${reply.contentType}\r\n" +
+                                            "Content-Length: ${reply.body.size}\r\n" +
+                                            "Connection: close\r\n\r\n"
+                                        ).toByteArray(StandardCharsets.US_ASCII)
+                                    val out = s.getOutputStream()
+                                    out.write(headerBytes)
+                                    out.write(reply.body)
+                                    out.flush()
                                 }
                             }
-                            val bodyBytes = if (contentLength > 0) {
-                                ByteArray(contentLength).also { buf ->
-                                    var read = 0
-                                    while (read < contentLength) {
-                                        val r = input.read(buf, read, contentLength - read)
-                                        if (r <= 0) break
-                                        read += r
-                                    }
-                                }
-                            } else ByteArray(0)
-                            val bodyStr = String(bodyBytes, StandardCharsets.UTF_8)
-
-                            val reply = handler(method, path, bodyStr)
-                            val statusText = when (reply.code) {
-                                200 -> "OK"
-                                201 -> "Created"
-                                404 -> "Not Found"
-                                else -> "Error"
-                            }
-                            val headerBytes = (
-                                "HTTP/1.1 ${reply.code} $statusText\r\n" +
-                                    "Content-Type: ${reply.contentType}\r\n" +
-                                    "Content-Length: ${reply.body.size}\r\n" +
-                                    "Connection: close\r\n\r\n"
-                                ).toByteArray(StandardCharsets.US_ASCII)
-                            val out = s.getOutputStream()
-                            out.write(headerBytes)
-                            out.write(reply.body)
-                            out.flush()
                         }
                     }
                 }
@@ -625,6 +642,7 @@ class SelfEvolutionEngineTest {
             running = false
             runCatching { socket.close() }
             pool.shutdownNow()
+            runCatching { pool.awaitTermination(1, TimeUnit.SECONDS) }
         }
     }
 

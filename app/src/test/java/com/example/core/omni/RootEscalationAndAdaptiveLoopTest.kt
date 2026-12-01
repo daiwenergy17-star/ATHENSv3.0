@@ -3,15 +3,18 @@ package com.example.core.omni
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.AthensApplication
 import com.example.core.automation.CrossAppAutomationController
 import com.example.core.bridge.HttpWebhookBridge
 import com.example.core.memory.TotalRecallMemoryManager
+import com.example.core.proactive.ProactiveAlertBus
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.tools.SovereignToolRegistry
 import com.example.data.local.AthensDatabase
 import com.example.data.local.SovereignPreferences
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -29,11 +32,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -69,7 +74,15 @@ class RootEscalationAndAdaptiveLoopTest {
 
     @After
     fun tearDown() {
-        db.close()
+        runCatching { db.close() }
+        runBlocking {
+            ProactiveAlertBus.resetForTests()
+            val app = context as? AthensApplication
+            if (app != null) {
+                withTimeout(5_000) { app.shutdownForTests() }
+            }
+        }
+        ShadowLooper.idleMainLooper()
     }
 
     @Test
@@ -254,18 +267,20 @@ class RootEscalationAndAdaptiveLoopTest {
         val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         val executor = Executors.newSingleThreadExecutor()
         val future = executor.submit<String> {
-            server.soTimeout = 5000
-            server.accept().use { client ->
-                val out = ByteArrayOutputStream()
-                val buf = ByteArray(1024)
-                val n = client.getInputStream().read(buf)
-                if (n > 0) out.write(buf, 0, n)
-                val body = """{"tier4":"ok","device":"bridge-node"}"""
-                val headers = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n"
-                client.getOutputStream().write((headers + body).toByteArray(StandardCharsets.UTF_8))
-                client.getOutputStream().flush()
-                out.toString(StandardCharsets.UTF_8.name())
-            }
+            runCatching {
+                server.soTimeout = 5000
+                server.accept().use { client ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(1024)
+                    val n = client.getInputStream().read(buf)
+                    if (n > 0) out.write(buf, 0, n)
+                    val body = """{"tier4":"ok","device":"bridge-node"}"""
+                    val headers = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n"
+                    client.getOutputStream().write((headers + body).toByteArray(StandardCharsets.UTF_8))
+                    client.getOutputStream().flush()
+                    out.toString(StandardCharsets.UTF_8.name())
+                }
+            }.getOrDefault("")
         }
 
         try {
@@ -298,8 +313,9 @@ class RootEscalationAndAdaptiveLoopTest {
             assertTrue(report.finalOutput.contains("\"tier4\":\"ok\""))
             assertEquals(4, report.attempts.size)
         } finally {
-            server.close()
+            runCatching { server.close() }
             executor.shutdownNow()
+            runCatching { executor.awaitTermination(1, TimeUnit.SECONDS) }
         }
     }
 

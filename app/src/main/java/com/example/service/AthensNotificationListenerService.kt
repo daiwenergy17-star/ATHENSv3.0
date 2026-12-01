@@ -8,6 +8,7 @@ import android.util.Log
 import com.example.AthensApplication
 import com.example.core.memory.NotificationCandidate
 import com.example.data.local.AuditLogEntity
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,7 +17,11 @@ import kotlinx.coroutines.launch
 
 class AthensNotificationListenerService : NotificationListenerService() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scopeExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "NotificationListener background coroutine error", throwable)
+    }
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + scopeExceptionHandler)
 
     override fun onListenerConnected() {
         super.onListenerConnected()

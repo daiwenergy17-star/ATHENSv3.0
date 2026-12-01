@@ -24,6 +24,7 @@ import com.example.data.local.SovereignPreferences
 import com.example.data.repository.AthensRepository
 import com.example.ui.components.MarkdownSanitizer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -74,7 +75,10 @@ class VoiceCortexCoordinator(
     private val auditLogDao: AuditLogDao
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scopeExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "VoiceCortex background coroutine error", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + scopeExceptionHandler)
 
     private val _state = MutableStateFlow(VoiceCortexState())
     val state: StateFlow<VoiceCortexState> = _state.asStateFlow()

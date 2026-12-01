@@ -17,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class GeminiLiveWebSocketClientTest {
 
     @Test
@@ -26,25 +27,30 @@ class GeminiLiveWebSocketClientTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val client = newClient(factory, playback, dispatcher)
 
-        client.connect()
-        factory.open()
+        try {
+            client.connect()
+            factory.open()
 
-        assertEquals(1, factory.socket.sentMessages.size)
-        val setup = factory.socket.sentMessages.single()
-        assertTrue(setup.contains("\"setup\""))
-        assertTrue(setup.contains("models/gemini-3.8-live"))
-        assertTrue(setup.contains("\"responseModalities\":[\"AUDIO\"]"))
-        assertTrue(setup.contains("\"voiceName\":\"Fenrir\""))
-        assertFalse(client.sendAudioChunk(byteArrayOf(1, 2, 3)))
+            assertEquals(1, factory.socket.sentMessages.size)
+            val setup = factory.socket.sentMessages.single()
+            assertTrue(setup.contains("\"setup\""))
+            assertTrue(setup.contains("models/gemini-3.8-live"))
+            assertTrue(setup.contains("\"responseModalities\":[\"AUDIO\"]"))
+            assertTrue(setup.contains("\"voiceName\":\"Fenrir\""))
+            assertFalse(client.sendAudioChunk(byteArrayOf(1, 2, 3)))
 
-        factory.listener.onMessage(factory.socket, """{"setupComplete":{}}""")
+            factory.listener.onMessage(factory.socket, """{"setupComplete":{}}""")
 
-        assertTrue(client.state.value.isSetupComplete)
-        assertEquals(GeminiLiveConnectionStatus.Idle, client.state.value.status)
-        assertTrue(client.sendAudioChunk(byteArrayOf(1, 2, 3)))
-        val audioFrame = factory.socket.sentMessages.last()
-        assertTrue(audioFrame.contains("\"realtimeInput\""))
-        assertTrue(audioFrame.contains("audio/pcm;rate=16000"))
+            assertTrue(client.state.value.isSetupComplete)
+            assertEquals(GeminiLiveConnectionStatus.Idle, client.state.value.status)
+            assertTrue(client.sendAudioChunk(byteArrayOf(1, 2, 3)))
+            val audioFrame = factory.socket.sentMessages.last()
+            assertTrue(audioFrame.contains("\"realtimeInput\""))
+            assertTrue(audioFrame.contains("audio/pcm;rate=16000"))
+        } finally {
+            client.release()
+            advanceUntilIdle()
+        }
     }
 
     @Test
@@ -53,35 +59,40 @@ class GeminiLiveWebSocketClientTest {
         val playback = FakeAudioPlayback()
         val dispatcher = StandardTestDispatcher(testScheduler)
         val client = newClient(factory, playback, dispatcher)
-        client.connect()
-        factory.open()
-        factory.listener.onMessage(factory.socket, """{"setupComplete":{}}""")
+        try {
+            client.connect()
+            factory.open()
+            factory.listener.onMessage(factory.socket, """{"setupComplete":{}}""")
 
-        val pcm = byteArrayOf(0, 1, 2, 3, 4, 5)
-        val encoded = Base64.getEncoder().encodeToString(pcm)
-        val response = """
-            {
-              "serverContent": {
-                "modelTurn": {
-                  "parts": [
-                    {
-                      "inlineData": {
-                        "mimeType": "audio/pcm;rate=24000",
-                        "data": "$encoded"
-                      }
+            val pcm = byteArrayOf(0, 1, 2, 3, 4, 5)
+            val encoded = Base64.getEncoder().encodeToString(pcm)
+            val response = """
+                {
+                  "serverContent": {
+                    "modelTurn": {
+                      "parts": [
+                        {
+                          "inlineData": {
+                            "mimeType": "audio/pcm;rate=24000",
+                            "data": "$encoded"
+                          }
+                        }
+                      ]
                     }
-                  ]
+                  }
                 }
-              }
-            }
-        """.trimIndent()
+            """.trimIndent()
 
-        factory.listener.onMessage(factory.socket, response)
+            factory.listener.onMessage(factory.socket, response)
 
-        advanceUntilIdle()
+            advanceUntilIdle()
 
-        assertTrue(pcm.contentEquals(playback.lastPcm))
-        assertEquals(GeminiLiveConnectionStatus.Speaking, client.state.value.status)
+            assertTrue(pcm.contentEquals(playback.lastPcm))
+            assertEquals(GeminiLiveConnectionStatus.Speaking, client.state.value.status)
+        } finally {
+            client.release()
+            advanceUntilIdle()
+        }
     }
 
     @Test
@@ -90,17 +101,22 @@ class GeminiLiveWebSocketClientTest {
         val playback = FakeAudioPlayback()
         val dispatcher = StandardTestDispatcher(testScheduler)
         val client = newClient(factory, playback, dispatcher)
-        client.connect()
-        factory.open()
-        factory.listener.onMessage(factory.socket, """{"setupComplete":{}}""")
+        try {
+            client.connect()
+            factory.open()
+            factory.listener.onMessage(factory.socket, """{"setupComplete":{}}""")
 
-        factory.listener.onMessage(
-            factory.socket,
-            """{"serverContent":{"interrupted":true}}"""
-        )
+            factory.listener.onMessage(
+                factory.socket,
+                """{"serverContent":{"interrupted":true}}"""
+            )
 
-        assertEquals(1, playback.interruptCount)
-        assertEquals(GeminiLiveConnectionStatus.Interrupted, client.state.value.status)
+            assertEquals(1, playback.interruptCount)
+            assertEquals(GeminiLiveConnectionStatus.Interrupted, client.state.value.status)
+        } finally {
+            client.release()
+            advanceUntilIdle()
+        }
     }
 
     @Test
@@ -134,14 +150,19 @@ class GeminiLiveWebSocketClientTest {
             toolDeclarations = declarations
         )
 
-        client.connect()
-        factory.open()
+        try {
+            client.connect()
+            factory.open()
 
-        val setup = factory.socket.sentMessages.single()
-        assertTrue(setup.contains("models/gemini-2.5-flash-native-audio-preview-12-2025"))
-        assertTrue(setup.contains("Server IP 100.64.0.12"))
-        assertTrue(setup.contains("\"tools\""))
-        assertTrue(setup.contains("get_device_telemetry"))
+            val setup = factory.socket.sentMessages.single()
+            assertTrue(setup.contains("models/gemini-2.5-flash-native-audio-preview-12-2025"))
+            assertTrue(setup.contains("Server IP 100.64.0.12"))
+            assertTrue(setup.contains("\"tools\""))
+            assertTrue(setup.contains("get_device_telemetry"))
+        } finally {
+            client.release()
+            advanceUntilIdle()
+        }
     }
 
     @Test
@@ -166,25 +187,30 @@ class GeminiLiveWebSocketClientTest {
             }
         )
 
-        client.connect()
-        factory.open()
-        factory.listener.onMessage(factory.socket, """{"setupComplete":{}}""")
+        try {
+            client.connect()
+            factory.open()
+            factory.listener.onMessage(factory.socket, """{"setupComplete":{}}""")
 
-        factory.listener.onMessage(
-            factory.socket,
-            """{"toolCall":{"functionCalls":[{"id":"call-42","name":"get_device_telemetry","args":{"verbose":true}}]}}"""
-        )
+            factory.listener.onMessage(
+                factory.socket,
+                """{"toolCall":{"functionCalls":[{"id":"call-42","name":"get_device_telemetry","args":{"verbose":true}}]}}"""
+            )
 
-        advanceUntilIdle()
+            advanceUntilIdle()
 
-        assertEquals(1, invoked.size)
-        assertEquals("get_device_telemetry", invoked.first().first)
-        val sentToolResponse = factory.socket.sentMessages.last()
-        assertTrue(sentToolResponse.contains("\"toolResponse\""))
-        assertTrue(sentToolResponse.contains("\"id\":\"call-42\""))
-        assertTrue(sentToolResponse.contains("\"name\":\"get_device_telemetry\""))
-        assertTrue(sentToolResponse.contains("\"batteryPct\":88"))
-        assertEquals(null, client.state.value.activeToolName)
+            assertEquals(1, invoked.size)
+            assertEquals("get_device_telemetry", invoked.first().first)
+            val sentToolResponse = factory.socket.sentMessages.last()
+            assertTrue(sentToolResponse.contains("\"toolResponse\""))
+            assertTrue(sentToolResponse.contains("\"id\":\"call-42\""))
+            assertTrue(sentToolResponse.contains("\"name\":\"get_device_telemetry\""))
+            assertTrue(sentToolResponse.contains("\"batteryPct\":88"))
+            assertEquals(null, client.state.value.activeToolName)
+        } finally {
+            client.release()
+            advanceUntilIdle()
+        }
     }
 
     @Test
@@ -209,27 +235,32 @@ class GeminiLiveWebSocketClientTest {
             }
         )
 
-        client.connect()
-        factory.open()
-        factory.listener.onMessage(factory.socket, """{"setupComplete":{}}""")
-        val initialSentCount = factory.socket.sentMessages.size
+        try {
+            client.connect()
+            factory.open()
+            factory.listener.onMessage(factory.socket, """{"setupComplete":{}}""")
+            val initialSentCount = factory.socket.sentMessages.size
 
-        factory.listener.onMessage(
-            factory.socket,
-            """{"toolCall":{"functionCalls":[{"id":"call-cancel","name":"slow_tool","args":{}}]}}"""
-        )
-        dispatcher.scheduler.runCurrent()
-        assertEquals("slow_tool", client.state.value.activeToolName)
+            factory.listener.onMessage(
+                factory.socket,
+                """{"toolCall":{"functionCalls":[{"id":"call-cancel","name":"slow_tool","args":{}}]}}"""
+            )
+            dispatcher.scheduler.runCurrent()
+            assertEquals("slow_tool", client.state.value.activeToolName)
 
-        factory.listener.onMessage(
-            factory.socket,
-            """{"toolCallCancellation":{"ids":["call-cancel"]}}"""
-        )
-        assertEquals(null, client.state.value.activeToolName)
-        gate.complete(Unit)
-        advanceUntilIdle()
+            factory.listener.onMessage(
+                factory.socket,
+                """{"toolCallCancellation":{"ids":["call-cancel"]}}"""
+            )
+            assertEquals(null, client.state.value.activeToolName)
+            gate.complete(Unit)
+            advanceUntilIdle()
 
-        assertEquals(initialSentCount, factory.socket.sentMessages.size)
+            assertEquals(initialSentCount, factory.socket.sentMessages.size)
+        } finally {
+            client.release()
+            advanceUntilIdle()
+        }
     }
 
     private fun newClient(
