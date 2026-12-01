@@ -179,16 +179,19 @@ class IntelligenceRouter(
                     }
                 }
                 ResolvedEngine.LOCAL_LITERT -> {
+                    // LOCAL deliberately does not receive ChatMessageEntity/Gemini history.
+                    // Its SDK boundary is limited to plain-text prompt and local memory context.
                     val localMemoryContext = runCatching {
                         totalRecallMemoryManager?.buildCrossContextBlock(
                             userPrompt = prompt,
                             activeVisualSummary = sensoryCortexManager?.snapshot?.value?.lastVisualSummary.orEmpty(),
                             maxChars = 420
-                        ).orEmpty()
+                        )?.toString().orEmpty()
                     }.getOrDefault("")
+                    val localPlainTextPrompt = runCatching { prompt.toString() }.getOrDefault("")
 
                     localInferenceEngine.streamPrompt(
-                        prompt = prompt,
+                        prompt = localPlainTextPrompt,
                         witLevel = settings.witLevel,
                         automaticToolCalling = settings.automaticToolCalling,
                         memoryContext = localMemoryContext

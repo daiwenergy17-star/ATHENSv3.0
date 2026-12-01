@@ -181,8 +181,23 @@ class LocalInferenceEngine(
                     }
                 }.getOrNull()
 
+                // The LiteRT-LM boundary accepts plain text and supported tool parameter
+                // primitives only. Keep all prompt/context values as Strings and fall back
+                // to plain text if persona/context composition fails.
+                val safeMemoryContext = runCatching { memoryContext.toString() }.getOrDefault("")
+                val systemInstruction = runCatching {
+                    AthensPersona.buildLocalSystemInstruction(safeMemoryContext)
+                }.getOrElse {
+                    "You are ATHENS, a helpful local Android assistant. Respond clearly and concisely."
+                }
+                val systemContents = runCatching { Contents.of(systemInstruction) }
+                    .getOrElse {
+                        Contents.of("You are ATHENS, a helpful local Android assistant.")
+                    }
+                val safePrompt = runCatching { prompt.toString() }.getOrDefault("")
+
                 val conversationConfig = ConversationConfig(
-                    systemInstruction = Contents.of(AthensPersona.buildLocalSystemInstruction(memoryContext)),
+                    systemInstruction = systemContents,
                     samplerConfig = SamplerConfig(topK = LOCAL_TOP_K, topP = LOCAL_TOP_P, temperature = LOCAL_TEMPERATURE),
                     tools = if (automaticToolCalling && toolSet != null) listOf(tool(toolSet)) else emptyList(),
                     automaticToolCalling = automaticToolCalling && toolSet != null
@@ -190,7 +205,9 @@ class LocalInferenceEngine(
 
                 val fullBuilder = StringBuilder()
                 activeEngine.createConversation(conversationConfig).use { conversation ->
-                    conversation.sendMessageAsync(Message.user(prompt)).collect { messageChunk ->
+                    val userMessage = runCatching { Message.user(safePrompt) }
+                        .getOrElse { Message.user(safePrompt.toString()) }
+                    conversation.sendMessageAsync(userMessage).collect { messageChunk ->
                         val chunkText = messageChunk.toString()
                         if (chunkText.isNotEmpty()) {
                             fullBuilder.append(chunkText)
