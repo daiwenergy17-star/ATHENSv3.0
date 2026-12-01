@@ -88,6 +88,8 @@ import com.example.core.permissions.PermissionHelper
 import com.example.core.vision.SensoryCortexSnapshot
 import com.example.core.voice.VoiceCortexState
 import com.example.core.voice.VoicePhase
+import com.example.core.voice.GeminiLiveConnectionStatus
+import com.example.core.voice.GeminiLiveSessionState
 import com.example.ui.components.MarkdownSanitizer
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AthensTheme
@@ -115,7 +117,10 @@ class FloatingHudOverlay(
     private val onCloseHud: () -> Unit,
     private val onOpenApp: () -> Unit,
     private val onLaunchCameraX: () -> Unit = {},
-    private val onCaptureScreen: () -> Unit = {}
+    private val onCaptureScreen: () -> Unit = {},
+    private val liveSessionFlow: StateFlow<GeminiLiveSessionState> = AthensAmbientService.liveSessionState,
+    private val liveAmplitudeFlow: StateFlow<Float> = AthensAmbientService.liveMicAmplitude,
+    private val onToggleLiveSession: () -> Unit = {}
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private var rootContainer: DraggableOverlayContainer? = null
@@ -181,10 +186,15 @@ class FloatingHudOverlay(
                     val voiceState by voiceStateFlow.collectAsStateWithLifecycle()
                     val sensoryState by sensoryStateFlow.collectAsStateWithLifecycle()
                     val proactiveAlert by proactiveAlertFlow.collectAsStateWithLifecycle()
+                    val liveSession by liveSessionFlow.collectAsStateWithLifecycle()
+                    val liveAmplitude by liveAmplitudeFlow.collectAsStateWithLifecycle()
                     FloatingHudRoot(
                         state = voiceState,
                         sensoryState = sensoryState,
                         proactiveAlert = proactiveAlert,
+                        liveSessionState = liveSession,
+                        liveAmplitude = liveAmplitude,
+                        onToggleLiveSession = onToggleLiveSession,
                         onTapOrb = {
                             onSetExpanded(true)
                         },
@@ -423,6 +433,9 @@ private fun FloatingHudRoot(
     state: VoiceCortexState,
     sensoryState: SensoryCortexSnapshot,
     proactiveAlert: String?,
+    liveSessionState: GeminiLiveSessionState,
+    liveAmplitude: Float,
+    onToggleLiveSession: () -> Unit,
     onTapOrb: () -> Unit,
     onToggleMicOrBargeIn: () -> Unit,
     onStopVoice: () -> Unit,
@@ -432,13 +445,19 @@ private fun FloatingHudRoot(
     onLaunchCameraX: () -> Unit,
     onCaptureScreen: () -> Unit
 ) {
-    val accent = when (state.phase) {
-        VoicePhase.LISTENING -> EmeraldNominal
-        VoicePhase.THINKING,
-        VoicePhase.RETRYING_CLOUD -> SovereignAmber
-        VoicePhase.SPEAKING -> ElectricAzure
-        VoicePhase.ERROR -> CrimsonAlert
-        VoicePhase.IDLE -> HolographicCyan
+    val accent = when (liveSessionState.status) {
+        GeminiLiveConnectionStatus.Connecting -> HolographicCyan
+        GeminiLiveConnectionStatus.Listening -> EmeraldNominal
+        GeminiLiveConnectionStatus.Speaking -> SovereignAmber
+        GeminiLiveConnectionStatus.Interrupted -> Color(0xFFFF9B54)
+        GeminiLiveConnectionStatus.Error -> CrimsonAlert
+        GeminiLiveConnectionStatus.Disconnected -> when (state.phase) {
+            VoicePhase.LISTENING -> EmeraldNominal
+            VoicePhase.THINKING, VoicePhase.RETRYING_CLOUD -> SovereignAmber
+            VoicePhase.SPEAKING -> ElectricAzure
+            VoicePhase.ERROR -> CrimsonAlert
+            VoicePhase.IDLE -> HolographicCyan
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -466,8 +485,9 @@ private fun FloatingHudRoot(
         if (!expanded) {
             CollapsedHudOrb(
                 phase = state.phase,
-                rmsNormalized = state.rmsNormalized,
+                rmsNormalized = if (liveSessionState.status == GeminiLiveConnectionStatus.Listening) liveAmplitude else state.rmsNormalized,
                 accent = accent,
+                liveStatus = liveSessionState.status,
                 onClick = onTapOrb
             )
         } else {
@@ -475,6 +495,8 @@ private fun FloatingHudRoot(
                 state = state,
                 sensoryState = sensoryState,
                 accent = accent,
+                liveSessionState = liveSessionState,
+                onToggleLiveSession = onToggleLiveSession,
                 onToggleMicOrBargeIn = onToggleMicOrBargeIn,
                 onStopVoice = onStopVoice,
                 onMinimize = onMinimize,
@@ -493,6 +515,7 @@ private fun CollapsedHudOrb(
     phase: VoicePhase,
     rmsNormalized: Float,
     accent: Color,
+    liveStatus: GeminiLiveConnectionStatus = GeminiLiveConnectionStatus.Disconnected,
     onClick: () -> Unit
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "orb_pulse")
@@ -505,9 +528,9 @@ private fun CollapsedHudOrb(
         ),
         label = "orb_scale"
     )
-    val dynamicScale = if (phase == VoicePhase.LISTENING) {
+    val dynamicScale = if (liveStatus == GeminiLiveConnectionStatus.Listening || phase == VoicePhase.LISTENING) {
         1f + (rmsNormalized * 0.18f)
-    } else if (phase != VoicePhase.IDLE) {
+    } else if (liveStatus == GeminiLiveConnectionStatus.Speaking || phase != VoicePhase.IDLE) {
         pulse
     } else {
         1f
@@ -567,12 +590,36 @@ private fun ExpandedHudPanel(
     onCloseHud: () -> Unit,
     onOpenApp: () -> Unit,
     onLaunchCameraX: () -> Unit,
-    onCaptureScreen: () -> Unit
+    onCaptureScreen: () -> Unit,
+    liveSessionState: GeminiLiveSessionState,
+    onToggleLiveSession: () -> Unit
 ) {
+    val liveAccent = when (liveSessionState.status) {
+        GeminiLiveConnectionStatus.Connecting -> HolographicCyan
+        GeminiLiveConnectionStatus.Listening -> EmeraldNominal
+        GeminiLiveConnectionStatus.Speaking -> SovereignAmber
+        GeminiLiveConnectionStatus.Interrupted -> Color(0xFFFF9B54)
+        GeminiLiveConnectionStatus.Error -> CrimsonAlert
+        GeminiLiveConnectionStatus.Disconnected -> accent
+    }
+    val livePulseTransition = rememberInfiniteTransition(label = "hud_live_glow")
+    val livePulse by livePulseTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "hud_live_pulse"
+    )
+    val liveActive = liveSessionState.status != GeminiLiveConnectionStatus.Disconnected
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = ObsidianVoid.copy(alpha = 0.92f),
-        border = BorderStroke(1.2.dp, accent),
+        border = BorderStroke(
+            if (liveActive) 1.5.dp else 1.2.dp,
+            if (liveActive) liveAccent.copy(alpha = livePulse) else accent
+        ),
         shadowElevation = 10.dp,
         modifier = Modifier.widthIn(min = 248.dp, max = 280.dp)
     ) {
@@ -679,6 +726,38 @@ private fun ExpandedHudPanel(
                     text = cleanDisplayText,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (state.errorMessage != null) CrimsonAlert else MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            OutlinedButton(
+                onClick = onToggleLiveSession,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                border = BorderStroke(1.dp, liveAccent.copy(alpha = 0.85f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 40.dp)
+                    .testTag("hud_live_mode_toggle")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.GraphicEq,
+                    contentDescription = null,
+                    tint = liveAccent,
+                    modifier = Modifier.size(17.dp)
+                )
+                Spacer(modifier = Modifier.width(7.dp))
+                Text(
+                    text = when (liveSessionState.status) {
+                        GeminiLiveConnectionStatus.Connecting -> "Live Mode • Connecting"
+                        GeminiLiveConnectionStatus.Listening -> "Live Mode • Listening"
+                        GeminiLiveConnectionStatus.Speaking -> "Live Mode • Speaking"
+                        GeminiLiveConnectionStatus.Interrupted -> "Live Mode • Interrupted"
+                        GeminiLiveConnectionStatus.Error -> "Live Mode • Error"
+                        GeminiLiveConnectionStatus.Disconnected -> "Start Live Mode"
+                    },
+                    color = liveAccent,
+                    style = MaterialTheme.typography.labelLarge
                 )
             }
 
