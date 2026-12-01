@@ -22,5 +22,6 @@ data class GeminiLiveSessionState(
     val inputTranscription: String? = null,
     val outputTranscription: String? = null,
     val turnComplete: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val outputAmplitude: Float = 0f
 )

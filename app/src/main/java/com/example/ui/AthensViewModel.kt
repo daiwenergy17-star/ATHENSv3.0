@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.net.Uri
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -19,6 +20,9 @@ import com.example.core.tools.ToolExecutionEvent
 import com.example.core.vision.SensoryCortexSnapshot
 import com.example.core.voice.VoiceCortexCoordinator
 import com.example.core.voice.VoiceCortexState
+import com.example.core.voice.GeminiLiveConnectionStatus
+import com.example.core.voice.GeminiLiveSessionState
+import com.example.service.AthensAmbientService
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.BritishWitLevel
 import com.example.data.local.ChatMessageEntity
@@ -72,6 +76,8 @@ class AthensViewModel(
 ) : ViewModel() {
 
     val voiceState: StateFlow<VoiceCortexState> = voiceCortexCoordinator.state
+    val liveSessionState: StateFlow<GeminiLiveSessionState> = AthensAmbientService.liveSessionState
+    val liveMicAmplitude: StateFlow<Float> = AthensAmbientService.liveMicAmplitude
 
     private var activeGenerationJob: Job? = null
     private var activeDownloadJob: Job? = null
@@ -199,6 +205,19 @@ class AthensViewModel(
 
     fun stopVoiceActivity() {
         voiceCortexCoordinator.stopAllVoiceActivity()
+    }
+
+    fun toggleLiveSession(context: Context) {
+        val status = liveSessionState.value.status
+        val action = if (
+            status == GeminiLiveConnectionStatus.Disconnected ||
+            status == GeminiLiveConnectionStatus.Error
+        ) {
+            AthensAmbientService.ACTION_LIVE_START
+        } else {
+            AthensAmbientService.ACTION_LIVE_STOP
+        }
+        AthensAmbientService.sendAction(context.applicationContext, action)
     }
 
     fun testGeminiConnection() {

@@ -33,6 +33,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.platform.testTag
 import com.example.data.local.ProtocolEntity
+import com.example.core.voice.GeminiLiveConnectionStatus
+import com.example.core.voice.GeminiLiveSessionState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -71,6 +73,7 @@ private val OrbCyan = Color(0xFF4FE3F5)
 private val OrbEmerald = Color(0xFF52E5A8)
 private val OrbAmberGlow = Color(0xFFE6C896)
 private val OrbCrimson = Color(0xFFFF5A6E)
+private val OrbInterrupted = Color(0xFFFF9B54)
 private val TextPrimaryLight = Color(0xFFF3F1EC)
 private val TextMutedLabel = Color(0xFF8B8A92)
 
@@ -92,7 +95,9 @@ data class OrbDashboardState(
     val isError: Boolean = false,
     val rmsNormalized: Float = 0f,
     val isAmbientActive: Boolean = false,
-    val isHudVisible: Boolean = false
+    val isHudVisible: Boolean = false,
+    val liveSessionState: GeminiLiveSessionState = GeminiLiveSessionState(),
+    val liveMicAmplitude: Float = 0f
 )
 
 /**
@@ -105,6 +110,7 @@ fun AthensOrbDashboard(
     onOrbClick: () -> Unit,
     onToggleAmbient: () -> Unit,
     onToggleHud: () -> Unit,
+    onToggleLiveSession: () -> Unit = {},
     quickProtocols: List<ProtocolEntity> = emptyList(),
     activeProtocolId: String? = null,
     protocolFeedback: String? = null,
@@ -112,8 +118,13 @@ fun AthensOrbDashboard(
     onDismissProtocolFeedback: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val liveStatus = state.liveSessionState.status
     val activeAccent = when {
-        state.isError -> OrbCrimson
+        liveStatus == GeminiLiveConnectionStatus.Connecting -> OrbCyan
+        liveStatus == GeminiLiveConnectionStatus.Listening -> OrbEmerald
+        liveStatus == GeminiLiveConnectionStatus.Speaking -> ChampagneGold
+        liveStatus == GeminiLiveConnectionStatus.Interrupted -> OrbInterrupted
+        liveStatus == GeminiLiveConnectionStatus.Error || state.isError -> OrbCrimson
         state.isListening -> OrbEmerald
         state.isThinking -> OrbAmberGlow
         state.isSpeaking -> OrbCyan
@@ -184,11 +195,16 @@ fun AthensOrbDashboard(
 
                 // Center Interactive Holographic Voice Orb
                 HolographicVoiceOrb(
-                    isListening = state.isListening,
-                    isThinking = state.isThinking,
-                    isSpeaking = state.isSpeaking,
-                    isError = state.isError,
-                    rmsNormalized = state.rmsNormalized,
+                    isListening = state.isListening || liveStatus == GeminiLiveConnectionStatus.Listening,
+                    isThinking = state.isThinking || liveStatus == GeminiLiveConnectionStatus.Connecting,
+                    isSpeaking = state.isSpeaking || liveStatus == GeminiLiveConnectionStatus.Speaking,
+                    isError = state.isError || liveStatus == GeminiLiveConnectionStatus.Error,
+                    rmsNormalized = when (liveStatus) {
+                        GeminiLiveConnectionStatus.Listening -> state.liveMicAmplitude
+                        GeminiLiveConnectionStatus.Speaking -> state.liveSessionState.outputAmplitude
+                        else -> state.rmsNormalized
+                    },
+                    liveStatus = liveStatus,
                     orbSize = 176.dp,
                     onClick = onOrbClick
                 )
@@ -333,6 +349,19 @@ fun AthensOrbDashboard(
                     activeColor = ChampagneGold,
                     onClick = onToggleHud
                 )
+                MinimalControlPill(
+                    label = when (liveStatus) {
+                        GeminiLiveConnectionStatus.Connecting -> "Live: CONNECTING"
+                        GeminiLiveConnectionStatus.Listening -> "Live: LISTENING"
+                        GeminiLiveConnectionStatus.Speaking -> "Live: SPEAKING"
+                        GeminiLiveConnectionStatus.Interrupted -> "Live: INTERRUPTED"
+                        GeminiLiveConnectionStatus.Error -> "Live: ERROR"
+                        else -> "Live Mode"
+                    },
+                    active = liveStatus != GeminiLiveConnectionStatus.Disconnected,
+                    activeColor = activeAccent,
+                    onClick = onToggleLiveSession
+                )
             }
         }
     }
@@ -420,7 +449,8 @@ fun HolographicVoiceOrb(
     isError: Boolean,
     rmsNormalized: Float,
     orbSize: Dp = 176.dp,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    liveStatus: GeminiLiveConnectionStatus? = null
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "athens_orb")
 
@@ -461,15 +491,26 @@ fun HolographicVoiceOrb(
     )
 
     val dynamicScale = when {
-        isListening -> 1f + (smoothRms * 0.10f)
-        isSpeaking -> 1.01f + (smoothRms * 0.06f)
+        isListening -> 1f + (smoothRms * 0.14f)
+        isSpeaking -> 1.01f + (0.025f * ((sin(wavePhase) + 1f) * 0.5f)) + (smoothRms * 0.04f)
         isThinking -> breathe
         else -> breathe
     }
 
-    val primaryGlow = if (isError) OrbCrimson else OrbCyan
-    val secondaryGlow = if (isError) OrbCrimson.copy(alpha = 0.6f) else OrbEmerald
-    val warmGlow = if (isError) OrbCrimson.copy(alpha = 0.45f) else OrbAmberGlow
+    val primaryGlow = when {
+        isError -> OrbCrimson
+        liveStatus == GeminiLiveConnectionStatus.Interrupted -> OrbInterrupted
+        liveStatus == GeminiLiveConnectionStatus.Speaking -> ChampagneGold
+        liveStatus == GeminiLiveConnectionStatus.Listening -> OrbEmerald
+        else -> OrbCyan
+    }
+    val secondaryGlow = when {
+        isError -> OrbCrimson.copy(alpha = 0.6f)
+        liveStatus == GeminiLiveConnectionStatus.Interrupted -> OrbInterrupted.copy(alpha = 0.65f)
+        liveStatus == GeminiLiveConnectionStatus.Speaking -> ChampagneGold.copy(alpha = 0.68f)
+        else -> OrbEmerald
+    }
+    val warmGlow = if (isError) OrbCrimson.copy(alpha = 0.45f) else ChampagneGold
 
     val interactionSource = remember { MutableInteractionSource() }
 

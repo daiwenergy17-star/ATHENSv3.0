@@ -127,6 +127,8 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     }?.latencyMs ?: 0L
     val chatStreamState by viewModel.chatStreamState.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
+    val liveSessionState by viewModel.liveSessionState.collectAsStateWithLifecycle()
+    val liveMicAmplitude by viewModel.liveMicAmplitude.collectAsStateWithLifecycle()
     val models by viewModel.models.collectAsStateWithLifecycle()
     val localEngineState by viewModel.localEngineState.collectAsStateWithLifecycle()
     val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
@@ -146,6 +148,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
 
     var permissionSnapshot by remember { mutableStateOf(PermissionHelper.capture(context)) }
     var pendingMicStartVoice by remember { mutableStateOf(false) }
+    var pendingLiveSessionStart by remember { mutableStateOf(false) }
     var pendingOverlayShowHud by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
@@ -165,7 +168,11 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
         if (granted && pendingMicStartVoice) {
             viewModel.toggleVoiceInput()
         }
+        if (granted && pendingLiveSessionStart) {
+            viewModel.toggleLiveSession(context)
+        }
         pendingMicStartVoice = false
+        pendingLiveSessionStart = false
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -230,6 +237,15 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
             viewModel.toggleVoiceInput()
         } else {
             pendingMicStartVoice = true
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    fun triggerLiveSessionWithPermission() {
+        if (PermissionHelper.hasRecordAudioPermission(context)) {
+            viewModel.toggleLiveSession(context)
+        } else {
+            pendingLiveSessionStart = true
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
@@ -375,10 +391,13 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             telemetry = telemetry,
                             settings = settings,
                             voiceState = voiceState,
+                            liveSessionState = liveSessionState,
+                            liveMicAmplitude = liveMicAmplitude,
                             latencyMs = latestGeminiLatencyMs,
                             onOrbClick = { triggerVoiceMicWithPermission() },
                             onToggleAmbientService = ::toggleAmbientServiceAction,
                             onToggleFloatingHud = ::toggleFloatingHudAction,
+                            onToggleLiveSession = ::triggerLiveSessionWithPermission,
                             quickProtocols = pinnedProtocols,
                             activeProtocolId = activeProtocolId,
                             protocolFeedback = protocolFeedback,

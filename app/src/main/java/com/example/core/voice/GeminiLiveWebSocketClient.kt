@@ -127,7 +127,8 @@ class GeminiLiveWebSocketClient(
                 it.copy(
                     status = GeminiLiveConnectionStatus.Listening,
                     turnComplete = false,
-                    errorMessage = null
+                    errorMessage = null,
+                    outputAmplitude = 0f
                 )
             }
         }
@@ -233,7 +234,8 @@ class GeminiLiveWebSocketClient(
                     status = GeminiLiveConnectionStatus.Idle,
                     isSetupComplete = true,
                     turnComplete = false,
-                    errorMessage = null
+                    errorMessage = null,
+                    outputAmplitude = 0f
                 )
             }
             return
@@ -257,7 +259,8 @@ class GeminiLiveWebSocketClient(
             _state.update {
                 it.copy(
                     status = GeminiLiveConnectionStatus.Interrupted,
-                    turnComplete = false
+                    turnComplete = false,
+                    outputAmplitude = 0f
                 )
             }
             return
@@ -283,7 +286,8 @@ class GeminiLiveWebSocketClient(
                 it.copy(
                     status = GeminiLiveConnectionStatus.Speaking,
                     turnComplete = false,
-                    errorMessage = null
+                    errorMessage = null,
+                    outputAmplitude = calculateNormalizedRms(pcmBytes)
                 )
             }
             val queued = audioQueue.trySend(pcmBytes)
@@ -297,7 +301,8 @@ class GeminiLiveWebSocketClient(
             _state.update {
                 it.copy(
                     status = GeminiLiveConnectionStatus.Idle,
-                    turnComplete = true
+                    turnComplete = true,
+                    outputAmplitude = 0f
                 )
             }
         }
@@ -327,12 +332,32 @@ class GeminiLiveWebSocketClient(
         audioPlayback.release()
     }
 
+    private fun calculateNormalizedRms(pcm16: ByteArray): Float {
+        if (pcm16.size < 2) return 0f
+        var sumSquares = 0.0
+        var samples = 0
+        var index = 0
+        while (index + 1 < pcm16.size) {
+            val sample = ((pcm16[index + 1].toInt() shl 8) or
+                (pcm16[index].toInt() and 0xFF)).toShort().toInt()
+            val normalized = sample / 32768.0
+            sumSquares += normalized * normalized
+            samples++
+            index += 2
+        }
+        if (samples == 0) return 0f
+        return (kotlin.math.sqrt(sumSquares / samples) * 3.5)
+            .toFloat()
+            .coerceIn(0f, 1f)
+    }
+
     private fun setError(message: String) {
         _state.update {
             it.copy(
                 status = GeminiLiveConnectionStatus.Error,
                 errorMessage = message,
-                isSetupComplete = false
+                isSetupComplete = false,
+                outputAmplitude = 0f
             )
         }
     }
