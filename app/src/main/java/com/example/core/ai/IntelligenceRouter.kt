@@ -179,8 +179,8 @@ class IntelligenceRouter(
                     }
                 }
                 ResolvedEngine.LOCAL_LITERT -> {
-                    // LOCAL deliberately does not receive ChatMessageEntity/Gemini history.
-                    // Its SDK boundary is limited to plain-text prompt and local memory context.
+                    // LOCAL receives bounded text history and constructs ChatML in Kotlin.
+                    // No Conversation/Jinja rendering occurs at the LiteRT-LM boundary.
                     val localMemoryContext = runCatching {
                         totalRecallMemoryManager?.buildCrossContextBlock(
                             userPrompt = prompt,
@@ -188,15 +188,17 @@ class IntelligenceRouter(
                             maxChars = 420
                         )?.toString().orEmpty()
                     }.getOrDefault("")
-                    // The LocalInferenceEngine applies Qwen ChatML exactly once via
-                    // LiteRT-LM's chatTemplate. Router must forward plain user text only.
                     val localPlainTextPrompt = runCatching { prompt.trim() }.getOrDefault("")
+                    val localHistory = history.map { message ->
+                        LocalChatTurn(role = message.role, content = message.content)
+                    }
 
                     localInferenceEngine.streamPrompt(
                         prompt = localPlainTextPrompt,
                         witLevel = settings.witLevel,
                         automaticToolCalling = settings.automaticToolCalling,
-                        memoryContext = localMemoryContext
+                        memoryContext = localMemoryContext,
+                        history = localHistory
                     ).collect { ev ->
                         when (ev) {
                             is LocalStreamEvent.TextDelta -> emit(RouterStreamEvent.TextDelta(ev.chunk))
