@@ -20,6 +20,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -189,7 +190,7 @@ class GeminiLiveWebSocketClient(
             put(
                 "generationConfig",
                 buildJsonObject {
-                    put("responseModalities", buildJsonArray { add("AUDIO") })
+                    put("responseModalities", buildJsonArray { add(JsonPrimitive("AUDIO")) })
                     put(
                         "speechConfig",
                         buildJsonObject {
