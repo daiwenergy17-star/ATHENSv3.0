@@ -2,6 +2,7 @@ package com.example.core.voice
 
 import android.util.Base64
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -49,6 +50,19 @@ class GeminiLiveWebSocketClient(
         }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val audioQueue = Channel<ByteArray>(Channel.UNLIMITED)
+
+    init {
+        // A single consumer preserves the exact order of streamed PCM frames.
+        scope.launch {
+            for (pcmChunk in audioQueue) {
+                runCatching { audioPlayback.play(pcmChunk) }
+                    .onFailure { error ->
+                        setError(error.message ?: "Audio playback failed.")
+                    }
+            }
+        }
+    }
     private val _state = MutableStateFlow(GeminiLiveSessionState())
     val state: StateFlow<GeminiLiveSessionState> = _state.asStateFlow()
 
@@ -140,7 +154,7 @@ class GeminiLiveWebSocketClient(
         val current = webSocket
         webSocket = null
         current?.close(NORMAL_CLOSE_CODE, "ATHENS session closed")
-        audioPlayback.interrupt()
+        clearPendingAudio()
         _state.value = GeminiLiveSessionState(status = GeminiLiveConnectionStatus.Disconnected)
     }
 
@@ -158,13 +172,13 @@ class GeminiLiveWebSocketClient(
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            audioPlayback.interrupt()
+            clearPendingAudio()
             setError(t.message ?: "Gemini Live WebSocket connection failed.")
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             this@GeminiLiveWebSocketClient.webSocket = null
-            audioPlayback.interrupt()
+            clearPendingAudio()
             _state.value = GeminiLiveSessionState(status = GeminiLiveConnectionStatus.Disconnected)
         }
     }
@@ -236,7 +250,7 @@ class GeminiLiveWebSocketClient(
         }
 
         if (serverContent.booleanValue("interrupted")) {
-            audioPlayback.interrupt()
+            clearPendingAudio()
             _state.update {
                 it.copy(
                     status = GeminiLiveConnectionStatus.Interrupted,
@@ -269,9 +283,10 @@ class GeminiLiveWebSocketClient(
                     errorMessage = null
                 )
             }
-            scope.launch {
-                runCatching { audioPlayback.play(pcmBytes) }
-                    .onFailure { error -> setError(error.message ?: "Audio playback failed.") }
+            val queued = audioQueue.trySend(pcmBytes)
+            if (queued.isFailure) {
+                setError("Unable to queue Gemini Live audio output.")
+                return
             }
         }
 
@@ -292,6 +307,21 @@ class GeminiLiveWebSocketClient(
 
     private fun JsonObject.booleanValue(key: String): Boolean {
         return this[key]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false
+    }
+
+    private fun clearPendingAudio() {
+        while (audioQueue.tryReceive().isSuccess) {
+            // Discard queued frames when the server interrupts or the session ends.
+        }
+        audioPlayback.interrupt()
+    }
+
+    /** Call when the owner permanently disposes this client instance. */
+    fun release() {
+        disconnect()
+        audioQueue.close()
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        audioPlayback.release()
     }
 
     private fun setError(message: String) {
