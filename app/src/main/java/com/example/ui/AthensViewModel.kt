@@ -672,6 +672,35 @@ class AthensViewModel(
         }
     }
 
+    fun probeAccessTiers() {
+        viewModelScope.launch {
+            val report = repository.probeAccessTiers(verifyRootLive = true)
+            val rootTag = if (report.isRootVerified) "Root UID 0 (${report.rootFlavor})" else "Unrooted"
+            _ammsFeedback.value = AmmsFeedback(
+                "ตรวจสิทธิ์สูงสุด: ${report.highestAvailableTier.name} • $rootTag • Shizuku=${report.hasShizuku} • ADB=${report.hasAdbShell}",
+                false
+            )
+        }
+    }
+
+    fun executeWithEscalation(
+        targetAction: String,
+        commandOrPayload: String = "",
+        preferredStartTier: String = "AUTO"
+    ) {
+        val cleanAction = targetAction.trim()
+        val cleanCmd = commandOrPayload.trim()
+        if (cleanAction.isEmpty() && cleanCmd.isEmpty()) return
+        viewModelScope.launch {
+            val report = repository.executeWithEscalation(
+                targetAction = cleanAction.ifBlank { cleanCmd.take(40) },
+                commandOrPayload = cleanCmd,
+                preferredStartTier = preferredStartTier
+            )
+            _ammsFeedback.value = AmmsFeedback(report.summary, !report.success)
+        }
+    }
+
     companion object {
         fun provideFactory(
             repository: AthensRepository,

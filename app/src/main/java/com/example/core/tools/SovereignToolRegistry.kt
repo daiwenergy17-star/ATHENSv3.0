@@ -18,9 +18,13 @@ import com.example.core.media.MediaPipelineManager
 import com.example.core.media.YouTubeMusicLauncher
 import com.example.core.memory.MemoryIngestResult
 import com.example.core.memory.TotalRecallMemoryManager
+import com.example.core.omni.AccessTier
+import com.example.core.omni.AdaptiveExecutionLoop
+import com.example.core.omni.AdaptiveExecutionRequest
 import com.example.core.omni.GlobalWeatherClient
 import com.example.core.omni.NetworkDiscoveryEngine
 import com.example.core.omni.OmniStreamHarvester
+import com.example.core.omni.RootEscalationEngine
 import com.example.core.omni.SystemShellBridge
 import com.example.core.protocol.ProtocolEngine
 import com.example.core.protocol.ProtocolJsonCodec
@@ -102,7 +106,9 @@ class SovereignToolRegistry(
     private val globalWeatherClient: GlobalWeatherClient? = null,
     private val omniStreamHarvester: OmniStreamHarvester? = null,
     private val networkDiscoveryEngine: NetworkDiscoveryEngine? = null,
-    private val systemShellBridge: SystemShellBridge? = null
+    private val systemShellBridge: SystemShellBridge? = null,
+    private val rootEscalationEngine: RootEscalationEngine? = null,
+    private val adaptiveExecutionLoop: AdaptiveExecutionLoop? = null
 ) {
     private val effectiveWeatherClient: GlobalWeatherClient by lazy {
         globalWeatherClient ?: GlobalWeatherClient(auditLogDao = auditLogDao)
@@ -122,6 +128,33 @@ class SovereignToolRegistry(
             auditLogDao = auditLogDao,
             termuxSshBridge = termuxSshBridge
         )
+    }
+
+    private val effectiveRootEscalation: RootEscalationEngine? by lazy {
+        rootEscalationEngine ?: context?.let { ctx ->
+            RootEscalationEngine(
+                context = ctx,
+                preferences = preferences,
+                auditLogDao = auditLogDao,
+                systemShellBridge = effectiveSystemShell,
+                automationController = automationController,
+                systemIntentController = systemIntentController,
+                httpWebhookBridge = httpWebhookBridge,
+                termuxSshBridge = termuxSshBridge,
+                networkDiscoveryEngine = effectiveNetworkDiscovery,
+                omniStreamHarvester = effectiveStreamHarvester
+            )
+        }
+    }
+
+    private val effectiveAdaptiveLoop: AdaptiveExecutionLoop? by lazy {
+        adaptiveExecutionLoop ?: effectiveRootEscalation?.let { engine ->
+            AdaptiveExecutionLoop(
+                escalationEngine = engine,
+                auditLogDao = auditLogDao,
+                memoryManager = memoryManager
+            )
+        }
     }
 
     private val effectiveSandbox: DynamicScriptSandbox by lazy {
@@ -600,6 +633,29 @@ class SovereignToolRegistry(
                     ),
                     required = listOf("start_x", "start_y", "end_x", "end_y")
                 ))
+                add(functionTool(
+                    name = "probe_system_access_tiers",
+                    description = "Probe real device capability across 4 privilege tiers: Tier 1 (App/Accessibility/Intent), Tier 2 (Privileged Shell: Termux/Shizuku/ADB/sh), Tier 3 (Root SU: Magisk/KernelSU/APatch UID 0 check), and Tier 4 (Remote HTTP/SSH/Raw Socket).",
+                    properties = listOf(
+                        Triple("verify_root_live", "BOOLEAN", "True (default) to verify live UID 0 capability if su binary is found.")
+                    ),
+                    required = emptyList()
+                ))
+                add(functionTool(
+                    name = "execute_with_escalation",
+                    description = "Execute an action or command using ATHENS Iterative Probe-Adapt-Retry escalation across Tiers 1-4 (Accessibility/Intent -> Privileged Shell -> Root su -> Remote HTTP/SSH/Socket), automatically adapting on Permission Denied, Timeout, or Connection Refused and saving the winning tier to Total Recall.",
+                    properties = listOf(
+                        Triple("target_action", "STRING", "Action label or operation name (e.g. 'read_system_prop', 'click_ui_element', 'restart_service')."),
+                        Triple("command_or_payload", "STRING", "Optional shell command, HTTP JSON body, or raw socket payload."),
+                        Triple("preferred_start_tier", "STRING", "Optional starting tier: AUTO, APP_INTENT, PRIVILEGED_SHELL, ROOT_SU, or REMOTE_PROTOCOL."),
+                        Triple("remote_url", "STRING", "Optional HTTP/HTTPS URL for Tier 4 remote fallback."),
+                        Triple("remote_host", "STRING", "Optional remote IP/host for Tier 4 SSH or Raw Socket fallback."),
+                        Triple("remote_port", "INTEGER", "Optional remote port (e.g. 22, 8022, 8123) for Tier 4 fallback."),
+                        Triple("max_attempts", "INTEGER", "Maximum adaptive escalation attempts (1-12, default 6)."),
+                        Triple("timeout_ms", "INTEGER", "Overall timeout budget in milliseconds (500-60000, default 20000).")
+                    ),
+                    required = listOf("target_action")
+                ))
             }
         })
     }
@@ -859,6 +915,21 @@ class SovereignToolRegistry(
                     else automationController?.swipeGesture(sx, sy, ex, ey, durationMs)?.getOrElse { """{"success":false,"error":"${it.localizedMessage ?: "Swipe failed"}"}""" }
                         ?: """{"available":false,"message":"Cross-App Automation is not initialized"}"""
                 }
+                "probe_system_access_tiers" -> handleProbeSystemAccessTiers(
+                    verifyRootLive = args["verify_root_live"]?.jsonPrimitive?.booleanOrNull ?: true,
+                    offlineOnly = false
+                )
+                "execute_with_escalation" -> handleExecuteWithEscalation(
+                    targetAction = args["target_action"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    commandOrPayload = args["command_or_payload"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    preferredStartTierRaw = args["preferred_start_tier"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    remoteUrl = args["remote_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    remoteHost = args["remote_host"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    remotePort = args["remote_port"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0,
+                    maxAttempts = args["max_attempts"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: AdaptiveExecutionRequest.DEFAULT_MAX_ATTEMPTS,
+                    timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: AdaptiveExecutionRequest.DEFAULT_TIMEOUT_MS,
+                    offlineOnly = false
+                )
                 else -> {
                     success = false
                     """{"error":"Unknown sovereign tool: $name"}"""
@@ -880,9 +951,16 @@ class SovereignToolRegistry(
                 "dial_phone", "send_sms", "open_navigation", "set_alarm", "create_calendar_event", "publish_mqtt_message",
                 "run_autonomous_task", "execute_sandbox_script", "get_global_weather", "fetch_satellite_layer",
                 "list_remote_cameras", "capture_stream_feed", "scan_local_network", "send_raw_socket_command",
-                "execute_system_shell", "tap_screen_coordinates", "swipe_screen_gesture") &&
-            (resultString.contains("\"success\":false") || resultString.contains("\"available\":false"))) {
-            success = false
+                "execute_system_shell", "tap_screen_coordinates", "swipe_screen_gesture",
+                "probe_system_access_tiers", "execute_with_escalation")) {
+            val failedTopLevel = if (name == "execute_with_escalation") {
+                resultString.startsWith("{\"success\":false") || resultString.startsWith("{\"error\"")
+            } else {
+                resultString.contains("\"success\":false") || resultString.contains("\"available\":false")
+            }
+            if (failedTopLevel) {
+                success = false
+            }
         }
         auditLogDao.insertLog(
             AuditLogEntity(
@@ -938,6 +1016,8 @@ class SovereignToolRegistry(
         - execute_system_shell(command, mode)
         - tap_screen_coordinates(x, y)
         - swipe_screen_gesture(start_x, start_y, end_x, end_y)
+        - probe_system_access_tiers(verify_root_live)
+        - execute_with_escalation(target_action, command_or_payload, preferred_start_tier)
     """.trimIndent()
 
     suspend fun executeOfflineTool(name: String, args: JsonObject): ToolExecutionEvent {
@@ -1046,6 +1126,53 @@ class SovereignToolRegistry(
                 AuditLogEntity(
                     category = "TOOL",
                     actionName = "execute_system_shell [Offline]",
+                    inputPayload = argsStr.take(500),
+                    outputPayload = resultString.take(1200),
+                    success = ok,
+                    durationMs = duration
+                )
+            )
+            return ToolExecutionEvent(normalized, argsStr, resultString, ok, duration)
+        }
+        if (normalized == "probe_system_access_tiers") {
+            val start = SystemClock.elapsedRealtime()
+            val verifyRoot = args["verify_root_live"]?.jsonPrimitive?.booleanOrNull ?: true
+            val resultString = handleProbeSystemAccessTiers(verifyRoot, offlineOnly = true)
+            val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+            val ok = resultString.startsWith("{\"success\":true")
+            val argsStr = args.toString()
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "TOOL",
+                    actionName = "probe_system_access_tiers [Offline]",
+                    inputPayload = argsStr.take(500),
+                    outputPayload = resultString.take(1200),
+                    success = ok,
+                    durationMs = duration
+                )
+            )
+            return ToolExecutionEvent(normalized, argsStr, resultString, ok, duration)
+        }
+        if (normalized == "execute_with_escalation") {
+            val start = SystemClock.elapsedRealtime()
+            val resultString = handleExecuteWithEscalation(
+                targetAction = args["target_action"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                commandOrPayload = args["command_or_payload"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                preferredStartTierRaw = args["preferred_start_tier"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                remoteUrl = args["remote_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                remoteHost = args["remote_host"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                remotePort = args["remote_port"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0,
+                maxAttempts = args["max_attempts"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: AdaptiveExecutionRequest.DEFAULT_MAX_ATTEMPTS,
+                timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: AdaptiveExecutionRequest.DEFAULT_TIMEOUT_MS,
+                offlineOnly = true
+            )
+            val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+            val ok = resultString.startsWith("{\"success\":true")
+            val argsStr = args.toString()
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "TOOL",
+                    actionName = "execute_with_escalation [Offline]",
                     inputPayload = argsStr.take(500),
                     outputPayload = resultString.take(1200),
                     success = ok,
@@ -1243,6 +1370,30 @@ class SovereignToolRegistry(
         ): String = executeSync("swipe_screen_gesture", """{"startX":$start_x,"startY":$start_y,"endX":$end_x,"endY":$end_y}""") {
             automationController?.swipeGesture(start_x, start_y, end_x, end_y)?.getOrElse { """{"success":false}""" }
                 ?: """{"available":false}"""
+        }
+
+        @Tool(description = "Probe local access tiers (App/Accessibility, Privileged Shell/Shizuku/ADB, Root SU).")
+        fun probe_system_access_tiers(): String =
+            executeSync("probe_system_access_tiers", "{}") {
+                handleProbeSystemAccessTiers(verifyRootLive = true, offlineOnly = true)
+            }
+
+        @Tool(description = "Execute an action with automatic iterative tier escalation across local tiers.")
+        fun execute_with_escalation(
+            @ToolParam(description = "Target action label.") target_action: String,
+            @ToolParam(description = "Command or payload.") command_or_payload: String
+        ): String = executeSync("execute_with_escalation", """{"target_action":"$target_action"}""") {
+            handleExecuteWithEscalation(
+                targetAction = target_action,
+                commandOrPayload = command_or_payload,
+                preferredStartTierRaw = "",
+                remoteUrl = "",
+                remoteHost = "",
+                remotePort = 0,
+                maxAttempts = AdaptiveExecutionRequest.DEFAULT_MAX_ATTEMPTS,
+                timeoutMs = AdaptiveExecutionRequest.DEFAULT_TIMEOUT_MS,
+                offlineOnly = true
+            )
         }
 
         private fun executeSync(name: String, argsJson: String, block: suspend () -> String): String = runBlocking {
@@ -1509,6 +1660,31 @@ class SovereignToolRegistry(
         ): String = executeSync("swipe_screen_gesture", """{"startX":$start_x,"startY":$start_y,"endX":$end_x,"endY":$end_y}""") {
             automationController?.swipeGesture(start_x, start_y, end_x, end_y)?.getOrElse { """{"success":false}""" }
                 ?: """{"available":false}"""
+        }
+
+        @Tool(description = "Probe 4 system access tiers (App/Accessibility, Shell/Shizuku/ADB, Root SU, Remote Protocol).")
+        fun probe_system_access_tiers(): String =
+            executeSync("probe_system_access_tiers", "{}") {
+                handleProbeSystemAccessTiers(verifyRootLive = true, offlineOnly = false)
+            }
+
+        @Tool(description = "Execute action or command with iterative Probe-Adapt-Retry escalation across Tiers 1-4.")
+        fun execute_with_escalation(
+            @ToolParam(description = "Target action name.") target_action: String,
+            @ToolParam(description = "Command or payload.") command_or_payload: String,
+            @ToolParam(description = "Optional starting tier (AUTO, APP_INTENT, PRIVILEGED_SHELL, ROOT_SU, REMOTE_PROTOCOL).") preferred_start_tier: String
+        ): String = executeSync("execute_with_escalation", """{"target_action":"$target_action","tier":"$preferred_start_tier"}""") {
+            handleExecuteWithEscalation(
+                targetAction = target_action,
+                commandOrPayload = command_or_payload,
+                preferredStartTierRaw = preferred_start_tier,
+                remoteUrl = "",
+                remoteHost = "",
+                remotePort = 0,
+                maxAttempts = AdaptiveExecutionRequest.DEFAULT_MAX_ATTEMPTS,
+                timeoutMs = AdaptiveExecutionRequest.DEFAULT_TIMEOUT_MS,
+                offlineOnly = false
+            )
         }
 
         private fun executeSync(
@@ -2289,6 +2465,96 @@ class SovereignToolRegistry(
         }.toString()
     }
 
+    private suspend fun handleProbeSystemAccessTiers(
+        verifyRootLive: Boolean,
+        offlineOnly: Boolean
+    ): String {
+        val engine = effectiveRootEscalation
+            ?: return """{"success":false,"error":"RootEscalationEngine unavailable (Android context missing)"}"""
+        val report = engine.probeAvailableTiers(verifyRootLive = verifyRootLive, offlineOnly = offlineOnly)
+        val tiersArr = buildJsonArray {
+            report.tiers.forEach { t ->
+                add(buildJsonObject {
+                    put("tier", t.tier.name)
+                    put("level", t.tier.level)
+                    put("available", t.available)
+                    put("activeMechanism", t.activeMechanism)
+                    putJsonArray("mechanisms") { t.detectedMechanisms.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
+                    put("detail", t.detail)
+                })
+            }
+        }
+        return buildJsonObject {
+            put("success", true)
+            put("highestAvailableTier", report.highestAvailableTier.name)
+            put("isRootVerified", report.isRootVerified)
+            put("rootFlavor", report.rootFlavor)
+            put("suBinaryPath", report.suBinaryPath)
+            put("hasAccessibilityService", report.hasAccessibilityService)
+            put("hasShizuku", report.hasShizuku)
+            put("hasAdbShell", report.hasAdbShell)
+            put("hasTermuxSsh", report.hasTermuxSsh)
+            put("summary", report.summary)
+            put("tiers", tiersArr)
+            put("durationMs", report.durationMs)
+        }.toString()
+    }
+
+    private suspend fun handleExecuteWithEscalation(
+        targetAction: String,
+        commandOrPayload: String,
+        preferredStartTierRaw: String,
+        remoteUrl: String,
+        remoteHost: String,
+        remotePort: Int,
+        maxAttempts: Int,
+        timeoutMs: Long,
+        offlineOnly: Boolean
+    ): String {
+        val loop = effectiveAdaptiveLoop
+            ?: return """{"success":false,"error":"AdaptiveExecutionLoop unavailable (Android context missing)"}"""
+        val report = loop.execute(
+            AdaptiveExecutionRequest(
+                targetAction = targetAction,
+                commandOrPayload = commandOrPayload,
+                remoteUrl = remoteUrl,
+                remoteHost = remoteHost,
+                remotePort = remotePort,
+                preferredStartTier = AccessTier.fromString(preferredStartTierRaw),
+                maxAttempts = maxAttempts,
+                timeoutMs = timeoutMs,
+                offlineOnly = offlineOnly
+            )
+        )
+        val attemptsArr = buildJsonArray {
+            report.attempts.forEach { a ->
+                add(buildJsonObject {
+                    put("attempt", a.attemptNumber)
+                    put("tier", a.tier.name)
+                    put("mechanism", a.mechanism)
+                    put("success", a.success)
+                    put("exitCode", a.exitCode)
+                    a.failureReason?.let { put("failureReason", it.name) }
+                    if (a.errorMessage.isNotBlank()) put("error", a.errorMessage.take(200))
+                    put("durationMs", a.durationMs)
+                    put("usedLearnedShortcut", a.usedLearnedShortcut)
+                })
+            }
+        }
+        return buildJsonObject {
+            put("success", report.success)
+            put("action", report.action)
+            report.winningTier?.let { put("winningTier", it.name) }
+            if (report.winningMechanism.isNotBlank()) put("winningMechanism", report.winningMechanism)
+            report.learnedShortcutTier?.let { put("learnedShortcutTier", it.name) }
+            put("stoppedReason", report.stoppedReason)
+            put("finalOutput", report.finalOutput.take(1500))
+            put("summary", report.summary)
+            put("totalDurationMs", report.totalDurationMs)
+            put("attempts", attemptsArr)
+        }.toString()
+    }
+
     companion object {
         const val YOUTUBE_MUSIC_PACKAGE = YouTubeMusicLauncher.YOUTUBE_MUSIC_PACKAGE
         internal val OFFLINE_TOOL_NAMES = setOf(
@@ -2298,7 +2564,8 @@ class SovereignToolRegistry(
                 "scroll_screen", "global_nav_action", "open_app", "dial_phone", "send_sms",
                 "open_navigation", "set_alarm", "create_calendar_event",
                 "run_autonomous_task", "execute_sandbox_script", "list_autonomous_tasks",
-                "list_remote_cameras", "execute_system_shell", "tap_screen_coordinates", "swipe_screen_gesture"
+                "list_remote_cameras", "execute_system_shell", "tap_screen_coordinates", "swipe_screen_gesture",
+                "probe_system_access_tiers", "execute_with_escalation"
             )
     }
 

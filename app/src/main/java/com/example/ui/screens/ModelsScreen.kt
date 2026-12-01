@@ -157,6 +157,8 @@ fun ModelsScreen(
     onCaptureRemoteCamera: (String, Boolean) -> Unit = { _, _ -> },
     onScanLocalNetwork: (String) -> Unit = {},
     onExecuteSystemShell: (String, String) -> Unit = { _, _ -> },
+    onProbeAccessTiers: () -> Unit = {},
+    onExecuteWithEscalation: (String, String, String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var apiKeyInput by rememberSaveable(settings.customGeminiApiKey) {
@@ -688,7 +690,9 @@ fun ModelsScreen(
                     onRemoveRemoteCamera = onRemoveRemoteCamera,
                     onCaptureRemoteCamera = onCaptureRemoteCamera,
                     onScanLocalNetwork = onScanLocalNetwork,
-                    onExecuteSystemShell = onExecuteSystemShell
+                    onExecuteSystemShell = onExecuteSystemShell,
+                    onProbeAccessTiers = onProbeAccessTiers,
+                    onExecuteWithEscalation = onExecuteWithEscalation
                 )
             }
         }

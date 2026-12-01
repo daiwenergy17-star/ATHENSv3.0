@@ -180,6 +180,113 @@ data class SystemShellResult(
     val errorMessage: String = ""
 )
 
+@Serializable
+enum class AccessTier(val level: Int, val displayLabel: String) {
+    APP_INTENT(1, "Tier 1: App / Accessibility / Intent"),
+    PRIVILEGED_SHELL(2, "Tier 2: Privileged Shell / Termux / Shizuku / ADB"),
+    ROOT_SU(3, "Tier 3: Root Shell (su / Magisk / KernelSU / APatch)"),
+    REMOTE_PROTOCOL(4, "Tier 4: Remote Protocol (HTTP / SSH / Raw Socket / Stream)");
+
+    companion object {
+        fun fromString(raw: String?): AccessTier? {
+            val clean = raw?.trim()?.uppercase().orEmpty()
+            if (clean.isBlank() || clean == "AUTO") return null
+            return entries.firstOrNull { it.name == clean } ?: when (clean) {
+                "1", "TIER1", "TIER_1", "APP", "ACCESSIBILITY", "INTENT" -> APP_INTENT
+                "2", "TIER2", "TIER_2", "SHELL", "SH", "PRIVILEGED", "SHIZUKU", "ADB", "TERMUX" -> PRIVILEGED_SHELL
+                "3", "TIER3", "TIER_3", "ROOT", "SU", "MAGISK", "KSU", "APATCH" -> ROOT_SU
+                "4", "TIER4", "TIER_4", "REMOTE", "HTTP", "SOCKET", "SSH_REMOTE", "NETWORK" -> REMOTE_PROTOCOL
+                else -> null
+            }
+        }
+    }
+}
+
+@Serializable
+data class TierAvailabilityStatus(
+    val tier: AccessTier,
+    val available: Boolean,
+    val activeMechanism: String,
+    val detectedMechanisms: List<String> = emptyList(),
+    val detail: String = ""
+)
+
+@Serializable
+data class AccessTierProbeReport(
+    val probedAtMs: Long,
+    val highestAvailableTier: AccessTier,
+    val isRootVerified: Boolean,
+    val hasAccessibilityService: Boolean,
+    val hasShizuku: Boolean,
+    val hasAdbShell: Boolean,
+    val hasTermuxSsh: Boolean,
+    val rootFlavor: String = "NONE",
+    val suBinaryPath: String = "",
+    val tiers: List<TierAvailabilityStatus> = emptyList(),
+    val durationMs: Long = 1L,
+    val summary: String = ""
+)
+
+@Serializable
+enum class EscalationFailureReason(val displayLabel: String) {
+    PERMISSION_DENIED("Permission Denied"),
+    TIMEOUT("Timeout"),
+    CONNECTION_REFUSED("Connection Refused"),
+    NON_ZERO_EXIT("Non-Zero Exit"),
+    HTTP_ERROR("HTTP Error"),
+    UNAVAILABLE("Tier Unavailable"),
+    UNKNOWN("Execution Failure")
+}
+
+@Serializable
+data class EscalationAttemptRecord(
+    val attemptNumber: Int,
+    val tier: AccessTier,
+    val mechanism: String,
+    val success: Boolean,
+    val exitCode: Int = -1,
+    val failureReason: EscalationFailureReason? = null,
+    val outputPreview: String = "",
+    val errorMessage: String = "",
+    val durationMs: Long = 1L,
+    val usedLearnedShortcut: Boolean = false
+)
+
+data class AdaptiveExecutionRequest(
+    val targetAction: String,
+    val commandOrPayload: String = "",
+    val remoteHost: String = "",
+    val remotePort: Int = 0,
+    val remoteUrl: String = "",
+    val preferredStartTier: AccessTier? = null,
+    val maxAttempts: Int = DEFAULT_MAX_ATTEMPTS,
+    val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+    val offlineOnly: Boolean = false,
+    val uiQuery: String = "",
+    val uiText: String = "",
+    val appPackageOrName: String = "",
+    val protocol: String = "TCP"
+) {
+    companion object {
+        const val DEFAULT_MAX_ATTEMPTS = 6
+        const val DEFAULT_TIMEOUT_MS = 20_000L
+    }
+}
+
+@Serializable
+data class AdaptiveExecutionReport(
+    val success: Boolean,
+    val action: String,
+    val winningTier: AccessTier? = null,
+    val winningMechanism: String = "",
+    val learnedShortcutTier: AccessTier? = null,
+    val attempts: List<EscalationAttemptRecord> = emptyList(),
+    val finalOutput: String = "",
+    val totalDurationMs: Long = 1L,
+    val stoppedReason: String = "",
+    val summary: String = ""
+)
+
 data class OmniSuiteState(
     val isBusy: Boolean = false,
     val activeOperation: String = "",
@@ -188,5 +295,7 @@ data class OmniSuiteState(
     val cameras: List<RemoteCameraNode> = emptyList(),
     val lastStreamCapture: StreamCaptureResult? = null,
     val lastLanScan: LanScanReport? = null,
-    val lastShellResult: SystemShellResult? = null
+    val lastShellResult: SystemShellResult? = null,
+    val lastTierProbe: AccessTierProbeReport? = null,
+    val lastEscalationReport: AdaptiveExecutionReport? = null
 )

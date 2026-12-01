@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.SatelliteAlt
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
@@ -70,6 +71,8 @@ fun OmniEyeStudioCard(
     onCaptureRemoteCamera: (String, Boolean) -> Unit,
     onScanLocalNetwork: (String) -> Unit,
     onExecuteSystemShell: (String, String) -> Unit,
+    onProbeAccessTiers: () -> Unit = {},
+    onExecuteWithEscalation: (String, String, String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var locationInput by rememberSaveable { mutableStateOf("Bangkok") }
@@ -79,10 +82,11 @@ fun OmniEyeStudioCard(
     var lanTargetInput by rememberSaveable { mutableStateOf("") }
     var shellCmdInput by rememberSaveable { mutableStateOf("uname -a && uptime") }
     var selectedShellMode by rememberSaveable { mutableStateOf(ShellExecutionMode.AUTO.name) }
+    var escalationCmdInput by rememberSaveable { mutableStateOf("id && uname -r") }
 
     HolographicCard(
         modifier = modifier.fillMaxWidth(),
-        isHighlighted = omniState.isBusy || omniState.lastWeather != null || omniState.cameras.isNotEmpty(),
+        isHighlighted = omniState.isBusy || omniState.lastWeather != null || omniState.cameras.isNotEmpty() || omniState.lastTierProbe != null,
         accentColor = SovereignAmber
     ) {
         Row(
@@ -586,6 +590,134 @@ fun OmniEyeStudioCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = if (shellRes.success) EmeraldNominal else CrimsonAlert
             )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        HorizontalDivider(color = BorderHologram.copy(alpha = 0.5f))
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Security,
+                contentDescription = "Adaptive Root and Privilege Escalation",
+                tint = HolographicCyan,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "ADAPTIVE ROOT & ESCALATION ENGINE",
+                style = MaterialTheme.typography.labelLarge,
+                color = HolographicCyan
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedTextField(
+            value = escalationCmdInput,
+            onValueChange = { escalationCmdInput = it },
+            label = { Text("Escalation Command / Target Action") },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("omni_escalation_action_input")
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = onProbeAccessTiers,
+                enabled = !omniState.isBusy,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("omni_probe_tiers_button")
+            ) {
+                Text("Probe 4 Tiers")
+            }
+            Button(
+                onClick = { onExecuteWithEscalation("adaptive_exec", escalationCmdInput, "AUTO") },
+                enabled = !omniState.isBusy && escalationCmdInput.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = HolographicCyan,
+                    contentColor = ObsidianVoid
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("omni_escalation_exec_button")
+            ) {
+                Text("Adaptive Exec")
+            }
+        }
+
+        val tierProbe = omniState.lastTierProbe
+        if (tierProbe != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = ObsidianVoid.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, BorderHologram.copy(alpha = 0.75f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("omni_tier_probe_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Highest Tier: ${tierProbe.highestAvailableTier.displayLabel} • Root=${if (tierProbe.isRootVerified) tierProbe.rootFlavor else "NO"}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (tierProbe.isRootVerified) SovereignAmber else HolographicCyan
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        tierProbe.tiers.forEach { st ->
+                            StatusPill(
+                                label = "T${st.tier.level}:${st.activeMechanism}",
+                                color = if (st.available) EmeraldNominal else TextSecondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val escReport = omniState.lastEscalationReport
+        if (escReport != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = ObsidianVoid.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, (if (escReport.success) EmeraldNominal else CrimsonAlert).copy(alpha = 0.6f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("omni_escalation_result_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = escReport.summary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (escReport.success) EmeraldNominal else CrimsonAlert
+                    )
+                    if (escReport.finalOutput.isNotBlank()) {
+                        Text(
+                            text = escReport.finalOutput.take(200),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
         }
     }
 }

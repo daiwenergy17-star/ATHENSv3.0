@@ -516,7 +516,9 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             onRemoveRemoteCamera = viewModel::removeRemoteCamera,
                             onCaptureRemoteCamera = viewModel::captureRemoteCamera,
                             onScanLocalNetwork = viewModel::scanLocalNetwork,
-                            onExecuteSystemShell = viewModel::executeSystemShell
+                            onExecuteSystemShell = viewModel::executeSystemShell,
+                            onProbeAccessTiers = viewModel::probeAccessTiers,
+                            onExecuteWithEscalation = viewModel::executeWithEscalation
                         )
                     }
                     composable<AuditRoute> {

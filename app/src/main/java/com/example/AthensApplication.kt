@@ -188,6 +188,29 @@ class AthensServiceContainer(application: Application) {
         )
     }
 
+    val rootEscalationEngine: com.example.core.omni.RootEscalationEngine by lazy {
+        com.example.core.omni.RootEscalationEngine(
+            context = application,
+            preferences = preferences,
+            auditLogDao = database.auditLogDao(),
+            systemShellBridge = systemShellBridge,
+            automationController = crossAppAutomationController,
+            systemIntentController = systemIntentController,
+            httpWebhookBridge = httpWebhookBridge,
+            termuxSshBridge = termuxSshBridge,
+            networkDiscoveryEngine = networkDiscoveryEngine,
+            omniStreamHarvester = omniStreamHarvester
+        )
+    }
+
+    val adaptiveExecutionLoop: com.example.core.omni.AdaptiveExecutionLoop by lazy {
+        com.example.core.omni.AdaptiveExecutionLoop(
+            escalationEngine = rootEscalationEngine,
+            auditLogDao = database.auditLogDao(),
+            memoryManager = totalRecallMemoryManager
+        )
+    }
+
     val toolRegistry: SovereignToolRegistry by lazy {
         SovereignToolRegistry(
             telemetryCollector = telemetryCollector,
@@ -210,7 +233,9 @@ class AthensServiceContainer(application: Application) {
             globalWeatherClient = globalWeatherClient,
             omniStreamHarvester = omniStreamHarvester,
             networkDiscoveryEngine = networkDiscoveryEngine,
-            systemShellBridge = systemShellBridge
+            systemShellBridge = systemShellBridge,
+            rootEscalationEngine = rootEscalationEngine,
+            adaptiveExecutionLoop = adaptiveExecutionLoop
         )
     }
 
@@ -270,7 +295,9 @@ class AthensServiceContainer(application: Application) {
             globalWeatherClient = globalWeatherClient,
             omniStreamHarvester = omniStreamHarvester,
             networkDiscoveryEngine = networkDiscoveryEngine,
-            systemShellBridge = systemShellBridge
+            systemShellBridge = systemShellBridge,
+            rootEscalationEngine = rootEscalationEngine,
+            adaptiveExecutionLoop = adaptiveExecutionLoop
         )
     }
 

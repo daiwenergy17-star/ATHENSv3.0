@@ -23,6 +23,11 @@ import com.example.core.bridge.TermuxSshBridge
 import com.example.core.bridge.WebhookResult
 import com.example.core.memory.MemoryIngestResult
 import com.example.core.memory.TotalRecallMemoryManager
+import com.example.core.omni.AccessTier
+import com.example.core.omni.AccessTierProbeReport
+import com.example.core.omni.AdaptiveExecutionLoop
+import com.example.core.omni.AdaptiveExecutionReport
+import com.example.core.omni.AdaptiveExecutionRequest
 import com.example.core.omni.GlobalWeatherClient
 import com.example.core.omni.GlobalWeatherReport
 import com.example.core.omni.LanScanReport
@@ -30,6 +35,7 @@ import com.example.core.omni.NetworkDiscoveryEngine
 import com.example.core.omni.OmniStreamHarvester
 import com.example.core.omni.OmniSuiteState
 import com.example.core.omni.RemoteCameraNode
+import com.example.core.omni.RootEscalationEngine
 import com.example.core.omni.SatelliteLayerReport
 import com.example.core.omni.ShellExecutionMode
 import com.example.core.omni.StreamCaptureResult
@@ -75,7 +81,9 @@ class AthensRepository(
     private val globalWeatherClient: GlobalWeatherClient? = null,
     private val omniStreamHarvester: OmniStreamHarvester? = null,
     private val networkDiscoveryEngine: NetworkDiscoveryEngine? = null,
-    private val systemShellBridge: SystemShellBridge? = null
+    private val systemShellBridge: SystemShellBridge? = null,
+    private val rootEscalationEngine: RootEscalationEngine? = null,
+    private val adaptiveExecutionLoop: AdaptiveExecutionLoop? = null
 ) {
     val settingsFlow: Flow<SovereignSettings> = preferences.settingsFlow
     val chatMessagesFlow: Flow<List<ChatMessageEntity>> = database.chatDao().observeMessages()
@@ -434,6 +442,69 @@ class AthensRepository(
             val res = bridge.executeCommand(command = command, modeRaw = mode, offlineOnly = offlineOnly)
             _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "", lastShellResult = res)
             res
+        } finally {
+            if (_omniState.value.isBusy) {
+                _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "")
+            }
+        }
+    }
+
+    suspend fun probeAccessTiers(verifyRootLive: Boolean = true): AccessTierProbeReport {
+        val engine = rootEscalationEngine
+            ?: return AccessTierProbeReport(
+                probedAtMs = System.currentTimeMillis(),
+                highestAvailableTier = AccessTier.APP_INTENT,
+                isRootVerified = false,
+                hasAccessibilityService = false,
+                hasShizuku = false,
+                hasAdbShell = false,
+                hasTermuxSsh = false,
+                summary = "RootEscalationEngine unavailable"
+            )
+        _omniState.value = _omniState.value.copy(isBusy = true, activeOperation = "Probing 4 Access Tiers...")
+        return try {
+            val offlineOnly = preferences.currentSettings().routingPolicy == RoutingPolicy.LOCAL_ONLY
+            val report = engine.probeAvailableTiers(verifyRootLive = verifyRootLive, offlineOnly = offlineOnly)
+            _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "", lastTierProbe = report)
+            report
+        } finally {
+            if (_omniState.value.isBusy) {
+                _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "")
+            }
+        }
+    }
+
+    suspend fun executeWithEscalation(
+        targetAction: String,
+        commandOrPayload: String = "",
+        preferredStartTier: String = "AUTO",
+        remoteUrl: String = "",
+        remoteHost: String = "",
+        remotePort: Int = 0
+    ): AdaptiveExecutionReport {
+        val loop = adaptiveExecutionLoop
+            ?: return AdaptiveExecutionReport(
+                success = false,
+                action = targetAction,
+                stoppedReason = "UNAVAILABLE",
+                summary = "AdaptiveExecutionLoop unavailable"
+            )
+        _omniState.value = _omniState.value.copy(isBusy = true, activeOperation = "Escalating: ${targetAction.take(30)}")
+        return try {
+            val offlineOnly = preferences.currentSettings().routingPolicy == RoutingPolicy.LOCAL_ONLY
+            val report = loop.execute(
+                AdaptiveExecutionRequest(
+                    targetAction = targetAction,
+                    commandOrPayload = commandOrPayload,
+                    remoteUrl = remoteUrl,
+                    remoteHost = remoteHost,
+                    remotePort = remotePort,
+                    preferredStartTier = AccessTier.fromString(preferredStartTier),
+                    offlineOnly = offlineOnly
+                )
+            )
+            _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "", lastEscalationReport = report)
+            report
         } finally {
             if (_omniState.value.isBusy) {
                 _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "")
