@@ -217,8 +217,6 @@ class LocalInferenceEngine(
             } catch (t: Throwable) {
                 Log.e(TAG, "LiteRT-LM Session inference error", t)
                 close(t)
-            } finally {
-                runCatching { activeSession?.close() }
             }
         }
 
@@ -320,7 +318,7 @@ class LocalInferenceEngine(
         internal val LOCAL_STOP_SEQUENCES = listOf(
             "<|im_end|>",
             "<|endoftext|>",
-            "\n<|im_start|>",
+            "<|im_start|>",
             "นายท่าน:",
             "User:"
         )
