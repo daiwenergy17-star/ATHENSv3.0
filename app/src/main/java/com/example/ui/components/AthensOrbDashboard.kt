@@ -199,10 +199,10 @@ fun AthensOrbDashboard(
                     isThinking = state.isThinking || liveStatus == GeminiLiveConnectionStatus.Connecting,
                     isSpeaking = state.isSpeaking || liveStatus == GeminiLiveConnectionStatus.Speaking,
                     isError = state.isError || liveStatus == GeminiLiveConnectionStatus.Error,
-                    rmsNormalized = if (liveStatus == GeminiLiveConnectionStatus.Listening) {
-                        state.liveMicAmplitude
-                    } else {
-                        state.rmsNormalized
+                    rmsNormalized = when (liveStatus) {
+                        GeminiLiveConnectionStatus.Listening -> state.liveMicAmplitude
+                        GeminiLiveConnectionStatus.Speaking -> state.liveSessionState.outputAmplitude
+                        else -> state.rmsNormalized
                     },
                     liveStatus = liveStatus,
                     orbSize = 176.dp,
