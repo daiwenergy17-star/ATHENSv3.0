@@ -45,7 +45,7 @@ sealed interface LocalStreamEvent {
     data class Completed(val fullText: String, val toolsUsed: List<ToolExecutionEvent>) : LocalStreamEvent
 }
 
-internal data class LocalChatTurn(val role: String, val content: String)
+data class LocalChatTurn(val role: String, val content: String)
 
 class LocalInferenceEngine(
     private val resourceGuard: ResourceGuard,
