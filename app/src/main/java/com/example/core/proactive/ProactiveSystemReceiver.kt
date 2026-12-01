@@ -5,14 +5,16 @@ import android.content.Context
 import android.content.Intent
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.workDataOf
 
 class ProactiveSystemReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action !in SUPPORTED_ACTIONS) return
         runCatching {
-            WorkManager.getInstance(context).enqueue(
-                OneTimeWorkRequestBuilder<ProactiveEngineWorker>().build()
-            )
+            val request = OneTimeWorkRequestBuilder<ProactiveEngineWorker>()
+                .setInputData(workDataOf(ProactiveEngineWorker.KEY_TRIGGER_ACTION to intent.action))
+                .build()
+            WorkManager.getInstance(context).enqueue(request)
         }
     }
 
