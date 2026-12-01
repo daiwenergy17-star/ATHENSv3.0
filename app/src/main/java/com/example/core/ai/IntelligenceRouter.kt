@@ -188,7 +188,9 @@ class IntelligenceRouter(
                             maxChars = 420
                         )?.toString().orEmpty()
                     }.getOrDefault("")
-                    val localPlainTextPrompt = runCatching { prompt.toString() }.getOrDefault("")
+                    // The LocalInferenceEngine applies Qwen ChatML exactly once via
+                    // LiteRT-LM's chatTemplate. Router must forward plain user text only.
+                    val localPlainTextPrompt = runCatching { prompt.trim() }.getOrDefault("")
 
                     localInferenceEngine.streamPrompt(
                         prompt = localPlainTextPrompt,

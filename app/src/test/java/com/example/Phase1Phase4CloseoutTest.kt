@@ -35,7 +35,7 @@ class Phase1Phase4CloseoutTest {
         assertTrue(prompt.contains("memory snippet"))
         assertFalse(prompt.contains("unrestricted access"))
         assertTrue(prompt.length < AthensPersona.buildSystemInstruction(BritishWitLevel.REFINED).length)
-        assertEquals(0.45, com.example.core.ai.LocalInferenceEngine.LOCAL_TEMPERATURE, 0.0)
+        assertEquals(0.35, com.example.core.ai.LocalInferenceEngine.LOCAL_TEMPERATURE, 0.0)
         assertEquals(listOf("GPU", "CPU"), com.example.core.ai.LocalInferenceEngine.backendCandidates("AUTO"))
         assertEquals(listOf("GPU", "CPU"), com.example.core.ai.LocalInferenceEngine.backendCandidates("GPU"))
         assertEquals(listOf("CPU"), com.example.core.ai.LocalInferenceEngine.backendCandidates("CPU"))
