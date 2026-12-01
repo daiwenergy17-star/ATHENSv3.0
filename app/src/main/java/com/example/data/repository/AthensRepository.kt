@@ -2,6 +2,10 @@ package com.example.data.repository
 
 import android.net.Uri
 import com.example.core.ai.AmmsModelManager
+import com.example.core.ai.DualBrainOrchestrator
+import com.example.core.ai.DualBrainPipeline
+import com.example.core.ai.DualBrainPipelineReport
+import com.example.core.ai.DualBrainStatus
 import com.example.core.ai.GeminiRestClient
 import com.example.core.ai.IntelligenceRouter
 import com.example.core.ai.LocalEngineState
@@ -49,6 +53,9 @@ import com.example.core.omni.ShellExecutionMode
 import com.example.core.omni.StreamCaptureResult
 import com.example.core.omni.SystemShellBridge
 import com.example.core.omni.SystemShellResult
+import com.example.core.plugins.PluginInstallResult
+import com.example.core.plugins.UniversalPluginManager
+import com.example.core.plugins.UniversalPluginState
 import com.example.core.protocol.ProtocolEngine
 import com.example.core.protocol.ProtocolExecutionReport
 import com.example.core.telemetry.DeviceTelemetryCollector
@@ -94,7 +101,9 @@ class AthensRepository(
     private val adaptiveExecutionLoop: AdaptiveExecutionLoop? = null,
     private val gitHubEvolutionClient: GitHubEvolutionClient? = null,
     private val ciBuildMonitor: CiBuildMonitor? = null,
-    private val selfOtaInstaller: SelfOtaInstaller? = null
+    private val selfOtaInstaller: SelfOtaInstaller? = null,
+    private val universalPluginManager: UniversalPluginManager? = null,
+    private val dualBrainOrchestrator: DualBrainOrchestrator? = null
 ) {
     val settingsFlow: Flow<SovereignSettings> = preferences.settingsFlow
     val chatMessagesFlow: Flow<List<ChatMessageEntity>> = database.chatDao().observeMessages()
@@ -110,6 +119,10 @@ class AthensRepository(
         ?: MutableStateFlow<ProtocolExecutionReport?>(null).asStateFlow()
     val autonomousState: StateFlow<AutonomousEngineState> = autonomousTaskPlanner?.state
         ?: MutableStateFlow(AutonomousEngineState()).asStateFlow()
+    val pluginState: StateFlow<UniversalPluginState> = universalPluginManager?.state
+        ?: MutableStateFlow(UniversalPluginState()).asStateFlow()
+    val dualBrainState: StateFlow<DualBrainStatus> = dualBrainOrchestrator?.status
+        ?: MutableStateFlow(DualBrainStatus()).asStateFlow()
     val sensorySnapshot: StateFlow<SensoryCortexSnapshot> = sensoryCortexManager?.snapshot
         ?: MutableStateFlow(SensoryCortexSnapshot()).asStateFlow()
     val localEngineState: StateFlow<LocalEngineState> = localInferenceEngine.state
@@ -126,6 +139,7 @@ class AthensRepository(
         ammsModelManager.ensureSeedCatalog(AthensDatabase.defaultCatalogModels)
         database.protocolDao().insertIfAbsent(AthensDatabase.defaultProtocols)
         refreshOmniCameras()
+        universalPluginManager?.refreshFromDb()
     }
 
     fun captureTelemetry(): DeviceTelemetrySnapshot = telemetryCollector.capture()
@@ -573,6 +587,50 @@ class AthensRepository(
                 _evolutionState.value = _evolutionState.value.copy(isBusy = false, activeOperation = "")
             }
         }
+    }
+
+    suspend fun installUniversalPlugin(
+        sourceType: String,
+        endpointOrSpec: String,
+        customName: String = "",
+        authHeaderJson: String = ""
+    ): PluginInstallResult {
+        val mgr = universalPluginManager
+            ?: return PluginInstallResult(false, errorMessage = "UniversalPluginManager unavailable")
+        val offlineOnly = preferences.currentSettings().routingPolicy == RoutingPolicy.LOCAL_ONLY
+        return mgr.installPlugin(
+            sourceTypeRaw = sourceType,
+            endpointOrSpec = endpointOrSpec,
+            customName = customName,
+            authHeaderJson = authHeaderJson,
+            offlineOnly = offlineOnly
+        )
+    }
+
+    suspend fun toggleUniversalPlugin(pluginId: String, enabled: Boolean): Boolean =
+        universalPluginManager?.togglePlugin(pluginId, enabled) ?: false
+
+    suspend fun removeUniversalPlugin(pluginId: String): Boolean =
+        universalPluginManager?.removePlugin(pluginId) ?: false
+
+    suspend fun runDualBrainPipeline(
+        modeRaw: String,
+        prompt: String,
+        language: String = "ATHENS_SCRIPT",
+        executeSandbox: Boolean = false
+    ): DualBrainPipelineReport {
+        val orchestrator = dualBrainOrchestrator
+            ?: return DualBrainPipelineReport(
+                success = false,
+                pipeline = DualBrainPipeline.ANALYZE_THEN_CODE,
+                finalAnswer = "DualBrainOrchestrator unavailable"
+            )
+        return orchestrator.runPipeline(
+            mode = DualBrainPipeline.fromString(modeRaw),
+            prompt = prompt,
+            language = language,
+            executeSandbox = executeSandbox
+        )
     }
 
     suspend fun clearAuditLogs() = database.auditLogDao().clearLogs()

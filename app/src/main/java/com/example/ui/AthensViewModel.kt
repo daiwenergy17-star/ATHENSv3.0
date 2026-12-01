@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.ai.AmmsModelManager
+import com.example.core.ai.DualBrainPipelineReport
+import com.example.core.ai.DualBrainStatus
 import com.example.core.ai.LocalEngineState
 import com.example.core.ai.ModelDownloadProgress
 import com.example.core.ai.ModelImportProgress
@@ -16,6 +18,7 @@ import com.example.core.autonomous.SandboxExecutionRequest
 import com.example.core.autonomous.SandboxLanguage
 import com.example.core.evolution.EvolutionSuiteState
 import com.example.core.omni.OmniSuiteState
+import com.example.core.plugins.UniversalPluginState
 import com.example.core.protocol.ProtocolActionType
 import com.example.core.protocol.ProtocolExecutionReport
 import com.example.core.protocol.ProtocolJsonCodec
@@ -53,14 +56,56 @@ import kotlinx.serialization.json.Json
 
 sealed interface ChatStreamUiState {
     data object Idle : ChatStreamUiState
-    data class Routing(val message: String) : ChatStreamUiState
-    data class ExecutingTool(val toolName: String, val toolsSoFar: List<ToolExecutionEvent>) : ChatStreamUiState
+    data class Routing(
+        val message: String,
+        val badge: String = "ATHENS THINKING"
+    ) : ChatStreamUiState
+    data class ExecutingTool(
+        val toolName: String,
+        val toolsSoFar: List<ToolExecutionEvent>,
+        val friendlyStatus: String = ChatStatusFormatter.friendlyToolStatus(toolName),
+        val badge: String = ChatStatusFormatter.badgeForTool(toolName)
+    ) : ChatStreamUiState
     data class Streaming(
         val engine: ResolvedEngine,
         val partialText: String,
         val toolsUsed: List<ToolExecutionEvent>
     ) : ChatStreamUiState
     data class Error(val message: String) : ChatStreamUiState
+}
+
+object ChatStatusFormatter {
+    fun badgeForTool(toolName: String): String = when (toolName.trim()) {
+        "delegate_to_qwen_coder" -> "QWEN CODER"
+        "verify_code_with_gemini" -> "GEMINI ANALYST"
+        "install_universal_plugin", "list_installed_plugins", "remove_or_toggle_plugin", "execute_dynamic_plugin_tool" -> "PLUGIN ENGINE"
+        "check_ci_build_status", "propose_self_patch", "trigger_self_ota_update", "inspect_self_code" -> "SELF-EVOLUTION"
+        else -> when {
+            toolName.startsWith("mcp_") || toolName.startsWith("api_") || toolName.startsWith("cli_") -> "PLUGIN TOOL"
+            else -> "AUTO TOOL"
+        }
+    }
+
+    fun friendlyToolStatus(toolName: String): String = when (toolName.trim()) {
+        "check_ci_build_status" -> "กำลังเช็ก CI Build ล่าสุด..."
+        "propose_self_patch" -> "กำลังสร้าง Branch & PR..."
+        "trigger_self_ota_update" -> "กำลังโหลดและติดตั้ง OTA..."
+        "inspect_self_code" -> "กำลังตรวจสอบซอร์สโค้ดใน Repo..."
+        "delegate_to_qwen_coder" -> "QWEN CODER กำลังร่างสคริปต์..."
+        "verify_code_with_gemini" -> "GEMINI ANALYST กำลังตรวจแก้โค้ด..."
+        "install_universal_plugin" -> "กำลังติดตั้งและ Hot-Load Plugin..."
+        "list_installed_plugins" -> "กำลังตรวจสอบรายการ Plugin..."
+        "remove_or_toggle_plugin" -> "กำลังอัปเดตสถานะ Plugin..."
+        "execute_dynamic_plugin_tool" -> "กำลังเรียกใช้ Plugin Tool..."
+        "get_device_telemetry" -> "กำลังอ่านค่า Telemetry เครื่อง..."
+        "get_current_datetime" -> "กำลังตรวจสอบวันและเวลา..."
+        "search_total_recall_memory", "query_knowledge_graph" -> "กำลังค้นหา Total Recall Memory..."
+        "run_protocol" -> "กำลังรัน Protocol..."
+        "run_autonomous_task" -> "กำลังวางแผนและดำเนินภารกิจอัตโนมัติ..."
+        "execute_sandbox_script" -> "กำลังรันสคริปต์ใน Sandbox..."
+        "execute_system_shell", "execute_with_escalation" -> "กำลังสั่งการระดับระบบ..."
+        else -> "กำลังเรียกใช้ $toolName..."
+    }
 }
 
 sealed interface ConnectionTestState {
@@ -120,6 +165,8 @@ class AthensViewModel(
     val autonomousState: StateFlow<AutonomousEngineState> = repository.autonomousState
     val omniState: StateFlow<OmniSuiteState> = repository.omniState
     val evolutionState: StateFlow<EvolutionSuiteState> = repository.evolutionState
+    val pluginState: StateFlow<UniversalPluginState> = repository.pluginState
+    val dualBrainState: StateFlow<DualBrainStatus> = repository.dualBrainState
 
     val sensorySnapshot: StateFlow<SensoryCortexSnapshot> = repository.sensorySnapshot
 
@@ -255,7 +302,7 @@ class AthensViewModel(
         if (alreadyBusy) return
 
         voiceCortexCoordinator.stopSpeakingOnly()
-        _chatStreamState.value = ChatStreamUiState.Routing("กำลังประเมิน Intelligence Router...")
+        _chatStreamState.value = ChatStreamUiState.Routing("กำลังคิดและวิเคราะห์...", badge = "ATHENS THINKING")
         activeGenerationJob = viewModelScope.launch {
             val toolsUsed = mutableListOf<ToolExecutionEvent>()
             val accumulatedText = StringBuilder()
@@ -266,10 +313,25 @@ class AthensViewModel(
                     when (event) {
                         is RouterStreamEvent.RouteSelected -> {
                             resolvedEngine = event.engine
-                            _chatStreamState.value = ChatStreamUiState.Routing(event.reason)
+                            val badge = if (event.engine == ResolvedEngine.CLOUD_GEMINI) "GEMINI ANALYST" else "QWEN CODER"
+                            val friendly = if (event.engine == ResolvedEngine.CLOUD_GEMINI) {
+                                "กำลังวิเคราะห์ด้วย Gemini Cloud..."
+                            } else {
+                                "กำลังประมวลผลด้วย Local Qwen..."
+                            }
+                            _chatStreamState.value = ChatStreamUiState.Routing(friendly, badge = badge)
+                        }
+                        is RouterStreamEvent.StatusPhase -> {
+                            _chatStreamState.value = ChatStreamUiState.Routing(
+                                message = event.message,
+                                badge = event.badge
+                            )
                         }
                         is RouterStreamEvent.Retrying -> {
-                            _chatStreamState.value = ChatStreamUiState.Routing(event.message)
+                            _chatStreamState.value = ChatStreamUiState.Routing(
+                                message = event.message,
+                                badge = "RETRYING"
+                            )
                         }
                         is RouterStreamEvent.ToolExecuted -> {
                             toolsUsed.add(event.event)
@@ -740,6 +802,64 @@ class AthensViewModel(
             } else {
                 AmmsFeedback(report.message.ifBlank { report.errorMessage }, report.methodUsed == com.example.core.evolution.OtaInstallMethod.FAILED)
             }
+        }
+    }
+
+    fun installUniversalPlugin(
+        sourceType: String,
+        endpointOrSpec: String,
+        customName: String = "",
+        authHeaderJson: String = ""
+    ) {
+        viewModelScope.launch {
+            val res = repository.installUniversalPlugin(sourceType, endpointOrSpec, customName, authHeaderJson)
+            _ammsFeedback.value = if (res.success) {
+                AmmsFeedback(res.message, false)
+            } else {
+                AmmsFeedback("ติดตั้ง Plugin ไม่สำเร็จ: ${res.errorMessage}", true)
+            }
+        }
+    }
+
+    fun toggleUniversalPlugin(pluginId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            if (repository.toggleUniversalPlugin(pluginId, enabled)) {
+                _ammsFeedback.value = AmmsFeedback(
+                    if (enabled) "เปิดใช้งาน Plugin $pluginId แล้วครับ" else "ปิดใช้งาน Plugin $pluginId แล้วครับ",
+                    false
+                )
+            }
+        }
+    }
+
+    fun removeUniversalPlugin(pluginId: String) {
+        viewModelScope.launch {
+            if (repository.removeUniversalPlugin(pluginId)) {
+                _ammsFeedback.value = AmmsFeedback("ลบ Plugin $pluginId เรียบร้อยแล้วครับ", false)
+            }
+        }
+    }
+
+    fun runDualBrainPipeline(
+        modeRaw: String,
+        prompt: String,
+        language: String = "ATHENS_SCRIPT",
+        executeSandbox: Boolean = false
+    ) {
+        if (prompt.isBlank()) return
+        viewModelScope.launch {
+            _chatStreamState.value = ChatStreamUiState.Routing(
+                message = "DUAL-BRAIN กำลังส่งต่องาน ($modeRaw)...",
+                badge = "DUAL-BRAIN"
+            )
+            val report = repository.runDualBrainPipeline(modeRaw, prompt, language, executeSandbox)
+            repository.persistModelResponse(
+                content = report.finalAnswer,
+                engineSource = if (modeRaw == "OFFLINE_DIRECT") "LOCAL_LITERT" else "CLOUD_GEMINI",
+                toolCallsJson = "[\"DualBrain:${report.pipeline.name}\"]",
+                latencyMs = report.durationMs
+            )
+            _chatStreamState.value = ChatStreamUiState.Idle
         }
     }
 

@@ -194,3 +194,31 @@ interface KnowledgeGraphDao {
     """)
     suspend fun searchEntities(query: String, limit: Int = 12): List<KnowledgeEntity>
 }
+
+@Dao
+interface PluginDao {
+    @Query("SELECT * FROM plugins ORDER BY isEnabled DESC, installedAt DESC")
+    fun observePlugins(): Flow<List<PluginEntity>>
+
+    @Query("SELECT * FROM plugins WHERE isEnabled = 1 ORDER BY installedAt DESC")
+    suspend fun getEnabledPlugins(): List<PluginEntity>
+
+    @Query("SELECT * FROM plugins ORDER BY installedAt DESC")
+    suspend fun getAllPlugins(): List<PluginEntity>
+
+    @Query("SELECT * FROM plugins WHERE id = :id LIMIT 1")
+    suspend fun getPluginById(id: String): PluginEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlugin(plugin: PluginEntity)
+
+    @Query("UPDATE plugins SET isEnabled = :enabled WHERE id = :id")
+    suspend fun setEnabled(id: String, enabled: Boolean)
+
+    @Query("UPDATE plugins SET lastInvokedAt = :timestamp WHERE id = :id")
+    suspend fun markInvoked(id: String, timestamp: Long)
+
+    @Query("DELETE FROM plugins WHERE id = :id")
+    suspend fun deletePlugin(id: String)
+}
+

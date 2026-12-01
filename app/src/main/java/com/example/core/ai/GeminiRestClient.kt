@@ -349,6 +349,92 @@ class GeminiRestClient(
         }
     }
 
+    suspend fun generateAnalysisText(
+        apiKey: String,
+        modelId: String,
+        prompt: String,
+        systemInstruction: String = "",
+        temperature: Double = 0.25,
+        timeoutMs: Long = 30_000L
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            require(apiKey.isNotBlank()) { "Gemini API Key ว่างเปล่า" }
+            val bodyJson = buildJsonObject {
+                if (systemInstruction.isNotBlank()) {
+                    putJsonObject("systemInstruction") {
+                        putJsonArray("parts") {
+                            add(buildJsonObject { put("text", systemInstruction) })
+                        }
+                    }
+                }
+                putJsonArray("contents") {
+                    add(buildJsonObject {
+                        put("role", "user")
+                        putJsonArray("parts") {
+                            add(buildJsonObject { put("text", prompt) })
+                        }
+                    })
+                }
+                putJsonObject("generationConfig") {
+                    put("temperature", temperature)
+                    put("maxOutputTokens", 2048)
+                }
+            }.toString()
+
+            val cleanModelId = modelId.trim().removePrefix("models/").ifBlank { DEFAULT_MODEL_ID }
+            val request = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$cleanModelId:generateContent?key=$apiKey")
+                .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            var attemptIndex = 0
+            while (true) {
+                var shouldRetry503 = false
+                var retryDelayMs = 0L
+                val result: Result<String>? = withTimeout(timeoutMs) {
+                    client.newCall(request).execute().use { response ->
+                        if (response.code == 503 && attemptIndex < RETRY_503_DELAYS_MS.size) {
+                            retryDelayMs = RETRY_503_DELAYS_MS[attemptIndex]
+                            shouldRetry503 = true
+                            return@use null
+                        }
+                        val raw = response.body?.string().orEmpty()
+                        if (!response.isSuccessful) {
+                            return@use Result.failure(IllegalStateException(parseGeminiError(response.code, raw)))
+                        }
+                        val parsed = json.parseToJsonElement(raw).jsonObject
+                        val reply = parsed["candidates"]?.jsonArray
+                            ?.firstOrNull()?.jsonObject
+                            ?.get("content")?.jsonObject
+                            ?.get("parts")?.jsonArray
+                            ?.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
+                            ?.joinToString("")
+                            ?.trim()
+                            .orEmpty()
+                        if (reply.isBlank()) {
+                            Result.failure(IllegalStateException("Gemini returned empty analysis response"))
+                        } else {
+                            Result.success(reply)
+                        }
+                    }
+                }
+                if (shouldRetry503) {
+                    attemptIndex++
+                    delay(retryDelayMs)
+                    continue
+                }
+                return@withContext result ?: Result.failure(IllegalStateException("Gemini HTTP 503 High Demand"))
+            }
+            @Suppress("UNREACHABLE_CODE")
+            Result.failure(IllegalStateException("Unexpected retry loop termination"))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Gemini analysis call failed", e)
+            Result.failure(e)
+        }
+    }
+
     private fun parseGeminiError(code: Int, rawBody: String): String {
         val messageFromJson = runCatching {
             json.parseToJsonElement(rawBody).jsonObject["error"]?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull

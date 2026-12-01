@@ -155,3 +155,24 @@ data class KnowledgeEdgeEntity(
     val validAt: Long = System.currentTimeMillis(),
     val createdAt: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "plugins",
+    indices = [
+        Index(value = ["sourceType"]),
+        Index(value = ["isEnabled"])
+    ]
+)
+data class PluginEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val description: String = "",
+    val sourceType: String, // "MCP", "OPENAPI", "TERMUX_CLI"
+    val endpointOrPath: String,
+    val authHeaderOrEnvJson: String = "",
+    val toolManifestJson: String = "[]",
+    val isEnabled: Boolean = true,
+    val installedAt: Long = System.currentTimeMillis(),
+    val lastInvokedAt: Long = 0L
+)
+

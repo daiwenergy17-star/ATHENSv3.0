@@ -74,6 +74,7 @@ import com.example.core.autonomous.AutonomousEngineState
 import com.example.core.autonomous.SandboxLanguage
 import com.example.core.evolution.EvolutionSuiteState
 import com.example.core.omni.OmniSuiteState
+import com.example.core.plugins.UniversalPluginState
 import com.example.core.protocol.ProtocolStep
 import com.example.data.local.LocalModelEntity
 import com.example.data.local.MemoryEntryEntity
@@ -165,6 +166,10 @@ fun ModelsScreen(
     onTestGitHubConnection: (String, String) -> Unit = { _, _ -> },
     onCheckCiBuildStatus: (String) -> Unit = {},
     onTriggerSelfOtaUpdate: (String, String) -> Unit = { _, _ -> },
+    pluginState: UniversalPluginState = UniversalPluginState(),
+    onInstallPlugin: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+    onTogglePlugin: (String, Boolean) -> Unit = { _, _ -> },
+    onRemovePlugin: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var apiKeyInput by rememberSaveable(settings.customGeminiApiKey) {
@@ -710,6 +715,15 @@ fun ModelsScreen(
                     onTestGitHubConnection = onTestGitHubConnection,
                     onCheckCiBuildStatus = onCheckCiBuildStatus,
                     onTriggerSelfOtaUpdate = onTriggerSelfOtaUpdate
+                )
+            }
+
+            item {
+                UniversalPluginHubCard(
+                    pluginState = pluginState,
+                    onInstallPlugin = onInstallPlugin,
+                    onTogglePlugin = onTogglePlugin,
+                    onRemovePlugin = onRemovePlugin
                 )
             }
         }

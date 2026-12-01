@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import com.example.core.automation.CrossAppAutomationController
 import com.example.core.ai.AmmsModelManager
+import com.example.core.ai.DualBrainOrchestrator
 import com.example.core.ai.GeminiRestClient
 import com.example.core.ai.IntelligenceRouter
 import com.example.core.ai.LocalInferenceEngine
@@ -15,6 +16,10 @@ import com.example.core.automation.SystemIntentController
 import com.example.core.bridge.TermuxSshBridge
 import com.example.core.media.MediaPipelineManager
 import com.example.core.memory.TotalRecallMemoryManager
+import com.example.core.plugins.McpPluginClient
+import com.example.core.plugins.OpenApiPluginImporter
+import com.example.core.plugins.TermuxPluginHarvester
+import com.example.core.plugins.UniversalPluginManager
 import com.example.core.protocol.ProtocolEngine
 import com.example.core.proactive.CalendarContextIngestor
 import com.example.core.proactive.ProactiveEngineWorker
@@ -239,6 +244,16 @@ class AthensServiceContainer(application: Application) {
         )
     }
 
+    val universalPluginManager: UniversalPluginManager by lazy {
+        UniversalPluginManager(
+            pluginDao = database.pluginDao(),
+            auditLogDao = database.auditLogDao(),
+            mcpClient = McpPluginClient(),
+            openApiImporter = OpenApiPluginImporter(),
+            termuxHarvester = TermuxPluginHarvester(systemShellBridge = systemShellBridge)
+        )
+    }
+
     val toolRegistry: SovereignToolRegistry by lazy {
         SovereignToolRegistry(
             telemetryCollector = telemetryCollector,
@@ -266,8 +281,22 @@ class AthensServiceContainer(application: Application) {
             adaptiveExecutionLoop = adaptiveExecutionLoop,
             gitHubEvolutionClient = gitHubEvolutionClient,
             ciBuildMonitor = ciBuildMonitor,
-            selfOtaInstaller = selfOtaInstaller
+            selfOtaInstaller = selfOtaInstaller,
+            universalPluginManager = universalPluginManager
         )
+    }
+
+    val dualBrainOrchestrator: DualBrainOrchestrator by lazy {
+        DualBrainOrchestrator(
+            preferences = preferences,
+            telemetryCollector = telemetryCollector,
+            geminiRestClient = geminiRestClient,
+            localInferenceEngine = localInferenceEngine,
+            auditLogDao = database.auditLogDao(),
+            dynamicScriptSandbox = dynamicScriptSandbox
+        ).also { orchestrator ->
+            toolRegistry.attachDualBrainOrchestrator(orchestrator)
+        }
     }
 
     val geminiRestClient: GeminiRestClient by lazy {
@@ -331,7 +360,9 @@ class AthensServiceContainer(application: Application) {
             adaptiveExecutionLoop = adaptiveExecutionLoop,
             gitHubEvolutionClient = gitHubEvolutionClient,
             ciBuildMonitor = ciBuildMonitor,
-            selfOtaInstaller = selfOtaInstaller
+            selfOtaInstaller = selfOtaInstaller,
+            universalPluginManager = universalPluginManager,
+            dualBrainOrchestrator = dualBrainOrchestrator
         )
     }
 

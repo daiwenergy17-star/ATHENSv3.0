@@ -366,7 +366,7 @@ class ExampleRobolectricTest {
         }
 
         val migratedDb = Room.databaseBuilder(context, AthensDatabase::class.java, dbName)
-            .addMigrations(AthensDatabase.MIGRATION_1_2, AthensDatabase.MIGRATION_2_3, AthensDatabase.MIGRATION_3_4)
+            .addMigrations(AthensDatabase.MIGRATION_1_2, AthensDatabase.MIGRATION_2_3, AthensDatabase.MIGRATION_3_4, AthensDatabase.MIGRATION_4_5)
             .addCallback(AthensDatabase.TOTAL_RECALL_CALLBACK)
             .allowMainThreadQueries()
             .build()
@@ -558,7 +558,7 @@ class ExampleRobolectricTest {
         }
 
         val migratedDb = Room.databaseBuilder(context, AthensDatabase::class.java, dbName)
-            .addMigrations(AthensDatabase.MIGRATION_1_2, AthensDatabase.MIGRATION_2_3, AthensDatabase.MIGRATION_3_4)
+            .addMigrations(AthensDatabase.MIGRATION_1_2, AthensDatabase.MIGRATION_2_3, AthensDatabase.MIGRATION_3_4, AthensDatabase.MIGRATION_4_5)
             .addCallback(AthensDatabase.TOTAL_RECALL_CALLBACK)
             .allowMainThreadQueries()
             .build()

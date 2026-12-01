@@ -22,6 +22,7 @@ enum class ResolvedEngine {
 
 sealed interface RouterStreamEvent {
     data class RouteSelected(val engine: ResolvedEngine, val reason: String) : RouterStreamEvent
+    data class StatusPhase(val badge: String, val message: String, val role: String = "SYSTEM") : RouterStreamEvent
     data class Retrying(val attempt: Int, val maxRetries: Int, val message: String) : RouterStreamEvent
     data class ToolExecuted(val event: ToolExecutionEvent) : RouterStreamEvent
     data class TextDelta(val chunk: String) : RouterStreamEvent
@@ -127,6 +128,13 @@ class IntelligenceRouter(
             )
         )
         emit(RouterStreamEvent.RouteSelected(resolvedEngine, reason))
+        val phaseBadge = if (resolvedEngine == ResolvedEngine.CLOUD_GEMINI) "GEMINI ANALYST" else "QWEN CODER"
+        val phaseText = if (resolvedEngine == ResolvedEngine.CLOUD_GEMINI) {
+            "GEMINI ANALYST กำลังคิดและวิเคราะห์..."
+        } else {
+            "QWEN CODER (Local) กำลังประมวลผล..."
+        }
+        emit(RouterStreamEvent.StatusPhase(badge = phaseBadge, message = phaseText, role = resolvedEngine.name))
 
         try {
             when (resolvedEngine) {

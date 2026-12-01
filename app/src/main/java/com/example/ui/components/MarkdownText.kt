@@ -110,7 +110,7 @@ private fun MarkdownLinesSection(
                             codeColor = HolographicCyan,
                             codeBackground = HighSurface
                         ),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        style = baseStyle.copy(fontSize = 13.5.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold),
                         color = HolographicCyan
                     )
                 }
@@ -122,7 +122,7 @@ private fun MarkdownLinesSection(
                             codeColor = HolographicCyan,
                             codeBackground = HighSurface
                         ),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        style = baseStyle.copy(fontSize = 14.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold),
                         color = HolographicCyan
                     )
                 }
@@ -134,7 +134,7 @@ private fun MarkdownLinesSection(
                             codeColor = HolographicCyan,
                             codeBackground = HighSurface
                         ),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        style = baseStyle.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold),
                         color = HolographicCyan
                     )
                 }

@@ -20,9 +20,10 @@ import com.example.core.protocol.ProtocolStep
         ContextLinkEntity::class,
         ProtocolEntity::class,
         KnowledgeEntity::class,
-        KnowledgeEdgeEntity::class
+        KnowledgeEdgeEntity::class,
+        PluginEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AthensDatabase : RoomDatabase() {
@@ -32,6 +33,7 @@ abstract class AthensDatabase : RoomDatabase() {
     abstract fun memoryDao(): MemoryDao
     abstract fun protocolDao(): ProtocolDao
     abstract fun knowledgeGraphDao(): KnowledgeGraphDao
+    abstract fun pluginDao(): PluginDao
 
     companion object {
         private const val TAG = "AthensDatabase"
@@ -143,6 +145,30 @@ abstract class AthensDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `plugins` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `sourceType` TEXT NOT NULL,
+                        `endpointOrPath` TEXT NOT NULL,
+                        `authHeaderOrEnvJson` TEXT NOT NULL,
+                        `toolManifestJson` TEXT NOT NULL,
+                        `isEnabled` INTEGER NOT NULL,
+                        `installedAt` INTEGER NOT NULL,
+                        `lastInvokedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_plugins_sourceType` ON `plugins` (`sourceType`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_plugins_isEnabled` ON `plugins` (`isEnabled`)")
+            }
+        }
+
         val TOTAL_RECALL_CALLBACK: Callback = object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 super.onCreate(db)
@@ -229,7 +255,7 @@ abstract class AthensDatabase : RoomDatabase() {
                 AthensDatabase::class.java,
                 "athens_sovereign.db"
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .addCallback(TOTAL_RECALL_CALLBACK)
                 .build()
         }

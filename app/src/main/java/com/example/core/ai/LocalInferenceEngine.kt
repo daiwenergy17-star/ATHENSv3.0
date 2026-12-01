@@ -80,6 +80,7 @@ class LocalInferenceEngine(
     private val resourceGuard: ResourceGuard,
     private val toolRegistry: SovereignToolRegistry
 ) {
+    internal fun toolRegistryRef(): SovereignToolRegistry = toolRegistry
     private val mutex = Mutex()
     private var engine: Engine? = null
 

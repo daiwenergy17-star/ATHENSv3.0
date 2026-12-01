@@ -3,6 +3,7 @@ package com.example.core.tools
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import com.example.core.ai.DualBrainOrchestrator
 import com.example.core.autonomous.AutonomousTaskPlanner
 import com.example.core.autonomous.AutonomousWorkScheduler
 import com.example.core.autonomous.DynamicScriptSandbox
@@ -29,6 +30,7 @@ import com.example.core.omni.NetworkDiscoveryEngine
 import com.example.core.omni.OmniStreamHarvester
 import com.example.core.omni.RootEscalationEngine
 import com.example.core.omni.SystemShellBridge
+import com.example.core.plugins.UniversalPluginManager
 import com.example.core.protocol.ProtocolEngine
 import com.example.core.protocol.ProtocolJsonCodec
 import com.example.core.proactive.ProactiveAlertBus
@@ -114,8 +116,13 @@ class SovereignToolRegistry(
     private val adaptiveExecutionLoop: AdaptiveExecutionLoop? = null,
     private val gitHubEvolutionClient: GitHubEvolutionClient? = null,
     private val ciBuildMonitor: CiBuildMonitor? = null,
-    private val selfOtaInstaller: SelfOtaInstaller? = null
+    private val selfOtaInstaller: SelfOtaInstaller? = null,
+    private val universalPluginManager: UniversalPluginManager? = null,
+    private var dualBrainOrchestrator: DualBrainOrchestrator? = null
 ) {
+    fun attachDualBrainOrchestrator(orchestrator: DualBrainOrchestrator) {
+        dualBrainOrchestrator = orchestrator
+    }
     private val effectiveGitHubClient: GitHubEvolutionClient by lazy {
         gitHubEvolutionClient ?: GitHubEvolutionClient(
             preferences = preferences,
@@ -735,6 +742,67 @@ class SovereignToolRegistry(
                     ),
                     required = emptyList()
                 ))
+                add(functionTool(
+                    name = "delegate_to_qwen_coder",
+                    description = "Dual-Brain CODER handoff: Delegate fast code drafting, ATHENS_SCRIPT, Shell/Termux commands, or JSON/Regex transforms to local Qwen Coder.",
+                    properties = listOf(
+                        Triple("task", "STRING", "Clear coding or scripting task specification."),
+                        Triple("language", "STRING", "Target format: ATHENS_SCRIPT, COMMAND_PIPELINE, SHELL, or PYTHON."),
+                        Triple("context_spec", "STRING", "Optional Gemini Analyst architectural plan or constraints."),
+                        Triple("execute_in_sandbox", "BOOLEAN", "If true and language is ATHENS_SCRIPT/COMMAND_PIPELINE, execute immediately in DynamicScriptSandbox.")
+                    ),
+                    required = listOf("task")
+                ))
+                add(functionTool(
+                    name = "verify_code_with_gemini",
+                    description = "Dual-Brain ANALYST handoff: Audit code drafts, scripts, shell commands, or CI error logs for defects and produce verified fixes.",
+                    properties = listOf(
+                        Triple("code_or_command", "STRING", "Code, script, or shell command to review."),
+                        Triple("goal_or_logs", "STRING", "Original intent or CI/compiler error logs."),
+                        Triple("context", "STRING", "Optional project/module context.")
+                    ),
+                    required = listOf("code_or_command")
+                ))
+                add(functionTool(
+                    name = "install_universal_plugin",
+                    description = "Ingest and hot-load an external plugin immediately without rebuilding APK: MCP server (JSON-RPC), OpenAPI/Swagger JSON spec, or Termux CLI/GitHub repo.",
+                    properties = listOf(
+                        Triple("source_type", "STRING", "Plugin channel: 'MCP', 'OPENAPI', or 'TERMUX_CLI'."),
+                        Triple("endpoint_or_spec", "STRING", "MCP server HTTP URL, OpenAPI URL/JSON, or GitHub repo / pip:pkg / npm:pkg / CLI command."),
+                        Triple("name", "STRING", "Optional human-friendly plugin name."),
+                        Triple("auth_header_json", "STRING", "Optional Bearer token or JSON map of HTTP auth headers.")
+                    ),
+                    required = listOf("source_type", "endpoint_or_spec")
+                ))
+                add(functionTool(
+                    name = "list_installed_plugins",
+                    description = "List all installed Universal Plugins, their enable/disable state, source channel, and hot-loaded dynamic tool names.",
+                    properties = emptyList(),
+                    required = emptyList()
+                ))
+                add(functionTool(
+                    name = "remove_or_toggle_plugin",
+                    description = "Enable, disable, or remove an installed Universal Plugin by ID and refresh active hot-loaded tools immediately.",
+                    properties = listOf(
+                        Triple("plugin_id", "STRING", "Target plugin ID from list_installed_plugins."),
+                        Triple("action", "STRING", "Action: 'toggle' (default) or 'remove'."),
+                        Triple("enabled", "BOOLEAN", "For 'toggle': true to enable or false to disable.")
+                    ),
+                    required = listOf("plugin_id")
+                ))
+                add(functionTool(
+                    name = "execute_dynamic_plugin_tool",
+                    description = "Invoke any installed dynamic plugin tool (MCP RPC tool, OpenAPI REST endpoint, or Termux CLI script) by plugin ID or dynamic tool name.",
+                    properties = listOf(
+                        Triple("tool_or_plugin_id", "STRING", "Dynamic tool name (e.g. mcp_..., api_..., cli_...) or plugin ID."),
+                        Triple("action_name", "STRING", "Optional action/tool name override when targeting by plugin ID."),
+                        Triple("arguments_json", "STRING", "JSON object string of parameters for the dynamic tool.")
+                    ),
+                    required = listOf("tool_or_plugin_id")
+                ))
+                universalPluginManager?.dynamicGeminiFunctionDeclarations()?.forEach { dynamicDecl ->
+                    add(dynamicDecl)
+                }
             }
         })
     }
@@ -1033,9 +1101,46 @@ class SovereignToolRegistry(
                     artifactUrl = args["artifact_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     branch = args["branch"]?.jsonPrimitive?.contentOrNull ?: "main"
                 )
+                "delegate_to_qwen_coder" -> DualBrainAndPluginToolHandlers.handleDelegateToQwenCoder(
+                    orchestrator = dualBrainOrchestrator,
+                    args = args
+                )
+                "verify_code_with_gemini" -> DualBrainAndPluginToolHandlers.handleVerifyCodeWithGemini(
+                    orchestrator = dualBrainOrchestrator,
+                    args = args
+                )
+                "install_universal_plugin" -> DualBrainAndPluginToolHandlers.handleInstallUniversalPlugin(
+                    pluginManager = universalPluginManager,
+                    args = args,
+                    offlineOnly = false
+                )
+                "list_installed_plugins" -> DualBrainAndPluginToolHandlers.handleListInstalledPlugins(universalPluginManager)
+                "remove_or_toggle_plugin" -> DualBrainAndPluginToolHandlers.handleRemoveOrTogglePlugin(
+                    pluginManager = universalPluginManager,
+                    args = args
+                )
+                "execute_dynamic_plugin_tool" -> DualBrainAndPluginToolHandlers.handleExecuteDynamicPluginTool(
+                    pluginManager = universalPluginManager,
+                    toolOrPluginId = args["tool_or_plugin_id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    actionNameOverride = args["action_name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    rawArgsJson = args["arguments_json"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    directArgs = args,
+                    offlineOnly = false
+                )
                 else -> {
-                    success = false
-                    """{"error":"Unknown sovereign tool: $name"}"""
+                    if (universalPluginManager?.hasDynamicTool(name) == true) {
+                        DualBrainAndPluginToolHandlers.handleExecuteDynamicPluginTool(
+                            pluginManager = universalPluginManager,
+                            toolOrPluginId = name,
+                            actionNameOverride = "",
+                            rawArgsJson = "",
+                            directArgs = args,
+                            offlineOnly = false
+                        )
+                    } else {
+                        success = false
+                        """{"error":"Unknown sovereign tool: $name"}"""
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -1056,7 +1161,13 @@ class SovereignToolRegistry(
             "inspect_self_code",
             "propose_self_patch",
             "check_ci_build_status",
-            "trigger_self_ota_update"
+            "trigger_self_ota_update",
+            "delegate_to_qwen_coder",
+            "verify_code_with_gemini",
+            "install_universal_plugin",
+            "list_installed_plugins",
+            "remove_or_toggle_plugin",
+            "execute_dynamic_plugin_tool"
         )
         if (name in setOf("read_screen_ui", "click_ui_element", "input_ui_text", "scroll_screen", "global_nav_action", "open_app",
                 "dial_phone", "send_sms", "open_navigation", "set_alarm", "create_calendar_event", "publish_mqtt_message",
@@ -1129,11 +1240,16 @@ class SovereignToolRegistry(
         - swipe_screen_gesture(start_x, start_y, end_x, end_y)
         - probe_system_access_tiers(verify_root_live)
         - execute_with_escalation(target_action, command_or_payload, preferred_start_tier)
+        - delegate_to_qwen_coder(task, language, context_spec, execute_in_sandbox)
+        - list_installed_plugins()
+        - remove_or_toggle_plugin(plugin_id, action, enabled)
+        - execute_dynamic_plugin_tool(tool_or_plugin_id, action_name, arguments_json)
     """.trimIndent()
 
     suspend fun executeOfflineTool(name: String, args: JsonObject): ToolExecutionEvent {
         val normalized = name.trim()
-        if (normalized !in OFFLINE_TOOL_NAMES) {
+        val isHotLoadedOfflinePlugin = universalPluginManager?.isOfflineCompatibleDynamicTool(normalized) == true
+        if (normalized !in OFFLINE_TOOL_NAMES && !isHotLoadedOfflinePlugin) {
             val errorJson = """{"success":false,"error":"Tool '$normalized' is unavailable in Offline LiteRT-LM mode."}"""
             auditLogDao.insertLog(
                 AuditLogEntity(
@@ -1284,6 +1400,36 @@ class SovereignToolRegistry(
                 AuditLogEntity(
                     category = "TOOL",
                     actionName = "execute_with_escalation [Offline]",
+                    inputPayload = argsStr.take(500),
+                    outputPayload = resultString.take(1200),
+                    success = ok,
+                    durationMs = duration
+                )
+            )
+            return ToolExecutionEvent(normalized, argsStr, resultString, ok, duration)
+        }
+        if (normalized == "execute_dynamic_plugin_tool" || isHotLoadedOfflinePlugin) {
+            val start = SystemClock.elapsedRealtime()
+            val targetId = if (normalized == "execute_dynamic_plugin_tool") {
+                args["tool_or_plugin_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            } else {
+                normalized
+            }
+            val resultString = DualBrainAndPluginToolHandlers.handleExecuteDynamicPluginTool(
+                pluginManager = universalPluginManager,
+                toolOrPluginId = targetId,
+                actionNameOverride = args["action_name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                rawArgsJson = args["arguments_json"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                directArgs = args,
+                offlineOnly = true
+            )
+            val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+            val ok = resultString.startsWith("{\"success\":true")
+            val argsStr = args.toString()
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "TOOL",
+                    actionName = "$normalized [Offline]",
                     inputPayload = argsStr.take(500),
                     outputPayload = resultString.take(1200),
                     success = ok,
@@ -2877,7 +3023,9 @@ class SovereignToolRegistry(
                 "open_navigation", "set_alarm", "create_calendar_event",
                 "run_autonomous_task", "execute_sandbox_script", "list_autonomous_tasks",
                 "list_remote_cameras", "execute_system_shell", "tap_screen_coordinates", "swipe_screen_gesture",
-                "probe_system_access_tiers", "execute_with_escalation"
+                "probe_system_access_tiers", "execute_with_escalation",
+                "delegate_to_qwen_coder", "list_installed_plugins",
+                "remove_or_toggle_plugin", "execute_dynamic_plugin_tool"
             )
     }
 

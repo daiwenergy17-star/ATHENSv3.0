@@ -63,7 +63,8 @@ class OmniPenetrationAndEyeTest {
             .addMigrations(
                 AthensDatabase.MIGRATION_1_2,
                 AthensDatabase.MIGRATION_2_3,
-                AthensDatabase.MIGRATION_3_4
+                AthensDatabase.MIGRATION_3_4,
+                AthensDatabase.MIGRATION_4_5
             )
             .addCallback(AthensDatabase.TOTAL_RECALL_CALLBACK)
             .build()

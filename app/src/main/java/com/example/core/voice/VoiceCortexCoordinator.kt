@@ -527,6 +527,14 @@ class VoiceCortexCoordinator(
                                 )
                             }
                         }
+                        is RouterStreamEvent.StatusPhase -> {
+                            _state.update {
+                                it.copy(
+                                    phase = VoicePhase.THINKING,
+                                    statusDetail = event.message
+                                )
+                            }
+                        }
                         is RouterStreamEvent.Retrying -> {
                             _state.update {
                                 it.copy(
