@@ -392,10 +392,11 @@ fun ModelsScreen(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -407,7 +408,9 @@ fun ModelsScreen(
                             Text(
                                 text = "AMMS • LITERT-LM RUNTIME",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = EmeraldNominal
+                                color = EmeraldNominal,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                             )
                         }
                         StatusPill(
@@ -420,7 +423,8 @@ fun ModelsScreen(
                                 localEngineState.isInitializing -> SovereignAmber
                                 localEngineState.isLoaded -> EmeraldNominal
                                 else -> SovereignAmber
-                            }
+                            },
+                            modifier = Modifier.widthIn(max = 185.dp)
                         )
                     }
 
@@ -531,6 +535,7 @@ fun ModelsScreen(
                         Button(
                             onClick = { openDocumentLauncher.launch(arrayOf("*/*")) },
                             enabled = importProgress == null && !localEngineState.isInitializing,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
@@ -542,12 +547,18 @@ fun ModelsScreen(
                         ) {
                             Icon(Icons.Default.FolderOpen, contentDescription = stringResource(R.string.cd_import_model))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (importProgress != null) "Copying..." else "Import .litertlm / BIN")
+                            Text(
+                                text = if (importProgress != null) "Copying..." else "Import Model",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
                         }
 
                         OutlinedButton(
                             onClick = { showCustomDownloadDialog = true },
                             enabled = importProgress == null,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
@@ -555,7 +566,12 @@ fun ModelsScreen(
                         ) {
                             Icon(Icons.Default.Download, contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Custom URL")
+                            Text(
+                                text = "Custom URL",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

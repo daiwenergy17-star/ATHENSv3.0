@@ -30,10 +30,14 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class LocalEngineState(
@@ -57,12 +61,19 @@ internal data class ParsedLocalToolCall(
     val arguments: JsonObject
 )
 
+internal data class FastPathInvocation(
+    val toolName: String,
+    val arguments: JsonObject
+)
+
 internal interface LocalSessionRunner : AutoCloseable {
     suspend fun streamResponse(
         chatMlPrompt: String,
         stopSequences: List<String>,
         onDelta: (String) -> Unit
     )
+
+    fun cancelGeneration() = Unit
 }
 
 class LocalInferenceEngine(
@@ -182,14 +193,15 @@ class LocalInferenceEngine(
         memoryContext: String = "",
         history: List<LocalChatTurn> = emptyList()
     ): Flow<LocalStreamEvent> = callbackFlow {
-        if (resourceGuard.shouldEvictLoadedModel()) {
+        val fastPathMatches = if (automaticToolCalling) OfflineIntentFastPath.detect(prompt) else emptyList()
+        if (fastPathMatches.isEmpty() && resourceGuard.shouldEvictLoadedModel()) {
             unloadIfLowMemory("RAM below safe threshold before local inference")
             close(IllegalStateException("RAM ใกล้เต็ม ระบบคืนหน่วยความจำจากโมเดล Local อัตโนมัติแล้วครับนายท่าน"))
             return@callbackFlow
         }
 
         val activeEngine = engine
-        if (activeEngine == null) {
+        if (fastPathMatches.isEmpty() && activeEngine == null) {
             close(IllegalStateException("ยังไม่มีโมเดล Local LiteRT-LM ที่โหลดอยู่ครับนายท่าน"))
             return@callbackFlow
         }
@@ -202,7 +214,12 @@ class LocalInferenceEngine(
                     automaticToolCalling = automaticToolCalling,
                     memoryContext = memoryContext,
                     history = history,
-                    createRunner = { LiteRtSessionRunner(activeEngine) },
+                    createRunner = {
+                        val loaded = requireNotNull(activeEngine) {
+                            "ยังไม่มีโมเดล Local LiteRT-LM ที่โหลดอยู่ครับนายท่าน"
+                        }
+                        LiteRtSessionRunner(loaded)
+                    },
                     emitEvent = { event -> trySend(event) }
                 )
                 close()
@@ -257,68 +274,137 @@ class LocalInferenceEngine(
         createRunner: () -> LocalSessionRunner,
         emitEvent: (LocalStreamEvent) -> Unit
     ) {
-        val baseInstruction = runCatching {
+        if (automaticToolCalling) {
+            val fastPathInvocations = OfflineIntentFastPath.detect(prompt)
+            if (fastPathInvocations.isNotEmpty()) {
+                val executed = mutableListOf<ToolExecutionEvent>()
+                for (invocation in fastPathInvocations) {
+                    val event = toolRegistry.executeOfflineTool(invocation.toolName, invocation.arguments)
+                    executed += event
+                    emitEvent(LocalStreamEvent.ToolInvoked(event))
+                }
+                val butlerReply = OfflineIntentFastPath.formatButlerResponse(executed)
+                emitEvent(LocalStreamEvent.TextDelta(butlerReply))
+                emitEvent(LocalStreamEvent.Completed(butlerReply, executed))
+                return
+            }
+        }
+
+        val compactInstruction = runCatching {
             AthensPersona.buildLocalSystemInstruction(memoryContext)
         }.getOrElse {
-            "You are ATHENS, a helpful local Android assistant. Respond clearly and concisely."
+            "คุณคือ ATHENS ผู้ช่วยส่วนตัวของนายท่าน ตอบสั้น กระชับ แทนตัวเองว่า \"ผม\" เรียก \"นายท่าน\" ลงท้าย \"ครับ\""
         }
-        val systemInstruction = if (automaticToolCalling) {
-            "$baseInstruction\n\n${toolRegistry.offlineToolPromptCatalog()}"
-        } else {
-            baseInstruction
+        val minimalRetryInstruction = runCatching {
+            AthensPersona.buildLocalSystemInstruction("")
+        }.getOrElse {
+            "คุณคือ ATHENS ผู้ช่วยส่วนตัวของนายท่าน ตอบสั้น กระชับ แทนตัวเองว่า \"ผม\" เรียก \"นายท่าน\" ลงท้าย \"ครับ\""
         }
 
         val workingHistory = history.toMutableList()
         var currentUserTurn = prompt
+        var currentSystemInstruction = compactInstruction
         val toolsExecuted = mutableListOf<ToolExecutionEvent>()
         var finalVisibleAnswer = ""
+        var didMinimalRetry = false
 
-        for (round in 0..MAX_TOOL_ROUNDS) {
-            val canCheckToolCall = automaticToolCalling && round < MAX_TOOL_ROUNDS
-            val chatMlPrompt = buildChatMlPrompt(systemInstruction, workingHistory, currentUserTurn)
+        var round = 0
+        while (round <= MAX_TOOL_ROUNDS) {
+            val canCheckToolCall = automaticToolCalling && round < MAX_TOOL_ROUNDS && !didMinimalRetry
+            val effectiveHistory = if (didMinimalRetry) emptyList() else workingHistory
+            val chatMlPrompt = buildChatMlPrompt(currentSystemInstruction, effectiveHistory, currentUserTurn)
+
             val roundRaw = StringBuilder()
             val roundVisible = StringBuilder()
             val preEmitBuffer = StringBuilder()
-            var directPassThrough = !canCheckToolCall
+            val streamGuardFilter = LocalStopSequenceFilter(emptyList())
+            var directPassThrough = false
             var suppressedToolStream = false
+            var loopBroken = false
 
-            createRunner().use { runner ->
-                runner.streamResponse(chatMlPrompt, LOCAL_STOP_SEQUENCES) { visibleText ->
-                    if (visibleText.isEmpty()) return@streamResponse
-                    roundRaw.append(visibleText)
-                    if (suppressedToolStream) return@streamResponse
-
-                    if (directPassThrough) {
-                        roundVisible.append(visibleText)
-                        emitEvent(LocalStreamEvent.TextDelta(visibleText))
-                        return@streamResponse
+            fun commitVisible(text: String) {
+                if (text.isEmpty()) return
+                if (directPassThrough) {
+                    roundVisible.append(text)
+                    emitEvent(LocalStreamEvent.TextDelta(text))
+                    return
+                }
+                preEmitBuffer.append(text)
+                val trimmed = preEmitBuffer.toString().trimStart()
+                if (canCheckToolCall && (trimmed.contains("<tool_call") || trimmed.startsWith("{"))) {
+                    if (trimmed.contains("</tool_call>")) {
+                        suppressedToolStream = true
                     }
-
-                    preEmitBuffer.append(visibleText)
-                    val trimmed = preEmitBuffer.toString().trimStart()
-                    if (trimmed.contains("<tool_call") || trimmed.startsWith("{")) {
-                        if (trimmed.contains("</tool_call>")) {
-                            suppressedToolStream = true
-                        }
-                        return@streamResponse
-                    }
-
-                    val mightStartTag = trimmed.isEmpty() ||
+                    return
+                }
+                val mightStartTag = canCheckToolCall && (
+                    trimmed.isEmpty() ||
                         "<tool_call>".startsWith(trimmed) ||
                         "```".startsWith(trimmed) ||
                         trimmed.startsWith("```")
-                    if (!mightStartTag && (preEmitBuffer.length >= 12 || visibleText.contains('\n'))) {
-                        val flushed = preEmitBuffer.toString()
-                        preEmitBuffer.clear()
-                        directPassThrough = true
-                        roundVisible.append(flushed)
-                        emitEvent(LocalStreamEvent.TextDelta(flushed))
+                    )
+                if (!mightStartTag && (preEmitBuffer.length >= INITIAL_LOOP_GUARD_HOLD_CHARS || text.contains('\n'))) {
+                    val flushed = preEmitBuffer.toString()
+                    preEmitBuffer.clear()
+                    directPassThrough = true
+                    roundVisible.append(flushed)
+                    emitEvent(LocalStreamEvent.TextDelta(flushed))
+                }
+            }
+
+            fun applyRollback(count: Int) {
+                if (count <= 0) return
+                var remaining = count
+                if (preEmitBuffer.isNotEmpty()) {
+                    val fromPre = minOf(remaining, preEmitBuffer.length)
+                    preEmitBuffer.delete(preEmitBuffer.length - fromPre, preEmitBuffer.length)
+                    remaining -= fromPre
+                }
+                if (remaining > 0 && roundVisible.isNotEmpty()) {
+                    val fromVisible = minOf(remaining, roundVisible.length)
+                    roundVisible.delete(roundVisible.length - fromVisible, roundVisible.length)
+                }
+            }
+
+            createRunner().use { runner ->
+                runner.streamResponse(chatMlPrompt, LOCAL_STOP_SEQUENCES) { incomingChunk ->
+                    if (incomingChunk.isEmpty() || loopBroken) return@streamResponse
+                    roundRaw.append(incomingChunk)
+                    if (suppressedToolStream) return@streamResponse
+
+                    val guarded = streamGuardFilter.append(incomingChunk)
+                    if (guarded.loopBroken) {
+                        loopBroken = true
+                        applyRollback(guarded.rollbackEmittedChars)
+                        commitVisible(guarded.visibleText)
+                        runner.cancelGeneration()
+                        return@streamResponse
+                    }
+                    commitVisible(guarded.visibleText)
+                }
+            }
+
+            if (!loopBroken && !suppressedToolStream) {
+                val trailing = streamGuardFilter.finish()
+                if (trailing.isNotEmpty()) {
+                    val loopIdx = LocalStopSequenceFilter.findLoopStartIndex(roundVisible.toString() + preEmitBuffer.toString() + trailing)
+                    if (loopIdx != null) {
+                        loopBroken = true
+                        val totalLen = roundVisible.length + preEmitBuffer.length
+                        if (loopIdx < totalLen) {
+                            applyRollback(totalLen - loopIdx)
+                        } else {
+                            val keepFromTrailing = (loopIdx - totalLen).coerceIn(0, trailing.length)
+                            commitVisible(trailing.substring(0, keepFromTrailing))
+                        }
+                    } else {
+                        commitVisible(trailing)
                     }
                 }
             }
 
             val rawResponse = roundRaw.toString()
-            val parsedCall = if (canCheckToolCall) LocalToolCallParser.parse(rawResponse) else null
+            val parsedCall = if (canCheckToolCall && !loopBroken) LocalToolCallParser.parse(rawResponse) else null
 
             if (parsedCall != null) {
                 val toolEvent = toolRegistry.executeOfflineTool(parsedCall.name, parsedCall.arguments)
@@ -333,17 +419,38 @@ class LocalInferenceEngine(
                     append("\n</tool_response>\n")
                     append("จากผลลัพธ์ด้านบน กรุณาสรุปคำตอบเป็นภาษาไทยให้ถูกต้องครบถ้วนครับ")
                 }
+                round++
                 continue
             }
 
             if (preEmitBuffer.isNotEmpty()) {
-                val trailing = preEmitBuffer.toString()
+                val buffered = preEmitBuffer.toString()
                 preEmitBuffer.clear()
-                roundVisible.append(trailing)
-                emitEvent(LocalStreamEvent.TextDelta(trailing))
+                roundVisible.append(buffered)
+                val cleanSoFar = roundVisible.toString().trim()
+                if (!loopBroken || cleanSoFar.isNotEmpty()) {
+                    emitEvent(LocalStreamEvent.TextDelta(buffered))
+                } else {
+                    roundVisible.clear()
+                }
             }
 
-            finalVisibleAnswer = roundVisible.toString().ifBlank { rawResponse }.trim()
+            val usableText = roundVisible.toString().trim()
+            if (loopBroken && usableText.isEmpty() && !didMinimalRetry) {
+                didMinimalRetry = true
+                workingHistory.clear()
+                currentSystemInstruction = minimalRetryInstruction
+                currentUserTurn = prompt
+                continue
+            }
+
+            finalVisibleAnswer = if (loopBroken) {
+                usableText.ifBlank {
+                    "ขออภัยครับนายท่าน ระบบโมเดล Local เกิดความผิดพลาดในการสร้างข้อความซ้ำ จึงหยุดการประมวลผลอัตโนมัติครับ"
+                }
+            } else {
+                usableText.ifBlank { rawResponse.trim() }
+            }
             break
         }
 
@@ -363,14 +470,22 @@ class LocalInferenceEngine(
                 )
             )
         )
+        private val closed = AtomicBoolean(false)
+        private val cancelRequested = AtomicBoolean(false)
+
+        override fun cancelGeneration() {
+            if (cancelRequested.compareAndSet(false, true)) {
+                runCatching { session.cancelProcess() }
+                    .onFailure { Log.w(TAG, "Unable to cancel Session generation", it) }
+            }
+        }
 
         override suspend fun streamResponse(
             chatMlPrompt: String,
             stopSequences: List<String>,
             onDelta: (String) -> Unit
         ) = suspendCancellableCoroutine<Unit> { continuation ->
-            val stopFilter = LocalStopSequenceFilter(stopSequences)
-            val stopTriggered = AtomicBoolean(false)
+            val stopFilter = LocalStopSequenceFilter(stopSequences, enableLoopBreaker = false)
             val terminal = AtomicBoolean(false)
 
             fun complete(result: Result<Unit>) {
@@ -380,7 +495,7 @@ class LocalInferenceEngine(
             }
 
             continuation.invokeOnCancellation {
-                if (!terminal.get()) runCatching { session.cancelProcess() }
+                if (!terminal.get()) cancelGeneration()
             }
 
             try {
@@ -388,17 +503,16 @@ class LocalInferenceEngine(
                     inputData = listOf(InputData.Text(chatMlPrompt)),
                     responseCallback = object : ResponseCallback {
                         override fun onNext(response: String) {
-                            if (terminal.get() || stopTriggered.get() || response.isEmpty()) return
+                            if (terminal.get() || cancelRequested.get() || response.isEmpty()) return
                             val filtered = stopFilter.append(response)
                             if (filtered.visibleText.isNotEmpty()) onDelta(filtered.visibleText)
-                            if (filtered.shouldStop && stopTriggered.compareAndSet(false, true)) {
-                                runCatching { session.cancelProcess() }
-                                    .onFailure { Log.w(TAG, "Unable to cancel Session after stop marker", it) }
+                            if (filtered.shouldStop) {
+                                cancelGeneration()
                             }
                         }
 
                         override fun onDone() {
-                            if (!stopTriggered.get()) {
+                            if (!cancelRequested.get()) {
                                 val trailing = stopFilter.finish()
                                 if (trailing.isNotEmpty()) onDelta(trailing)
                             }
@@ -406,7 +520,7 @@ class LocalInferenceEngine(
                         }
 
                         override fun onError(throwable: Throwable) {
-                            if (stopTriggered.get() && throwable is CancellationException) {
+                            if (cancelRequested.get() && throwable is CancellationException) {
                                 complete(Result.success(Unit))
                             } else {
                                 complete(Result.failure(throwable))
@@ -420,7 +534,10 @@ class LocalInferenceEngine(
         }
 
         override fun close() {
-            runCatching { session.close() }
+            if (closed.compareAndSet(false, true)) {
+                runCatching { session.cancelProcess() }
+                runCatching { session.close() }
+            }
         }
     }
 
@@ -439,20 +556,24 @@ class LocalInferenceEngine(
             append("<|im_start|>system\n")
             append(systemInstruction.trim())
             append("<|im_end|>\n")
-            history.takeLast(12).forEach { turn ->
-                val role = when (turn.role.lowercase()) {
-                    "user" -> "user"
-                    "model", "assistant" -> "assistant"
-                    else -> null
+            history
+                .mapNotNull { turn ->
+                    val role = when (turn.role.lowercase()) {
+                        "user" -> "user"
+                        "model", "assistant" -> "assistant"
+                        else -> null
+                    }
+                    val trimmedContent = turn.content.trim().take(MAX_LOCAL_HISTORY_CHARS)
+                    if (role != null && trimmedContent.isNotEmpty()) role to trimmedContent else null
                 }
-                if (role != null && turn.content.isNotBlank()) {
+                .takeLast(MAX_LOCAL_HISTORY_TURNS)
+                .forEach { (role, trimmedContent) ->
                     append("<|im_start|>")
                     append(role)
                     append("\n")
-                    append(turn.content.trim())
+                    append(trimmedContent)
                     append("<|im_end|>\n")
                 }
-            }
             append("<|im_start|>user\n")
             append(userPrompt.trim())
             append("<|im_end|>\n")
@@ -463,6 +584,9 @@ class LocalInferenceEngine(
         const val LOCAL_TOP_P = 0.8
         const val LOCAL_TEMPERATURE = 0.35
         const val MAX_TOOL_ROUNDS = 2
+        const val MAX_LOCAL_HISTORY_TURNS = 2
+        const val MAX_LOCAL_HISTORY_CHARS = 250
+        private const val INITIAL_LOOP_GUARD_HOLD_CHARS = 14
         internal val LOCAL_STOP_SEQUENCES = listOf(
             "<|im_end|>",
             "<|endoftext|>",
@@ -471,6 +595,207 @@ class LocalInferenceEngine(
             "User:"
         )
         private const val TAG = "LocalInferenceEngine"
+    }
+}
+
+internal object OfflineIntentFastPath {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private val enTimeDateRegex = Regex("""\b(time|date|datetime|clock)\b""", RegexOption.IGNORE_CASE)
+    private val enTelemetryRegex = Regex("""\b(ram|telemetry|battery|storage|cpu|device status|system status)\b""", RegexOption.IGNORE_CASE)
+    private val enScreenRegex = Regex("""\b(read screen|screen ui|what'?s on screen)\b""", RegexOption.IGNORE_CASE)
+    private val thProtocolRegex = Regex("""(?:athens[\s,]+)?(?:ช่วย)?(?:เริ่ม|รัน|เปิด|ใช้)?\s*โปรโตคอล\s+([^\n,/]+)""", RegexOption.IGNORE_CASE)
+    private val enProtocolRegex = Regex("""\b(?:run|start|execute)\s+protocol\s+([^\n,/]+)""", RegexOption.IGNORE_CASE)
+    private val thOpenAppRegex = Regex("""(?:ช่วย)?(?:เปิดแอป|เปิดแอพ|เปิดโปรแกรม)\s+([^\n,/]+)""", RegexOption.IGNORE_CASE)
+    private val enOpenAppRegex = Regex("""\bopen\s+app\s+([^\n,/]+)""", RegexOption.IGNORE_CASE)
+    private val alarmRegex = Regex(
+        """(?:ช่วย)?(?:ตั้งปลุก|ตั้งนาฬิกาปลุก|ปลุกตอน|set\s+alarm(?:\s+for)?)\s*(?:เวลา\s*)?(\d{1,2})(?::|\.| น\.|\s*โมง\s*)(\d{1,2})?(?:\s*นาที)?(?:\s+(?:เรื่อง|ชื่อ|label)?\s*([^\n,/]+))?""",
+        RegexOption.IGNORE_CASE
+    )
+    private val politeSuffixRegex = Regex("""(?:\s+(?:ครับ|ค่ะ|หน่อย|ให้หน่อย|ที|ด้วย|นะ|เลย|please))+$""", RegexOption.IGNORE_CASE)
+    private val clauseSplitRegex = Regex("""\s+(?:แล้ว|และ|พร้อม|กับ|then|and)\s+""", RegexOption.IGNORE_CASE)
+
+    fun detect(rawPrompt: String): List<FastPathInvocation> {
+        val prompt = rawPrompt.trim()
+        if (prompt.isEmpty()) return emptyList()
+        val calls = mutableListOf<FastPathInvocation>()
+
+        val alarmMatch = alarmRegex.find(prompt)
+        val promptForTimeCheck = if (alarmMatch != null) {
+            prompt.removeRange(alarmMatch.range).trim()
+        } else {
+            prompt
+        }
+        val lower = prompt.lowercase(Locale.ROOT)
+        val lowerForTimeCheck = promptForTimeCheck.lowercase(Locale.ROOT)
+
+        val wantsTimeDate = lowerForTimeCheck.contains("เวลา") ||
+            lowerForTimeCheck.contains("กี่โมง") ||
+            lowerForTimeCheck.contains("วันที่") ||
+            lowerForTimeCheck.contains("วันอะไร") ||
+            enTimeDateRegex.containsMatchIn(promptForTimeCheck)
+        if (wantsTimeDate) {
+            calls += FastPathInvocation("get_current_datetime", buildJsonObject {})
+        }
+
+        val wantsTelemetry = lower.contains("สถานะเครื่อง") ||
+            lower.contains("สถานะระบบ") ||
+            lower.contains("แบต") ||
+            lower.contains("แรม") ||
+            lower.contains("อุณหภูมิ") ||
+            lower.contains("ความจำเครื่อง") ||
+            lower.contains("พื้นที่เก็บ") ||
+            lower.contains("ซีพียู") ||
+            enTelemetryRegex.containsMatchIn(prompt)
+        if (wantsTelemetry) {
+            calls += FastPathInvocation("get_device_telemetry", buildJsonObject {})
+        }
+
+        val wantsScreen = lower.contains("อ่านหน้าจอ") ||
+            lower.contains("ดูหน้าจอ") ||
+            lower.contains("เห็นหน้าจอ") ||
+            lower.contains("หน้าจอตอนนี้") ||
+            lower.contains("บนหน้าจอ") ||
+            enScreenRegex.containsMatchIn(prompt)
+        if (wantsScreen) {
+            calls += FastPathInvocation("read_screen_ui", buildJsonObject {})
+        }
+
+        val protocolMatch = thProtocolRegex.find(prompt) ?: enProtocolRegex.find(prompt)
+        if (protocolMatch != null) {
+            val targetName = cleanTargetSegment(protocolMatch.groupValues[1])
+            if (targetName.isNotEmpty()) {
+                calls += FastPathInvocation(
+                    toolName = "run_protocol",
+                    arguments = buildJsonObject { put("protocol_name", targetName) }
+                )
+            }
+        }
+
+        val openAppMatch = thOpenAppRegex.find(prompt) ?: enOpenAppRegex.find(prompt)
+        if (openAppMatch != null) {
+            val appName = cleanTargetSegment(openAppMatch.groupValues[1])
+            if (appName.isNotEmpty()) {
+                calls += FastPathInvocation(
+                    toolName = "open_app",
+                    arguments = buildJsonObject { put("package_or_name", appName) }
+                )
+            }
+        }
+
+        if (alarmMatch != null) {
+            val hour = alarmMatch.groupValues[1].toIntOrNull()
+            val minute = alarmMatch.groupValues[2].toIntOrNull() ?: 0
+            if (hour != null && hour in 0..23 && minute in 0..59) {
+                val rawLabel = cleanTargetSegment(alarmMatch.groupValues.getOrElse(3) { "" })
+                calls += FastPathInvocation(
+                    toolName = "set_alarm",
+                    arguments = buildJsonObject {
+                        put("hour", hour)
+                        put("minute", minute)
+                        put("label", rawLabel.ifBlank { "ATHENS Alarm" })
+                    }
+                )
+            }
+        }
+
+        return calls.distinctBy { it.toolName }
+    }
+
+    fun formatButlerResponse(events: List<ToolExecutionEvent>): String {
+        if (events.isEmpty()) return "ไม่มีข้อมูลที่ตรวจสอบได้ครับนายท่าน"
+        val bullets = events.mapNotNull { formatSingleEventBullet(it) }
+        if (bullets.size == 1) {
+            return "ผมตรวจสอบเรียบร้อยแล้วครับนายท่าน ${bullets.first()}"
+        }
+        return buildString {
+            append("ผมตรวจสอบข้อมูลให้เรียบร้อยแล้วครับนายท่าน:\n")
+            bullets.forEachIndexed { idx, line ->
+                if (idx > 0) append('\n')
+                append("• ")
+                append(line)
+            }
+        }
+    }
+
+    private fun formatSingleEventBullet(event: ToolExecutionEvent): String? {
+        val obj = runCatching { json.parseToJsonElement(event.resultJson).jsonObject }.getOrNull()
+        return when (event.toolName) {
+            "get_current_datetime" -> {
+                val readable = obj?.get("readable")?.jsonPrimitive?.contentOrNull.orEmpty()
+                val tz = obj?.get("timezone")?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (readable.isNotBlank()) "เวลาปัจจุบันคือ $readable ($tz) ครับ"
+                else "อ่านเวลาปัจจุบันไม่สำเร็จครับ"
+            }
+            "get_device_telemetry" -> {
+                val model = obj?.get("deviceModel")?.jsonPrimitive?.contentOrNull ?: "Android"
+                val battery = obj?.get("batteryPercent")?.jsonPrimitive?.contentOrNull ?: "-"
+                val charging = obj?.get("isCharging")?.jsonPrimitive?.booleanOrNull == true
+                val temp = obj?.get("batteryTempCelsius")?.jsonPrimitive?.contentOrNull ?: "-"
+                val availRam = obj?.get("availableRamMb")?.jsonPrimitive?.contentOrNull ?: "-"
+                val totalRam = obj?.get("totalRamMb")?.jsonPrimitive?.contentOrNull ?: "-"
+                val ramPct = obj?.get("ramUsagePercent")?.jsonPrimitive?.contentOrNull ?: "-"
+                val freeStorage = obj?.get("freeStorageGb")?.jsonPrimitive?.contentOrNull ?: "-"
+                val net = obj?.get("networkStatus")?.jsonPrimitive?.contentOrNull ?: "UNKNOWN"
+                val chargeLabel = if (charging) "กำลังชาร์จ" else "ไม่ได้ชาร์จ"
+                "สถานะเครื่อง ($model): แบตเตอรี่ $battery% ($chargeLabel, อุณหภูมิ $temp°C), RAM ว่าง $availRam/$totalRam MB (ใช้ไป $ramPct%), พื้นที่ว่าง $freeStorage GB, เครือข่าย $net ครับ"
+            }
+            "read_screen_ui" -> {
+                val available = obj?.get("available")?.jsonPrimitive?.booleanOrNull
+                if (available == false || !event.success) {
+                    val msg = obj?.get("message")?.jsonPrimitive?.contentOrNull
+                        ?: obj?.get("error")?.jsonPrimitive?.contentOrNull
+                        ?: "ยังไม่ได้เปิด ATHENS Accessibility Service"
+                    "อ่านหน้าจอไม่ได้: $msg ครับ"
+                } else {
+                    val pkg = obj?.get("activePackage")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val preview = event.resultJson.take(260)
+                    if (pkg.isNotBlank()) "อ่านหน้าจอแอป $pkg เรียบร้อย: $preview ครับ"
+                    else "อ่านหน้าจอเรียบร้อย: $preview ครับ"
+                }
+            }
+            "run_protocol" -> {
+                val ok = obj?.get("success")?.jsonPrimitive?.booleanOrNull == true && event.success
+                if (ok) {
+                    val proto = obj["protocol"]?.jsonPrimitive?.contentOrNull ?: "Protocol"
+                    val steps = obj["steps"]?.jsonPrimitive?.contentOrNull ?: "-"
+                    val summary = obj["spokenSummary"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    "รันโปรโตคอล $proto ($steps ขั้นตอน) เรียบร้อย${if (summary.isNotBlank()) ": $summary" else ""} ครับ"
+                } else {
+                    val err = obj?.get("error")?.jsonPrimitive?.contentOrNull ?: "ไม่สามารถรันโปรโตคอลในโหมดออฟไลน์ได้"
+                    "รันโปรโตคอลไม่สำเร็จ: $err ครับ"
+                }
+            }
+            "open_app" -> {
+                if (event.success) {
+                    val pkg = obj?.get("packageName")?.jsonPrimitive?.contentOrNull
+                        ?: obj?.get("launched")?.jsonPrimitive?.contentOrNull
+                        ?: "แอปที่ร้องขอ"
+                    "เปิด $pkg เรียบร้อยครับ"
+                } else {
+                    val msg = obj?.get("message")?.jsonPrimitive?.contentOrNull
+                        ?: obj?.get("error")?.jsonPrimitive?.contentOrNull
+                        ?: "ต้องเปิด ATHENS Accessibility Service ก่อน"
+                    "เปิดแอปไม่สำเร็จ: $msg ครับ"
+                }
+            }
+            "set_alarm" -> {
+                if (event.success) {
+                    val hour = obj?.get("hour")?.jsonPrimitive?.contentOrNull ?: "--"
+                    val min = obj?.get("minute")?.jsonPrimitive?.contentOrNull?.padStart(2, '0') ?: "00"
+                    "เปิดหน้าตั้งปลุกเวลา $hour:$min น. เรียบร้อยครับ"
+                } else {
+                    val err = obj?.get("error")?.jsonPrimitive?.contentOrNull ?: "ไม่สามารถตั้งปลุกได้"
+                    "ตั้งปลุกไม่สำเร็จ: $err ครับ"
+                }
+            }
+            else -> if (event.success) "${event.toolName} ทำงานเรียบร้อยครับ" else "${event.toolName} ล้มเหลวครับ"
+        }
+    }
+
+    private fun cleanTargetSegment(raw: String): String {
+        val beforeConjunction = clauseSplitRegex.split(raw.trim(), limit = 2).firstOrNull().orEmpty()
+        return politeSuffixRegex.replace(beforeConjunction.trim(), "").trim()
     }
 }
 
@@ -515,23 +840,57 @@ internal object LocalToolCallParser {
 
 internal data class LocalStopFilterResult(
     val visibleText: String,
-    val shouldStop: Boolean
+    val shouldStop: Boolean,
+    val loopBroken: Boolean = false,
+    val rollbackEmittedChars: Int = 0
 )
 
 internal class LocalStopSequenceFilter(
-    private val stopSequences: List<String>
+    private val stopSequences: List<String>,
+    private val enableLoopBreaker: Boolean = true
 ) {
     private val pending = StringBuilder()
+    private val historyTail = StringBuilder()
     private var stopped = false
 
     fun append(chunk: String): LocalStopFilterResult {
         if (stopped || chunk.isEmpty()) return LocalStopFilterResult("", stopped)
         pending.append(chunk)
+
         val matchedStop = stopSequences
             .mapNotNull { sequence ->
                 pending.indexOf(sequence).takeIf { it >= 0 }?.let { index -> index to sequence }
             }
             .minByOrNull { it.first }
+
+        val combinedWindow = historyTail.toString() + pending.toString()
+        val loopIndexInWindow = if (enableLoopBreaker) findLoopStartIndex(combinedWindow) else null
+        val tailLen = historyTail.length
+        val loopIndexInPending = loopIndexInWindow?.let { it - tailLen }
+
+        if (loopIndexInWindow != null && (matchedStop == null || (loopIndexInPending != null && loopIndexInPending < matchedStop.first))) {
+            pending.clear()
+            stopped = true
+            return if (loopIndexInPending != null && loopIndexInPending >= 0) {
+                val safePrefix = combinedWindow.substring(tailLen, tailLen + loopIndexInPending)
+                    .trimEnd { it.isHighSurrogate() || isThaiCombiningMark(it) }
+                LocalStopFilterResult(
+                    visibleText = safePrefix,
+                    shouldStop = true,
+                    loopBroken = true,
+                    rollbackEmittedChars = 0
+                )
+            } else {
+                val rollback = (tailLen - loopIndexInWindow).coerceAtLeast(0)
+                LocalStopFilterResult(
+                    visibleText = "",
+                    shouldStop = true,
+                    loopBroken = true,
+                    rollbackEmittedChars = rollback
+                )
+            }
+        }
+
         if (matchedStop != null) {
             val (matchIndex, stopSequence) = matchedStop
             val visible = pending.substring(0, matchIndex).let {
@@ -539,21 +898,91 @@ internal class LocalStopSequenceFilter(
             }
             pending.clear()
             stopped = true
-            return LocalStopFilterResult(visible, true)
+            recordEmitted(visible)
+            return LocalStopFilterResult(visible, shouldStop = true)
         }
-        val maxRetained = minOf(pending.length, (stopSequences.maxOfOrNull { it.length } ?: 1) - 1)
+
+        val maxRetained = if (stopSequences.isEmpty()) {
+            0
+        } else {
+            minOf(pending.length, (stopSequences.maxOfOrNull { it.length } ?: 1) - 1)
+        }
         val retainedSuffixLength = (maxRetained downTo 1).firstOrNull { length ->
             val suffix = pending.substring(pending.length - length)
             stopSequences.any { it.startsWith(suffix) }
         } ?: 0
-        val emitLength = pending.length - retainedSuffixLength
+        var emitLength = pending.length - retainedSuffixLength
+
+        // When no stop-sequence prefix is holding the tail, keep split UTF-16 surrogates
+        // and trailing Thai consonant+combining-mark clusters intact across chunks.
+        if (retainedSuffixLength == 0 && emitLength > 0) {
+            emitLength = adjustBoundaryForUtf8AndThaiCluster(pending, emitLength)
+        }
+
         val visible = pending.substring(0, emitLength)
-        if (emitLength > 0) pending.delete(0, emitLength)
-        return LocalStopFilterResult(visible, false)
+        if (emitLength > 0) {
+            pending.delete(0, emitLength)
+            recordEmitted(visible)
+        }
+        return LocalStopFilterResult(visible, shouldStop = false)
     }
 
     fun finish(): String {
         if (stopped) return ""
-        return pending.toString().also { pending.clear() }
+        return pending.toString().also {
+            recordEmitted(it)
+            pending.clear()
+        }
+    }
+
+    private fun recordEmitted(text: String) {
+        if (text.isEmpty()) return
+        historyTail.append(text)
+        if (historyTail.length > MAX_HISTORY_TAIL_CHARS) {
+            historyTail.delete(0, historyTail.length - MAX_HISTORY_TAIL_CHARS)
+        }
+    }
+
+    companion object {
+        private const val MAX_HISTORY_TAIL_CHARS = 80
+        private val THAI_DIACRITIC_STACK_REGEX = Regex("""[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]{3,}""")
+        private val THAI_CONSONANT_MARK_LOOP_REGEX = Regex("""([\u0E01-\u0E2E])[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]+(?:\1[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]+){3,}""")
+        private val SHORT_REPETITION_REGEX = Regex("""([^\d\-_=*.\r\n]{1,4})\1{5,}""")
+
+        internal fun findLoopStartIndex(text: CharSequence): Int? {
+            if (text.isEmpty()) return null
+            val candidates = mutableListOf<Int>()
+            THAI_DIACRITIC_STACK_REGEX.find(text)?.let { candidates += it.range.first }
+            THAI_CONSONANT_MARK_LOOP_REGEX.find(text)?.let { candidates += it.range.first }
+            SHORT_REPETITION_REGEX.findAll(text).firstOrNull { !it.value.isBlank() }?.let {
+                candidates += it.range.first
+            }
+            return candidates.minOrNull()
+        }
+
+        private fun isThaiCombiningMark(c: Char): Boolean {
+            val code = c.code
+            return code == 0x0E31 || code in 0x0E34..0x0E3A || code in 0x0E47..0x0E4E
+        }
+
+        private fun isThaiBaseConsonant(c: Char): Boolean = c.code in 0x0E01..0x0E2E
+
+        private fun adjustBoundaryForUtf8AndThaiCluster(buffer: CharSequence, initialEmitLength: Int): Int {
+            var pos = initialEmitLength
+            if (pos <= 0) return 0
+            if (buffer[pos - 1].isHighSurrogate()) {
+                return pos - 1
+            }
+            if (isThaiCombiningMark(buffer[pos - 1]) || isThaiBaseConsonant(buffer[pos - 1])) {
+                var walk = pos - 1
+                while (walk > 0 && isThaiCombiningMark(buffer[walk])) {
+                    walk--
+                }
+                if (isThaiBaseConsonant(buffer[walk])) {
+                    pos = walk
+                }
+            }
+            return pos
+        }
     }
 }

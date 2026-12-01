@@ -142,4 +142,123 @@ class LocalOfflineToolCallingTest {
         assertEquals("คำนวณแล้วได้ 96.0 ครับนายท่าน", completed.fullText)
         assertEquals(1, completed.toolsUsed.size)
     }
+
+    @Test
+    fun offlineFastPathExecutesTimeAndTelemetryAndSkipsLlmAndPromptSchemaBloat() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val telemetry = DeviceTelemetryCollector(context)
+        val registry = SovereignToolRegistry(
+            telemetryCollector = telemetry,
+            auditLogDao = db.auditLogDao(),
+            localModelDao = db.localModelDao(),
+            preferences = SovereignPreferences(context),
+            context = context
+        )
+        val engine = LocalInferenceEngine(ResourceGuard(telemetry), registry)
+
+        val fastPathEvents = engine.streamPrompt(
+            prompt = "เช็กเวลา/สถานะเครื่อง",
+            witLevel = BritishWitLevel.REFINED,
+            automaticToolCalling = true
+        ).toList()
+
+        val invoked = fastPathEvents.filterIsInstance<LocalStreamEvent.ToolInvoked>().map { it.event.toolName }
+        assertEquals(listOf("get_current_datetime", "get_device_telemetry"), invoked)
+
+        val completed = fastPathEvents.filterIsInstance<LocalStreamEvent.Completed>().single()
+        assertTrue(completed.fullText.contains("ผม"))
+        assertTrue(completed.fullText.contains("นายท่าน"))
+        assertTrue(completed.fullText.endsWith("ครับ"))
+        assertEquals(2, completed.toolsUsed.size)
+
+        val logs = db.auditLogDao().observeAuditLogs().first()
+        assertTrue(logs.any { it.category == "TOOL" && it.actionName == "get_current_datetime" && it.success })
+        assertTrue(logs.any { it.category == "TOOL" && it.actionName == "get_device_telemetry" && it.success })
+
+        // Normal chat path must keep Local system prompt lean without full JSON tool schema
+        val capturedPrompts = mutableListOf<String>()
+        engine.streamPromptWithRunner(
+            prompt = "สวัสดีตอนเช้า",
+            witLevel = BritishWitLevel.REFINED,
+            automaticToolCalling = true,
+            memoryContext = "ข้อมูลทดสอบ",
+            createRunner = {
+                object : LocalSessionRunner {
+                    override suspend fun streamResponse(
+                        chatMlPrompt: String,
+                        stopSequences: List<String>,
+                        onDelta: (String) -> Unit
+                    ) {
+                        capturedPrompts += chatMlPrompt
+                        onDelta("อรุณสวัสดิ์ครับนายท่าน")
+                    }
+
+                    override fun close() = Unit
+                }
+            }
+        ).toList()
+
+        assertEquals(1, capturedPrompts.size)
+        assertFalse(capturedPrompts.single().contains("OFFLINE_TOOL_NAMES"))
+        assertFalse(capturedPrompts.single().contains("evaluate_math_or_unit"))
+    }
+
+    @Test
+    fun loopBreakerCancelsCorruptedStreamAndRetriesOnceWithMinimalPrompt() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val telemetry = DeviceTelemetryCollector(context)
+        val registry = SovereignToolRegistry(
+            telemetryCollector = telemetry,
+            auditLogDao = db.auditLogDao(),
+            localModelDao = db.localModelDao(),
+            preferences = SovereignPreferences(context),
+            context = context
+        )
+        val engine = LocalInferenceEngine(ResourceGuard(telemetry), registry)
+
+        val seenPrompts = mutableListOf<String>()
+        var cancelCalledCount = 0
+        var round = 0
+        val events = engine.streamPromptWithRunner(
+            prompt = "วันนี้เป็นอย่างไรบ้าง",
+            witLevel = BritishWitLevel.REFINED,
+            automaticToolCalling = true,
+            memoryContext = "บริบทความจำทดสอบที่ควรถูกตัดตอน Retry",
+            history = listOf(LocalChatTurn("user", "ข้อความประวัติเก่าที่ควรถูกตัดตอน Retry")),
+            createRunner = {
+                val r = round++
+                object : LocalSessionRunner {
+                    override fun cancelGeneration() {
+                        cancelCalledCount++
+                    }
+
+                    override suspend fun streamResponse(
+                        chatMlPrompt: String,
+                        stopSequences: List<String>,
+                        onDelta: (String) -> Unit
+                    ) {
+                        seenPrompts += chatMlPrompt
+                        if (r == 0) {
+                            onDelta("นั้น้น้น้น่น้น้")
+                        } else {
+                            onDelta("พร้อมรับใช้นายท่านแล้วครับ")
+                        }
+                    }
+
+                    override fun close() = Unit
+                }
+            }
+        ).toList()
+
+        assertEquals(2, seenPrompts.size)
+        assertEquals(1, cancelCalledCount)
+        assertTrue(seenPrompts[0].contains("ข้อความประวัติเก่าที่ควรถูกตัดตอน Retry"))
+        assertFalse(seenPrompts[1].contains("ข้อความประวัติเก่าที่ควรถูกตัดตอน Retry"))
+        assertFalse(seenPrompts[1].contains("บริบทความจำทดสอบที่ควรถูกตัดตอน Retry"))
+
+        val streamedText = events.filterIsInstance<LocalStreamEvent.TextDelta>().joinToString("") { it.chunk }
+        assertFalse(streamedText.contains("น้"))
+        val completed = events.filterIsInstance<LocalStreamEvent.Completed>().single()
+        assertEquals("พร้อมรับใช้นายท่านแล้วครับ", completed.fullText)
+    }
 }

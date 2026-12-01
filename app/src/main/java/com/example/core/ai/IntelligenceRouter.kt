@@ -179,19 +179,29 @@ class IntelligenceRouter(
                     }
                 }
                 ResolvedEngine.LOCAL_LITERT -> {
-                    // LOCAL receives bounded text history and constructs ChatML in Kotlin.
+                    // LOCAL receives bounded text history (max 2 turns x 250 chars) and constructs ChatML in Kotlin.
                     // No Conversation/Jinja rendering occurs at the LiteRT-LM boundary.
                     val localMemoryContext = runCatching {
                         totalRecallMemoryManager?.buildCrossContextBlock(
                             userPrompt = prompt,
                             activeVisualSummary = sensoryCortexManager?.snapshot?.value?.lastVisualSummary.orEmpty(),
-                            maxChars = 420
+                            maxChars = 300
                         ).orEmpty()
                     }.getOrDefault("")
                     val localPlainTextPrompt = runCatching { prompt.trim() }.getOrDefault("")
-                    val localHistory = history.map { message ->
-                        LocalChatTurn(role = message.role, content = message.content)
-                    }
+                    val localHistory = history
+                        .filter { message ->
+                            message.role.equals("user", ignoreCase = true) ||
+                                message.role.equals("model", ignoreCase = true) ||
+                                message.role.equals("assistant", ignoreCase = true)
+                        }
+                        .takeLast(LocalInferenceEngine.MAX_LOCAL_HISTORY_TURNS)
+                        .map { message ->
+                            LocalChatTurn(
+                                role = message.role,
+                                content = message.content.trim().take(LocalInferenceEngine.MAX_LOCAL_HISTORY_CHARS)
+                            )
+                        }
 
                     localInferenceEngine.streamPrompt(
                         prompt = localPlainTextPrompt,
