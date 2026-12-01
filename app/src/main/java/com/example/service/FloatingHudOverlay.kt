@@ -451,7 +451,8 @@ private fun FloatingHudRoot(
         GeminiLiveConnectionStatus.Speaking -> SovereignAmber
         GeminiLiveConnectionStatus.Interrupted -> Color(0xFFFF9B54)
         GeminiLiveConnectionStatus.Error -> CrimsonAlert
-        GeminiLiveConnectionStatus.Disconnected -> when (state.phase) {
+        GeminiLiveConnectionStatus.Disconnected,
+        GeminiLiveConnectionStatus.Idle -> when (state.phase) {
             VoicePhase.LISTENING -> EmeraldNominal
             VoicePhase.THINKING, VoicePhase.RETRYING_CLOUD -> SovereignAmber
             VoicePhase.SPEAKING -> ElectricAzure
@@ -604,7 +605,8 @@ private fun ExpandedHudPanel(
         GeminiLiveConnectionStatus.Speaking -> SovereignAmber
         GeminiLiveConnectionStatus.Interrupted -> Color(0xFFFF9B54)
         GeminiLiveConnectionStatus.Error -> CrimsonAlert
-        GeminiLiveConnectionStatus.Disconnected -> accent
+        GeminiLiveConnectionStatus.Disconnected,
+        GeminiLiveConnectionStatus.Idle -> accent
     }
     val livePulseTransition = rememberInfiniteTransition(label = "hud_live_glow")
     val livePulse by livePulseTransition.animateFloat(
@@ -616,7 +618,8 @@ private fun ExpandedHudPanel(
         ),
         label = "hud_live_pulse"
     )
-    val liveActive = liveSessionState.status != GeminiLiveConnectionStatus.Disconnected
+    val liveActive = liveSessionState.status != GeminiLiveConnectionStatus.Disconnected &&
+        liveSessionState.status != GeminiLiveConnectionStatus.Idle
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = ObsidianVoid.copy(alpha = 0.92f),
@@ -758,7 +761,8 @@ private fun ExpandedHudPanel(
                         GeminiLiveConnectionStatus.Speaking -> "Live Mode • Speaking"
                         GeminiLiveConnectionStatus.Interrupted -> "Live Mode • Interrupted"
                         GeminiLiveConnectionStatus.Error -> "Live Mode • Error"
-                        GeminiLiveConnectionStatus.Disconnected -> "Start Live Mode"
+                        GeminiLiveConnectionStatus.Disconnected,
+                        GeminiLiveConnectionStatus.Idle -> "Start Live Mode"
                     },
                     color = liveAccent,
                     style = MaterialTheme.typography.labelLarge
