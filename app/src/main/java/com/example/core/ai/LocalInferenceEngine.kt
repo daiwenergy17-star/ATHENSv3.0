@@ -177,7 +177,6 @@ class LocalInferenceEngine(
         }
 
         val job = launch(Dispatchers.IO) {
-            var activeSession: Session? = null
             try {
                 val systemInstruction = runCatching {
                     AthensPersona.buildLocalSystemInstruction(memoryContext)
@@ -185,7 +184,7 @@ class LocalInferenceEngine(
                     "You are ATHENS, a helpful local Android assistant. Respond clearly and concisely."
                 }
                 val chatMlPrompt = buildChatMlPrompt(systemInstruction, history, prompt)
-                activeSession = activeEngine.createSession(
+                val session = activeEngine.createSession(
                     SessionConfig(
                         samplerConfig = SamplerConfig(
                             topK = LOCAL_TOP_K,
@@ -196,16 +195,14 @@ class LocalInferenceEngine(
                 )
 
                 val fullBuilder = StringBuilder()
-                activeSession.use { session ->
-                    session.collectChatMlStream(chatMlPrompt) { visibleText ->
+                session.use {
+                    it.collectChatMlStream(chatMlPrompt) { visibleText ->
                         if (visibleText.isNotEmpty()) {
                             fullBuilder.append(visibleText)
                             trySend(LocalStreamEvent.TextDelta(visibleText))
                         }
                     }
                 }
-                activeSession = null
-
                 val finalText = fullBuilder.toString().ifBlank {
                     "ดำเนินการด้วย Local LiteRT-LM เรียบร้อยแล้วครับนายท่าน"
                 }
