@@ -5,6 +5,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.example.core.telemetry.DeviceTelemetrySnapshot
 import com.example.core.voice.VoiceCortexState
+import com.example.core.voice.GeminiLiveSessionState
 import com.example.core.voice.VoicePhase
 import com.example.data.local.ProtocolEntity
 import com.example.data.local.SovereignSettings
@@ -16,10 +17,13 @@ fun DashboardScreen(
     telemetry: DeviceTelemetrySnapshot,
     settings: SovereignSettings,
     voiceState: VoiceCortexState,
+    liveSessionState: GeminiLiveSessionState = GeminiLiveSessionState(),
+    liveMicAmplitude: Float = 0f,
     latencyMs: Long,
     onOrbClick: () -> Unit,
     onToggleAmbientService: () -> Unit,
     onToggleFloatingHud: () -> Unit,
+    onToggleLiveSession: () -> Unit = {},
     quickProtocols: List<ProtocolEntity> = emptyList(),
     activeProtocolId: String? = null,
     protocolFeedback: String? = null,
@@ -61,11 +65,14 @@ fun DashboardScreen(
             isError = phase == VoicePhase.ERROR,
             rmsNormalized = voiceState.rmsNormalized,
             isAmbientActive = voiceState.isServiceRunning,
-            isHudVisible = voiceState.isHudVisible
+            isHudVisible = voiceState.isHudVisible,
+            liveSessionState = liveSessionState,
+            liveMicAmplitude = liveMicAmplitude
         ),
         onOrbClick = onOrbClick,
         onToggleAmbient = onToggleAmbientService,
         onToggleHud = onToggleFloatingHud,
+        onToggleLiveSession = onToggleLiveSession,
         quickProtocols = quickProtocols,
         activeProtocolId = activeProtocolId,
         protocolFeedback = protocolFeedback,
