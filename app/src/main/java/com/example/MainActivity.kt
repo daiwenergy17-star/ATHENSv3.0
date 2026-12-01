@@ -145,6 +145,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     val activeProtocolId by viewModel.activeProtocolId.collectAsStateWithLifecycle()
     val protocolFeedback by viewModel.protocolFeedback.collectAsStateWithLifecycle()
     val autonomousState by viewModel.autonomousState.collectAsStateWithLifecycle()
+    val omniState by viewModel.omniState.collectAsStateWithLifecycle()
     val accessibilityState by AthensAccessibilityService.state.collectAsStateWithLifecycle()
 
     var permissionSnapshot by remember { mutableStateOf(PermissionHelper.capture(context)) }
@@ -507,7 +508,15 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             onRunAutonomousGoal = viewModel::runAutonomousGoal,
                             onEnqueueAutonomousGoal = viewModel::enqueueAutonomousGoal,
                             onCancelAutonomousWork = viewModel::cancelAutonomousWork,
-                            onRunSandboxScript = viewModel::runSandboxScript
+                            onRunSandboxScript = viewModel::runSandboxScript,
+                            omniState = omniState,
+                            onFetchGlobalWeather = viewModel::fetchGlobalWeather,
+                            onFetchSatelliteLayer = viewModel::fetchSatelliteLayer,
+                            onAddRemoteCamera = viewModel::addRemoteCamera,
+                            onRemoveRemoteCamera = viewModel::removeRemoteCamera,
+                            onCaptureRemoteCamera = viewModel::captureRemoteCamera,
+                            onScanLocalNetwork = viewModel::scanLocalNetwork,
+                            onExecuteSystemShell = viewModel::executeSystemShell
                         )
                     }
                     composable<AuditRoute> {

@@ -14,6 +14,7 @@ import com.example.core.ai.RouterStreamEvent
 import com.example.core.autonomous.AutonomousEngineState
 import com.example.core.autonomous.SandboxExecutionRequest
 import com.example.core.autonomous.SandboxLanguage
+import com.example.core.omni.OmniSuiteState
 import com.example.core.protocol.ProtocolActionType
 import com.example.core.protocol.ProtocolExecutionReport
 import com.example.core.protocol.ProtocolJsonCodec
@@ -116,6 +117,7 @@ class AthensViewModel(
     val activeProtocolId: StateFlow<String?> = repository.activeProtocolId
     val lastProtocolReport: StateFlow<ProtocolExecutionReport?> = repository.lastProtocolReport
     val autonomousState: StateFlow<AutonomousEngineState> = repository.autonomousState
+    val omniState: StateFlow<OmniSuiteState> = repository.omniState
 
     val sensorySnapshot: StateFlow<SensoryCortexSnapshot> = repository.sensorySnapshot
 
@@ -576,6 +578,96 @@ class AthensViewModel(
                 AmmsFeedback("Sandbox (${language.displayLabel}) สำเร็จ (${res.durationMs}ms): ${res.output.take(140)}", false)
             } else {
                 AmmsFeedback("Sandbox (${language.displayLabel}) ${if (res.timedOut) "TIMEOUT" else "ล้มเหลว"}: ${res.errorMessage}", true)
+            }
+        }
+    }
+
+    fun fetchGlobalWeather(location: String) {
+        val clean = location.trim().ifBlank { "Bangkok" }
+        viewModelScope.launch {
+            val r = repository.fetchGlobalWeather(clean)
+            _ammsFeedback.value = if (r.success) {
+                AmmsFeedback(
+                    "${r.locationName}: ${r.temperatureC}°C (${r.conditionLabel}), ลม ${r.windSpeedKmh} km/h, เมฆ ${r.cloudCoverPercent}%",
+                    false
+                )
+            } else {
+                AmmsFeedback("ดึงสภาพอากาศล้มเหลว: ${r.errorMessage}", true)
+            }
+        }
+    }
+
+    fun fetchSatelliteLayer(location: String, attachToVision: Boolean = true) {
+        val clean = location.trim().ifBlank { "Bangkok" }
+        viewModelScope.launch {
+            val r = repository.fetchSatelliteLayer(clean, "radar_cloud", attachToVision)
+            _ammsFeedback.value = if (r.success) {
+                val visionTag = if (r.attachedToVision) " • แนบเข้า Vision แล้ว" else ""
+                AmmsFeedback(
+                    "Satellite (${r.locationName}): เมฆรวม ${r.cloudTotalPercent}% (L${r.cloudLowPercent}/M${r.cloudMidPercent}/H${r.cloudHighPercent})$visionTag",
+                    false
+                )
+            } else {
+                AmmsFeedback("ดึงข้อมูลดาวเทียมล้มเหลว: ${r.errorMessage}", true)
+            }
+        }
+    }
+
+    fun addRemoteCamera(name: String, url: String, locationTag: String = "") {
+        viewModelScope.launch {
+            repository.addRemoteCamera(name, url, locationTag).fold(
+                onSuccess = { cam ->
+                    _ammsFeedback.value = AmmsFeedback("เพิ่มกล้อง '${cam.name}' (${cam.kind.displayLabel}) แล้วครับนายท่าน", false)
+                },
+                onFailure = { err ->
+                    _ammsFeedback.value = AmmsFeedback(err.localizedMessage ?: "เพิ่มกล้องไม่สำเร็จ", true)
+                }
+            )
+        }
+    }
+
+    fun removeRemoteCamera(idOrName: String) {
+        viewModelScope.launch {
+            if (repository.removeRemoteCamera(idOrName)) {
+                _ammsFeedback.value = AmmsFeedback("ลบโหนดกล้องเรียบร้อยแล้วครับ", false)
+            }
+        }
+    }
+
+    fun captureRemoteCamera(cameraIdOrUrl: String, attachToVision: Boolean = true) {
+        val target = cameraIdOrUrl.trim()
+        if (target.isEmpty()) return
+        viewModelScope.launch {
+            val res = repository.captureRemoteCamera(target, attachToVision)
+            _ammsFeedback.value = if (res.success) {
+                val visMsg = if (res.attachedToVision) " • ส่งเฟรมเข้า Vision เรียบร้อย" else ""
+                AmmsFeedback("ตาเทพจับภาพ ${res.cameraName} (${res.widthPx}x${res.heightPx})$visMsg", false)
+            } else {
+                AmmsFeedback("จับภาพกล้องไม่สำเร็จ: ${res.errorMessage}", true)
+            }
+        }
+    }
+
+    fun scanLocalNetwork(target: String = "") {
+        viewModelScope.launch {
+            val report = repository.scanLocalNetwork(target)
+            _ammsFeedback.value = if (report.success) {
+                AmmsFeedback("สแกน ${report.hostsScannedCount} โฮสต์ พบ ${report.hosts.size} อุปกรณ์ที่ตอบสนองครับนายท่าน", false)
+            } else {
+                AmmsFeedback("สแกน LAN ล้มเหลว: ${report.errorMessage}", true)
+            }
+        }
+    }
+
+    fun executeSystemShell(command: String, mode: String = "AUTO") {
+        val clean = command.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val res = repository.executeSystemShell(clean, mode)
+            _ammsFeedback.value = if (res.success) {
+                AmmsFeedback("Shell (${res.modeUsed.displayLabel}) OK: ${res.stdout.take(120).ifBlank { "exit=${res.exitCode}" }}", false)
+            } else {
+                AmmsFeedback("Shell ล้มเหลว: ${res.errorMessage}", true)
             }
         }
     }

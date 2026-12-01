@@ -39,6 +39,7 @@ data class UiTreeNode(
     val text: String = "",
     val contentDescription: String = "",
     val className: String = "",
+    val bounds: String = "",
     val clickable: Boolean = false,
     val editable: Boolean = false,
     val children: List<UiTreeNode> = emptyList()
@@ -76,10 +77,14 @@ class CrossAppAutomationController(
                             finally { releaseNode(child) }
                         }
                     } else if (node.childCount > 0) budget.markTruncated()
+                    val rect = android.graphics.Rect()
+                    runCatching { node.getBoundsInScreen(rect) }
+                    val boundsStr = "${rect.left},${rect.top},${rect.right},${rect.bottom}"
                     return UiTreeNode(
                         text = node.text?.toString()?.take(160).orEmpty(),
                         contentDescription = node.contentDescription?.toString()?.take(160).orEmpty(),
                         className = node.className?.toString()?.take(100).orEmpty(),
+                        bounds = boundsStr,
                         clickable = node.isClickable,
                         editable = node.isEditable,
                         children = children
@@ -161,6 +166,26 @@ class CrossAppAutomationController(
             }
         }
     }
+
+    suspend fun tapCoordinates(x: Float, y: Float, durationMs: Long = 80L): Result<String> =
+        audited("tap_screen_coordinates", "x=$x,y=$y,durationMs=$durationMs") {
+            val service = AthensAccessibilityService.current() ?: return@audited unavailableMessage()
+            val ok = service.dispatchTap(x, y, durationMs)
+            """{"success":$ok,"action":"tap_screen_coordinates","x":$x,"y":$y}"""
+        }
+
+    suspend fun swipeGesture(
+        startX: Float,
+        startY: Float,
+        endX: Float,
+        endY: Float,
+        durationMs: Long = 320L
+    ): Result<String> =
+        audited("swipe_screen_gesture", "start=($startX,$startY),end=($endX,$endY),durationMs=$durationMs") {
+            val service = AthensAccessibilityService.current() ?: return@audited unavailableMessage()
+            val ok = service.dispatchSwipe(startX, startY, endX, endY, durationMs)
+            """{"success":$ok,"action":"swipe_screen_gesture","startX":$startX,"startY":$startY,"endX":$endX,"endY":$endY}"""
+        }
 
     private fun openApp(packageOrLabel: String): String {
         require(packageOrLabel.isNotBlank()) { "App package/name is required" }

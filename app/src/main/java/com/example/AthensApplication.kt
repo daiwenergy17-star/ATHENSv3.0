@@ -158,6 +158,36 @@ class AthensServiceContainer(application: Application) {
         )
     }
 
+    val networkDiscoveryEngine: com.example.core.omni.NetworkDiscoveryEngine by lazy {
+        com.example.core.omni.NetworkDiscoveryEngine(
+            context = application,
+            auditLogDao = database.auditLogDao()
+        )
+    }
+
+    val globalWeatherClient: com.example.core.omni.GlobalWeatherClient by lazy {
+        com.example.core.omni.GlobalWeatherClient(
+            auditLogDao = database.auditLogDao(),
+            sensoryCortexManager = sensoryCortexManager
+        )
+    }
+
+    val omniStreamHarvester: com.example.core.omni.OmniStreamHarvester by lazy {
+        com.example.core.omni.OmniStreamHarvester(
+            preferences = preferences,
+            auditLogDao = database.auditLogDao(),
+            sensoryCortexManager = sensoryCortexManager
+        )
+    }
+
+    val systemShellBridge: com.example.core.omni.SystemShellBridge by lazy {
+        com.example.core.omni.SystemShellBridge(
+            preferences = preferences,
+            auditLogDao = database.auditLogDao(),
+            termuxSshBridge = termuxSshBridge
+        )
+    }
+
     val toolRegistry: SovereignToolRegistry by lazy {
         SovereignToolRegistry(
             telemetryCollector = telemetryCollector,
@@ -176,7 +206,11 @@ class AthensServiceContainer(application: Application) {
             mqttIoTBridge = mqttIoTBridge,
             dynamicScriptSandbox = dynamicScriptSandbox,
             autonomousTaskPlanner = autonomousTaskPlanner,
-            autonomousWorkScheduler = autonomousWorkScheduler
+            autonomousWorkScheduler = autonomousWorkScheduler,
+            globalWeatherClient = globalWeatherClient,
+            omniStreamHarvester = omniStreamHarvester,
+            networkDiscoveryEngine = networkDiscoveryEngine,
+            systemShellBridge = systemShellBridge
         )
     }
 
@@ -232,7 +266,11 @@ class AthensServiceContainer(application: Application) {
             termuxSshBridge = termuxSshBridge,
             dynamicScriptSandbox = dynamicScriptSandbox,
             autonomousTaskPlanner = autonomousTaskPlanner,
-            autonomousWorkScheduler = autonomousWorkScheduler
+            autonomousWorkScheduler = autonomousWorkScheduler,
+            globalWeatherClient = globalWeatherClient,
+            omniStreamHarvester = omniStreamHarvester,
+            networkDiscoveryEngine = networkDiscoveryEngine,
+            systemShellBridge = systemShellBridge
         )
     }
 

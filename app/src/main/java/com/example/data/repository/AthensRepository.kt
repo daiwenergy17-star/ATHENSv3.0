@@ -23,6 +23,18 @@ import com.example.core.bridge.TermuxSshBridge
 import com.example.core.bridge.WebhookResult
 import com.example.core.memory.MemoryIngestResult
 import com.example.core.memory.TotalRecallMemoryManager
+import com.example.core.omni.GlobalWeatherClient
+import com.example.core.omni.GlobalWeatherReport
+import com.example.core.omni.LanScanReport
+import com.example.core.omni.NetworkDiscoveryEngine
+import com.example.core.omni.OmniStreamHarvester
+import com.example.core.omni.OmniSuiteState
+import com.example.core.omni.RemoteCameraNode
+import com.example.core.omni.SatelliteLayerReport
+import com.example.core.omni.ShellExecutionMode
+import com.example.core.omni.StreamCaptureResult
+import com.example.core.omni.SystemShellBridge
+import com.example.core.omni.SystemShellResult
 import com.example.core.protocol.ProtocolEngine
 import com.example.core.protocol.ProtocolExecutionReport
 import com.example.core.telemetry.DeviceTelemetryCollector
@@ -59,7 +71,11 @@ class AthensRepository(
     private val termuxSshBridge: TermuxSshBridge? = null,
     private val dynamicScriptSandbox: DynamicScriptSandbox? = null,
     private val autonomousTaskPlanner: AutonomousTaskPlanner? = null,
-    private val autonomousWorkScheduler: AutonomousWorkScheduler? = null
+    private val autonomousWorkScheduler: AutonomousWorkScheduler? = null,
+    private val globalWeatherClient: GlobalWeatherClient? = null,
+    private val omniStreamHarvester: OmniStreamHarvester? = null,
+    private val networkDiscoveryEngine: NetworkDiscoveryEngine? = null,
+    private val systemShellBridge: SystemShellBridge? = null
 ) {
     val settingsFlow: Flow<SovereignSettings> = preferences.settingsFlow
     val chatMessagesFlow: Flow<List<ChatMessageEntity>> = database.chatDao().observeMessages()
@@ -81,9 +97,13 @@ class AthensRepository(
     val downloadProgress: StateFlow<ModelDownloadProgress?> = ammsModelManager.downloadProgress
     val importProgress: StateFlow<ModelImportProgress?> = ammsModelManager.importProgress
 
+    private val _omniState = MutableStateFlow(OmniSuiteState())
+    val omniState: StateFlow<OmniSuiteState> = _omniState.asStateFlow()
+
     suspend fun initializeDefaults() {
         ammsModelManager.ensureSeedCatalog(AthensDatabase.defaultCatalogModels)
         database.protocolDao().insertIfAbsent(AthensDatabase.defaultProtocols)
+        refreshOmniCameras()
     }
 
     fun captureTelemetry(): DeviceTelemetrySnapshot = telemetryCollector.capture()
@@ -284,6 +304,141 @@ class AthensRepository(
         )
         autonomousTaskPlanner?.recordSandboxResult(res)
         return res
+    }
+
+    suspend fun refreshOmniCameras() {
+        val cams = omniStreamHarvester?.listCameras().orEmpty()
+        _omniState.value = _omniState.value.copy(cameras = cams)
+    }
+
+    suspend fun fetchGlobalWeather(location: String): GlobalWeatherReport {
+        val client = globalWeatherClient
+            ?: return GlobalWeatherReport(false, location, errorMessage = "GlobalWeatherClient unavailable")
+        _omniState.value = _omniState.value.copy(isBusy = true, activeOperation = "Global Weather: $location")
+        return try {
+            val report = client.getGlobalWeather(location)
+            _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "", lastWeather = report)
+            report
+        } finally {
+            if (_omniState.value.isBusy) {
+                _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "")
+            }
+        }
+    }
+
+    suspend fun fetchSatelliteLayer(
+        location: String,
+        layerType: String = "radar_cloud",
+        attachToVision: Boolean = false
+    ): SatelliteLayerReport {
+        val client = globalWeatherClient
+            ?: return SatelliteLayerReport(false, location, errorMessage = "GlobalWeatherClient unavailable")
+        _omniState.value = _omniState.value.copy(isBusy = true, activeOperation = "Satellite Layer: $location")
+        return try {
+            val report = client.fetchSatelliteLayer(location, layerType, attachToVision)
+            _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "", lastSatellite = report)
+            report
+        } finally {
+            if (_omniState.value.isBusy) {
+                _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "")
+            }
+        }
+    }
+
+    suspend fun addRemoteCamera(
+        name: String,
+        url: String,
+        locationTag: String = "",
+        kind: String = ""
+    ): Result<RemoteCameraNode> {
+        val harvester = omniStreamHarvester
+            ?: return Result.failure(IllegalStateException("OmniStreamHarvester unavailable"))
+        return runCatching {
+            val added = harvester.upsertCamera(name = name, streamUrl = url, kind = kind, locationTag = locationTag)
+            val updated = harvester.listCameras()
+            _omniState.value = _omniState.value.copy(cameras = updated)
+            added
+        }
+    }
+
+    suspend fun removeRemoteCamera(idOrName: String): Boolean {
+        val harvester = omniStreamHarvester ?: return false
+        val removed = harvester.removeCamera(idOrName)
+        _omniState.value = _omniState.value.copy(cameras = harvester.listCameras())
+        return removed
+    }
+
+    suspend fun captureRemoteCamera(
+        cameraIdOrUrl: String,
+        attachToVision: Boolean = true
+    ): StreamCaptureResult {
+        val harvester = omniStreamHarvester
+            ?: return StreamCaptureResult(
+                success = false,
+                cameraId = "none",
+                cameraName = "Omni Stream",
+                streamUrl = cameraIdOrUrl,
+                sourceKind = com.example.core.omni.RemoteCameraKind.HTTP_SNAPSHOT,
+                errorMessage = "OmniStreamHarvester unavailable"
+            )
+        _omniState.value = _omniState.value.copy(isBusy = true, activeOperation = "Capturing Feed: $cameraIdOrUrl")
+        return try {
+            val res = harvester.captureStreamFeed(cameraIdOrUrl, attachToVision)
+            _omniState.value = _omniState.value.copy(
+                isBusy = false,
+                activeOperation = "",
+                cameras = harvester.listCameras(),
+                lastStreamCapture = res
+            )
+            res
+        } finally {
+            if (_omniState.value.isBusy) {
+                _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "")
+            }
+        }
+    }
+
+    suspend fun scanLocalNetwork(
+        target: String = "",
+        ports: List<Int> = NetworkDiscoveryEngine.DEFAULT_SCAN_PORTS
+    ): LanScanReport {
+        val engine = networkDiscoveryEngine
+            ?: return LanScanReport(false, errorMessage = "NetworkDiscoveryEngine unavailable")
+        _omniState.value = _omniState.value.copy(isBusy = true, activeOperation = "Scanning LAN/IoT...")
+        return try {
+            val report = engine.scanLocalNetwork(targetCidrOrHost = target, ports = ports)
+            _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "", lastLanScan = report)
+            report
+        } finally {
+            if (_omniState.value.isBusy) {
+                _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "")
+            }
+        }
+    }
+
+    suspend fun executeSystemShell(
+        command: String,
+        mode: String = "AUTO"
+    ): SystemShellResult {
+        val bridge = systemShellBridge
+            ?: return SystemShellResult(
+                success = false,
+                modeUsed = ShellExecutionMode.fromString(mode),
+                command = command,
+                errorMessage = "SystemShellBridge unavailable"
+            )
+        _omniState.value = _omniState.value.copy(isBusy = true, activeOperation = "Shell: ${command.take(30)}")
+        return try {
+            val settings = preferences.currentSettings()
+            val offlineOnly = settings.routingPolicy == RoutingPolicy.LOCAL_ONLY
+            val res = bridge.executeCommand(command = command, modeRaw = mode, offlineOnly = offlineOnly)
+            _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "", lastShellResult = res)
+            res
+        } finally {
+            if (_omniState.value.isBusy) {
+                _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "")
+            }
+        }
     }
 
     suspend fun clearAuditLogs() = database.auditLogDao().clearLogs()

@@ -51,7 +51,8 @@ data class SovereignSettings(
     val defaultSshPort: Int = 8022,
     val defaultSshUsername: String = "",
     val defaultSshPassword: String = "",
-    val defaultSshPrivateKey: String = ""
+    val defaultSshPrivateKey: String = "",
+    val remoteCamerasJson: String = ""
 ) {
     fun resolveEffectiveApiKey(): String {
         val custom = customGeminiApiKey.trim()
@@ -105,6 +106,7 @@ class SovereignPreferences(private val context: Context) {
         val DEFAULT_SSH_USERNAME = stringPreferencesKey("default_ssh_username")
         val DEFAULT_SSH_PASSWORD = stringPreferencesKey("default_ssh_password")
         val DEFAULT_SSH_PRIVATE_KEY = stringPreferencesKey("default_ssh_private_key")
+        val REMOTE_CAMERAS_JSON = stringPreferencesKey("remote_cameras_json")
     }
 
     val settingsFlow: Flow<SovereignSettings> = context.sovereignDataStore.data.map { prefs ->
@@ -134,7 +136,8 @@ class SovereignPreferences(private val context: Context) {
             defaultSshPort = prefs[Keys.DEFAULT_SSH_PORT] ?: 8022,
             defaultSshUsername = prefs[Keys.DEFAULT_SSH_USERNAME] ?: "",
             defaultSshPassword = prefs[Keys.DEFAULT_SSH_PASSWORD] ?: "",
-            defaultSshPrivateKey = prefs[Keys.DEFAULT_SSH_PRIVATE_KEY] ?: ""
+            defaultSshPrivateKey = prefs[Keys.DEFAULT_SSH_PRIVATE_KEY] ?: "",
+            remoteCamerasJson = prefs[Keys.REMOTE_CAMERAS_JSON] ?: ""
         )
     }
 
@@ -208,6 +211,12 @@ class SovereignPreferences(private val context: Context) {
             it[Keys.DEFAULT_SSH_USERNAME] = username.trim()
             it[Keys.DEFAULT_SSH_PASSWORD] = password
             it[Keys.DEFAULT_SSH_PRIVATE_KEY] = privateKey.trim()
+        }
+    }
+
+    suspend fun setRemoteCamerasJson(json: String) {
+        context.sovereignDataStore.edit {
+            it[Keys.REMOTE_CAMERAS_JSON] = json
         }
     }
 }

@@ -72,6 +72,7 @@ import com.example.core.ai.ModelDownloadProgress
 import com.example.core.ai.ModelImportProgress
 import com.example.core.autonomous.AutonomousEngineState
 import com.example.core.autonomous.SandboxLanguage
+import com.example.core.omni.OmniSuiteState
 import com.example.core.protocol.ProtocolStep
 import com.example.data.local.LocalModelEntity
 import com.example.data.local.MemoryEntryEntity
@@ -148,6 +149,14 @@ fun ModelsScreen(
     onEnqueueAutonomousGoal: (String) -> Unit = {},
     onCancelAutonomousWork: () -> Unit = {},
     onRunSandboxScript: (String, SandboxLanguage, Long) -> Unit = { _, _, _ -> },
+    omniState: OmniSuiteState = OmniSuiteState(),
+    onFetchGlobalWeather: (String) -> Unit = {},
+    onFetchSatelliteLayer: (String, Boolean) -> Unit = { _, _ -> },
+    onAddRemoteCamera: (String, String, String) -> Unit = { _, _, _ -> },
+    onRemoveRemoteCamera: (String) -> Unit = {},
+    onCaptureRemoteCamera: (String, Boolean) -> Unit = { _, _ -> },
+    onScanLocalNetwork: (String) -> Unit = {},
+    onExecuteSystemShell: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var apiKeyInput by rememberSaveable(settings.customGeminiApiKey) {
@@ -667,6 +676,19 @@ fun ModelsScreen(
                     onEnqueueAutonomousGoal = onEnqueueAutonomousGoal,
                     onCancelAutonomousWork = onCancelAutonomousWork,
                     onRunSandboxScript = onRunSandboxScript
+                )
+            }
+
+            item {
+                OmniEyeStudioCard(
+                    omniState = omniState,
+                    onFetchGlobalWeather = onFetchGlobalWeather,
+                    onFetchSatelliteLayer = onFetchSatelliteLayer,
+                    onAddRemoteCamera = onAddRemoteCamera,
+                    onRemoveRemoteCamera = onRemoveRemoteCamera,
+                    onCaptureRemoteCamera = onCaptureRemoteCamera,
+                    onScanLocalNetwork = onScanLocalNetwork,
+                    onExecuteSystemShell = onExecuteSystemShell
                 )
             }
         }

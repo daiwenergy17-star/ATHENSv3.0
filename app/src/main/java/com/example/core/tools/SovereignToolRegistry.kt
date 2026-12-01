@@ -18,6 +18,10 @@ import com.example.core.media.MediaPipelineManager
 import com.example.core.media.YouTubeMusicLauncher
 import com.example.core.memory.MemoryIngestResult
 import com.example.core.memory.TotalRecallMemoryManager
+import com.example.core.omni.GlobalWeatherClient
+import com.example.core.omni.NetworkDiscoveryEngine
+import com.example.core.omni.OmniStreamHarvester
+import com.example.core.omni.SystemShellBridge
 import com.example.core.protocol.ProtocolEngine
 import com.example.core.protocol.ProtocolJsonCodec
 import com.example.core.proactive.ProactiveAlertBus
@@ -94,8 +98,32 @@ class SovereignToolRegistry(
     private val mqttIoTBridge: MqttIoTBridge? = null,
     private val dynamicScriptSandbox: DynamicScriptSandbox? = null,
     private val autonomousTaskPlanner: AutonomousTaskPlanner? = null,
-    private val autonomousWorkScheduler: AutonomousWorkScheduler? = null
+    private val autonomousWorkScheduler: AutonomousWorkScheduler? = null,
+    private val globalWeatherClient: GlobalWeatherClient? = null,
+    private val omniStreamHarvester: OmniStreamHarvester? = null,
+    private val networkDiscoveryEngine: NetworkDiscoveryEngine? = null,
+    private val systemShellBridge: SystemShellBridge? = null
 ) {
+    private val effectiveWeatherClient: GlobalWeatherClient by lazy {
+        globalWeatherClient ?: GlobalWeatherClient(auditLogDao = auditLogDao)
+    }
+
+    private val effectiveStreamHarvester: OmniStreamHarvester by lazy {
+        omniStreamHarvester ?: OmniStreamHarvester(preferences = preferences, auditLogDao = auditLogDao)
+    }
+
+    private val effectiveNetworkDiscovery: NetworkDiscoveryEngine? by lazy {
+        networkDiscoveryEngine ?: context?.let { NetworkDiscoveryEngine(it, auditLogDao) }
+    }
+
+    private val effectiveSystemShell: SystemShellBridge by lazy {
+        systemShellBridge ?: SystemShellBridge(
+            preferences = preferences,
+            auditLogDao = auditLogDao,
+            termuxSshBridge = termuxSshBridge
+        )
+    }
+
     private val effectiveSandbox: DynamicScriptSandbox by lazy {
         dynamicScriptSandbox ?: DynamicScriptSandbox(
             telemetryCollector = telemetryCollector,
@@ -472,6 +500,106 @@ class SovereignToolRegistry(
                     description = "Inspect active autonomous R&D execution status, WorkManager background queue state, and recent autonomous task reports.",
                     properties = emptyList()
                 ))
+                add(functionTool(
+                    name = "get_global_weather",
+                    description = "Fetch real-time global weather telemetry (temperature, feels-like, wind speed/gusts, humidity, cloud cover, pressure, precipitation, visibility) for any city or 'lat,lon' coordinates worldwide.",
+                    properties = listOf(
+                        Triple("location", "STRING", "City name (e.g. 'Bangkok', 'Tokyo', 'London') or 'lat,lon' coordinates."),
+                        Triple("timeout_ms", "INTEGER", "Optional request timeout in milliseconds (1500-25000).")
+                    ),
+                    required = listOf("location")
+                ))
+                add(functionTool(
+                    name = "fetch_satellite_layer",
+                    description = "Fetch atmospheric cloud layer breakdown (low/mid/high %), solar radiation, and RainViewer radar/infrared satellite tile coordinates for any city or 'lat,lon'. Optionally attaches the live radar/IR tile to Multimodal Vision.",
+                    properties = listOf(
+                        Triple("location", "STRING", "City name or 'lat,lon' coordinates."),
+                        Triple("layer_type", "STRING", "Layer focus: 'radar_cloud', 'infrared', or 'solar_cloud'."),
+                        Triple("attach_to_vision", "BOOLEAN", "True to download and attach the live radar/infrared PNG tile to SensoryCortexManager."),
+                        Triple("timeout_ms", "INTEGER", "Optional request timeout in milliseconds (1500-25000).")
+                    ),
+                    required = listOf("location")
+                ))
+                add(functionTool(
+                    name = "list_remote_cameras",
+                    description = "List, add, or remove configured remote CCTV / IP Camera / MJPEG / Public Webcam nodes in Omniscient Eye ('ตาเทพ').",
+                    properties = listOf(
+                        Triple("action", "STRING", "Operation: 'list' (default), 'add', or 'remove'."),
+                        Triple("name", "STRING", "Camera display name (required for 'add' or 'remove')."),
+                        Triple("url", "STRING", "HTTP snapshot, MJPEG stream, or RTSP URL (required for 'add')."),
+                        Triple("location", "STRING", "Optional location label (e.g. 'Front Gate', 'Server Room')."),
+                        Triple("kind", "STRING", "Optional kind: HTTP_SNAPSHOT, MJPEG_STREAM, PUBLIC_WEBCAM, or RTSP_GATEWAY.")
+                    ),
+                    required = emptyList()
+                ))
+                add(functionTool(
+                    name = "capture_stream_feed",
+                    description = "Capture a live image frame from a saved remote camera node or direct HTTP snapshot / MJPEG / RTSP URL and attach the compressed frame to ATHENS Multimodal Vision ('ตาเทพ').",
+                    properties = listOf(
+                        Triple("camera_id_or_url", "STRING", "Saved camera ID/name, or a direct http:// / https:// / rtsp:// stream URL."),
+                        Triple("attach_to_vision", "BOOLEAN", "True (default) to inject the captured frame into SensoryCortexManager for immediate visual Q&A."),
+                        Triple("label", "STRING", "Optional display label for this capture."),
+                        Triple("timeout_ms", "INTEGER", "Optional capture timeout in milliseconds (1500-25000).")
+                    ),
+                    required = listOf("camera_id_or_url")
+                ))
+                add(functionTool(
+                    name = "scan_local_network",
+                    description = "Scan local Wi-Fi/LAN network interfaces, ARP neighbor cache, mDNS services, and TCP ports (SSH, HTTP, RTSP, MQTT, Termux, Home Assistant, Ollama) to discover active hosts and IoT nodes.",
+                    properties = listOf(
+                        Triple("target_cidr_or_host", "STRING", "Optional IP, comma-separated hosts, or /24 CIDR (e.g. '192.168.1.0/24'); blank auto-detects local subnet + ARP/mDNS."),
+                        Triple("ports_csv", "STRING", "Optional comma-separated TCP ports to probe (e.g. '22,80,554,8022,8123')."),
+                        Triple("timeout_ms", "INTEGER", "Optional scan timeout in milliseconds (1000-20000).")
+                    ),
+                    required = emptyList()
+                ))
+                add(functionTool(
+                    name = "send_raw_socket_command",
+                    description = "Send a raw TCP or UDP socket payload directly to a host and port (for custom IoT controllers, relays, local daemons, or network devices) and optionally read the reply.",
+                    properties = listOf(
+                        Triple("host", "STRING", "Target IP address or hostname."),
+                        Triple("port", "INTEGER", "Target TCP/UDP port (1-65535)."),
+                        Triple("payload", "STRING", "Raw text payload to send (supports \\r and \\n escapes)."),
+                        Triple("protocol", "STRING", "Transport protocol: 'TCP' (default) or 'UDP'."),
+                        Triple("read_response", "BOOLEAN", "True (default) to read immediate response bytes."),
+                        Triple("timeout_ms", "INTEGER", "Optional socket timeout in milliseconds (300-15000).")
+                    ),
+                    required = listOf("host", "port", "payload")
+                ))
+                add(functionTool(
+                    name = "execute_system_shell",
+                    description = "Execute a shell command via LocalSocket bridge, Termux SSH, or local Android sh process with strict timeout isolation and AuditLog telemetry.",
+                    properties = listOf(
+                        Triple("command", "STRING", "Shell command to execute."),
+                        Triple("mode", "STRING", "Execution mode: 'AUTO' (default), 'LOCAL_SOCKET', 'TERMUX_SSH', or 'ANDROID_SH'."),
+                        Triple("socket_name", "STRING", "Optional Android LocalSocket name/path for LOCAL_SOCKET mode."),
+                        Triple("tcp_port", "INTEGER", "Optional localhost TCP port on 127.0.0.1 for local daemon bridge."),
+                        Triple("timeout_ms", "INTEGER", "Optional timeout in milliseconds (500-30000).")
+                    ),
+                    required = listOf("command")
+                ))
+                add(functionTool(
+                    name = "tap_screen_coordinates",
+                    description = "Dispatch a real touch tap gesture at exact screen coordinates (x, y) via ATHENS Accessibility Service (inspect bounds via read_screen_ui first).",
+                    properties = listOf(
+                        Triple("x", "NUMBER", "Horizontal screen X coordinate in pixels."),
+                        Triple("y", "NUMBER", "Vertical screen Y coordinate in pixels."),
+                        Triple("duration_ms", "INTEGER", "Optional press duration in milliseconds (20-1500, default 80).")
+                    ),
+                    required = listOf("x", "y")
+                ))
+                add(functionTool(
+                    name = "swipe_screen_gesture",
+                    description = "Dispatch a real touch swipe gesture from (start_x, start_y) to (end_x, end_y) via ATHENS Accessibility Service.",
+                    properties = listOf(
+                        Triple("start_x", "NUMBER", "Swipe start X coordinate in pixels."),
+                        Triple("start_y", "NUMBER", "Swipe start Y coordinate in pixels."),
+                        Triple("end_x", "NUMBER", "Swipe end X coordinate in pixels."),
+                        Triple("end_y", "NUMBER", "Swipe end Y coordinate in pixels."),
+                        Triple("duration_ms", "INTEGER", "Optional swipe duration in milliseconds (50-2500, default 320).")
+                    ),
+                    required = listOf("start_x", "start_y", "end_x", "end_y")
+                ))
             }
         })
     }
@@ -669,6 +797,68 @@ class SovereignToolRegistry(
                     handleExecuteSandboxScript(script, lang, timeoutMs, inputsJson, offlineOnly = false)
                 }
                 "list_autonomous_tasks" -> handleListAutonomousTasks()
+                "get_global_weather" -> handleGetGlobalWeather(
+                    location = args["location"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: GlobalWeatherClient.DEFAULT_TIMEOUT_MS
+                )
+                "fetch_satellite_layer" -> handleFetchSatelliteLayer(
+                    location = args["location"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    layerType = args["layer_type"]?.jsonPrimitive?.contentOrNull ?: "radar_cloud",
+                    attachToVision = args["attach_to_vision"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: GlobalWeatherClient.DEFAULT_TIMEOUT_MS
+                )
+                "list_remote_cameras" -> handleRemoteCamerasAction(
+                    action = args["action"]?.jsonPrimitive?.contentOrNull ?: "list",
+                    name = args["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    url = args["url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    location = args["location"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    kind = args["kind"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                )
+                "capture_stream_feed" -> handleCaptureStreamFeed(
+                    cameraIdOrUrl = args["camera_id_or_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    attachToVision = args["attach_to_vision"]?.jsonPrimitive?.booleanOrNull ?: true,
+                    label = args["label"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: OmniStreamHarvester.DEFAULT_TIMEOUT_MS
+                )
+                "scan_local_network" -> handleScanLocalNetwork(
+                    target = args["target_cidr_or_host"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    portsCsv = args["ports_csv"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: NetworkDiscoveryEngine.DEFAULT_SCAN_TIMEOUT_MS
+                )
+                "send_raw_socket_command" -> handleSendRawSocketCommand(
+                    host = args["host"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    port = args["port"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0,
+                    payload = args["payload"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    protocol = args["protocol"]?.jsonPrimitive?.contentOrNull ?: "TCP",
+                    readResponse = args["read_response"]?.jsonPrimitive?.booleanOrNull ?: true,
+                    timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: NetworkDiscoveryEngine.DEFAULT_SOCKET_TIMEOUT_MS
+                )
+                "execute_system_shell" -> handleExecuteSystemShell(
+                    command = args["command"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    mode = args["mode"]?.jsonPrimitive?.contentOrNull ?: "AUTO",
+                    socketName = args["socket_name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    tcpPort = args["tcp_port"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0,
+                    timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: SystemShellBridge.DEFAULT_TIMEOUT_MS,
+                    offlineOnly = false
+                )
+                "tap_screen_coordinates" -> {
+                    val x = args["x"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull() ?: -1f
+                    val y = args["y"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull() ?: -1f
+                    val durationMs = args["duration_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 80L
+                    if (x < 0f || y < 0f) """{"success":false,"error":"Valid non-negative x and y coordinates are required"}"""
+                    else automationController?.tapCoordinates(x, y, durationMs)?.getOrElse { """{"success":false,"error":"${it.localizedMessage ?: "Tap failed"}"}""" }
+                        ?: """{"available":false,"message":"Cross-App Automation is not initialized"}"""
+                }
+                "swipe_screen_gesture" -> {
+                    val sx = args["start_x"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull() ?: -1f
+                    val sy = args["start_y"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull() ?: -1f
+                    val ex = args["end_x"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull() ?: -1f
+                    val ey = args["end_y"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull() ?: -1f
+                    val durationMs = args["duration_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 320L
+                    if (sx < 0f || sy < 0f || ex < 0f || ey < 0f) """{"success":false,"error":"Valid non-negative start and end coordinates are required"}"""
+                    else automationController?.swipeGesture(sx, sy, ex, ey, durationMs)?.getOrElse { """{"success":false,"error":"${it.localizedMessage ?: "Swipe failed"}"}""" }
+                        ?: """{"available":false,"message":"Cross-App Automation is not initialized"}"""
+                }
                 else -> {
                     success = false
                     """{"error":"Unknown sovereign tool: $name"}"""
@@ -688,7 +878,9 @@ class SovereignToolRegistry(
         }
         if (name in setOf("read_screen_ui", "click_ui_element", "input_ui_text", "scroll_screen", "global_nav_action", "open_app",
                 "dial_phone", "send_sms", "open_navigation", "set_alarm", "create_calendar_event", "publish_mqtt_message",
-                "run_autonomous_task", "execute_sandbox_script") &&
+                "run_autonomous_task", "execute_sandbox_script", "get_global_weather", "fetch_satellite_layer",
+                "list_remote_cameras", "capture_stream_feed", "scan_local_network", "send_raw_socket_command",
+                "execute_system_shell", "tap_screen_coordinates", "swipe_screen_gesture") &&
             (resultString.contains("\"success\":false") || resultString.contains("\"available\":false"))) {
             success = false
         }
@@ -742,6 +934,10 @@ class SovereignToolRegistry(
         - run_autonomous_task(goal, steps_json, run_in_background, timeout_ms)
         - execute_sandbox_script(script, language, timeout_ms, inputs_json)
         - list_autonomous_tasks()
+        - list_remote_cameras()
+        - execute_system_shell(command, mode)
+        - tap_screen_coordinates(x, y)
+        - swipe_screen_gesture(start_x, start_y, end_x, end_y)
     """.trimIndent()
 
     suspend fun executeOfflineTool(name: String, args: JsonObject): ToolExecutionEvent {
@@ -827,6 +1023,29 @@ class SovereignToolRegistry(
                 AuditLogEntity(
                     category = "TOOL",
                     actionName = "execute_sandbox_script [Offline]",
+                    inputPayload = argsStr.take(500),
+                    outputPayload = resultString.take(1200),
+                    success = ok,
+                    durationMs = duration
+                )
+            )
+            return ToolExecutionEvent(normalized, argsStr, resultString, ok, duration)
+        }
+        if (normalized == "execute_system_shell") {
+            val start = SystemClock.elapsedRealtime()
+            val cmd = args["command"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val mode = args["mode"]?.jsonPrimitive?.contentOrNull ?: "AUTO"
+            val socketName = args["socket_name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val tcpPort = args["tcp_port"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+            val timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: SystemShellBridge.DEFAULT_TIMEOUT_MS
+            val resultString = handleExecuteSystemShell(cmd, mode, socketName, tcpPort, timeoutMs, offlineOnly = true)
+            val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+            val ok = !resultString.contains("\"success\":false")
+            val argsStr = args.toString()
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "TOOL",
+                    actionName = "execute_system_shell [Offline]",
                     inputPayload = argsStr.take(500),
                     outputPayload = resultString.take(1200),
                     success = ok,
@@ -993,6 +1212,38 @@ class SovereignToolRegistry(
         @Tool(description = "List active or recent autonomous R&D tasks.")
         fun list_autonomous_tasks(): String =
             executeSync("list_autonomous_tasks", "{}") { handleListAutonomousTasks() }
+
+        @Tool(description = "List configured remote cameras stored locally.")
+        fun list_remote_cameras(): String =
+            executeSync("list_remote_cameras", "{}") { handleRemoteCamerasAction("list", "", "", "", "") }
+
+        @Tool(description = "Execute a local Android shell or LocalSocket command safely.")
+        fun execute_system_shell(
+            @ToolParam(description = "Shell command.") command: String,
+            @ToolParam(description = "AUTO, ANDROID_SH, or LOCAL_SOCKET.") mode: String
+        ): String = executeSync("execute_system_shell", """{"command":"${command.take(120)}","mode":"$mode"}""") {
+            handleExecuteSystemShell(command, mode, "", 0, SystemShellBridge.DEFAULT_TIMEOUT_MS, offlineOnly = true)
+        }
+
+        @Tool(description = "Tap screen coordinates (x, y) via Accessibility Service.")
+        fun tap_screen_coordinates(
+            @ToolParam(description = "Screen X coordinate.") x: Float,
+            @ToolParam(description = "Screen Y coordinate.") y: Float
+        ): String = executeSync("tap_screen_coordinates", """{"x":$x,"y":$y}""") {
+            automationController?.tapCoordinates(x, y)?.getOrElse { """{"success":false}""" }
+                ?: """{"available":false}"""
+        }
+
+        @Tool(description = "Swipe screen from (start_x, start_y) to (end_x, end_y) via Accessibility Service.")
+        fun swipe_screen_gesture(
+            @ToolParam(description = "Start X.") start_x: Float,
+            @ToolParam(description = "Start Y.") start_y: Float,
+            @ToolParam(description = "End X.") end_x: Float,
+            @ToolParam(description = "End Y.") end_y: Float
+        ): String = executeSync("swipe_screen_gesture", """{"startX":$start_x,"startY":$start_y,"endX":$end_x,"endY":$end_y}""") {
+            automationController?.swipeGesture(start_x, start_y, end_x, end_y)?.getOrElse { """{"success":false}""" }
+                ?: """{"available":false}"""
+        }
 
         private fun executeSync(name: String, argsJson: String, block: suspend () -> String): String = runBlocking {
             val start = SystemClock.elapsedRealtime()
@@ -1183,6 +1434,82 @@ class SovereignToolRegistry(
         @Tool(description = "List active and recent autonomous R&D tasks.")
         fun list_autonomous_tasks(): String =
             executeSync("list_autonomous_tasks", "{}") { handleListAutonomousTasks() }
+
+        @Tool(description = "Fetch real-time global weather telemetry for any city or 'lat,lon'.")
+        fun get_global_weather(@ToolParam(description = "City name or lat,lon.") location: String): String =
+            executeSync("get_global_weather", """{"location":"$location"}""") {
+                handleGetGlobalWeather(location, GlobalWeatherClient.DEFAULT_TIMEOUT_MS)
+            }
+
+        @Tool(description = "Fetch atmospheric cloud/radar satellite telemetry for any city or 'lat,lon'.")
+        fun fetch_satellite_layer(
+            @ToolParam(description = "City name or lat,lon.") location: String,
+            @ToolParam(description = "radar_cloud, infrared, or solar_cloud.") layer_type: String,
+            @ToolParam(description = "True to attach radar tile to Vision.") attach_to_vision: Boolean
+        ): String = executeSync("fetch_satellite_layer", """{"location":"$location","layer":"$layer_type"}""") {
+            handleFetchSatelliteLayer(location, layer_type, attach_to_vision, GlobalWeatherClient.DEFAULT_TIMEOUT_MS)
+        }
+
+        @Tool(description = "List, add, or remove configured remote CCTV / IP cameras.")
+        fun list_remote_cameras(
+            @ToolParam(description = "list, add, or remove.") action: String,
+            @ToolParam(description = "Camera name.") name: String,
+            @ToolParam(description = "Stream URL for add.") url: String
+        ): String = executeSync("list_remote_cameras", """{"action":"$action","name":"$name"}""") {
+            handleRemoteCamerasAction(action, name, url, "", "")
+        }
+
+        @Tool(description = "Capture a frame from a saved camera or stream URL into Multimodal Vision.")
+        fun capture_stream_feed(
+            @ToolParam(description = "Saved camera ID/name or direct http/rtsp URL.") camera_id_or_url: String,
+            @ToolParam(description = "True to attach frame to Vision.") attach_to_vision: Boolean
+        ): String = executeSync("capture_stream_feed", """{"camera_id_or_url":"${camera_id_or_url.take(120)}"}""") {
+            handleCaptureStreamFeed(camera_id_or_url, attach_to_vision, "", OmniStreamHarvester.DEFAULT_TIMEOUT_MS)
+        }
+
+        @Tool(description = "Scan local Wi-Fi/LAN network, ARP cache, mDNS, and TCP ports.")
+        fun scan_local_network(@ToolParam(description = "Optional CIDR/IP or empty for auto.") target_cidr_or_host: String): String =
+            executeSync("scan_local_network", """{"target":"$target_cidr_or_host"}""") {
+                handleScanLocalNetwork(target_cidr_or_host, "", NetworkDiscoveryEngine.DEFAULT_SCAN_TIMEOUT_MS)
+            }
+
+        @Tool(description = "Send a raw TCP or UDP socket payload to a host and port.")
+        fun send_raw_socket_command(
+            @ToolParam(description = "Target IP/host.") host: String,
+            @ToolParam(description = "Port 1-65535.") port: Int,
+            @ToolParam(description = "Payload string.") payload: String,
+            @ToolParam(description = "TCP or UDP.") protocol: String
+        ): String = executeSync("send_raw_socket_command", """{"host":"$host","port":$port,"protocol":"$protocol"}""") {
+            handleSendRawSocketCommand(host, port, payload, protocol, true, NetworkDiscoveryEngine.DEFAULT_SOCKET_TIMEOUT_MS)
+        }
+
+        @Tool(description = "Execute a shell command via LocalSocket, Termux SSH, or Android sh.")
+        fun execute_system_shell(
+            @ToolParam(description = "Shell command.") command: String,
+            @ToolParam(description = "AUTO, LOCAL_SOCKET, TERMUX_SSH, or ANDROID_SH.") mode: String
+        ): String = executeSync("execute_system_shell", """{"command":"${command.take(120)}","mode":"$mode"}""") {
+            handleExecuteSystemShell(command, mode, "", 0, SystemShellBridge.DEFAULT_TIMEOUT_MS, offlineOnly = false)
+        }
+
+        @Tool(description = "Tap exact screen coordinates (x, y) via Accessibility Service.")
+        fun tap_screen_coordinates(
+            @ToolParam(description = "Screen X coordinate.") x: Float,
+            @ToolParam(description = "Screen Y coordinate.") y: Float
+        ): String = executeSync("tap_screen_coordinates", """{"x":$x,"y":$y}""") {
+            automationController?.tapCoordinates(x, y)?.getOrElse { """{"success":false}""" }
+                ?: """{"available":false}"""
+        }
+
+        @Tool(description = "Swipe screen from (start_x, start_y) to (end_x, end_y) via Accessibility Service.")
+        fun swipe_screen_gesture(
+            @ToolParam(description = "Start X.") start_x: Float,
+            @ToolParam(description = "Start Y.") start_y: Float,
+            @ToolParam(description = "End X.") end_x: Float,
+            @ToolParam(description = "End Y.") end_y: Float
+        ): String = executeSync("swipe_screen_gesture", """{"startX":$start_x,"startY":$start_y,"endX":$end_x,"endY":$end_y}""") {
+            automationController?.swipeGesture(start_x, start_y, end_x, end_y)?.getOrElse { """{"success":false}""" }
+                ?: """{"available":false}"""
+        }
 
         private fun executeSync(
             name: String,
@@ -1736,6 +2063,232 @@ class SovereignToolRegistry(
         }.toString()
     }
 
+    private suspend fun handleGetGlobalWeather(location: String, timeoutMs: Long): String {
+        val r = effectiveWeatherClient.getGlobalWeather(location, timeoutMs)
+        return buildJsonObject {
+            put("success", r.success)
+            put("location", r.locationName)
+            put("latitude", r.latitude)
+            put("longitude", r.longitude)
+            put("timezone", r.timezone)
+            put("temperatureC", r.temperatureC)
+            put("apparentTemperatureC", r.apparentTemperatureC)
+            put("humidityPercent", r.humidityPercent)
+            put("windSpeedKmh", r.windSpeedKmh)
+            put("windDirectionDeg", r.windDirectionDeg)
+            put("windGustsKmh", r.windGustsKmh)
+            put("cloudCoverPercent", r.cloudCoverPercent)
+            put("pressureHpa", r.pressureHpa)
+            put("precipitationMm", r.precipitationMm)
+            put("condition", r.conditionLabel)
+            put("visibilityMeters", r.visibilityMeters)
+            put("source", r.source)
+            put("durationMs", r.durationMs)
+            if (r.errorMessage.isNotBlank()) put("error", r.errorMessage)
+        }.toString()
+    }
+
+    private suspend fun handleFetchSatelliteLayer(
+        location: String,
+        layerType: String,
+        attachToVision: Boolean,
+        timeoutMs: Long
+    ): String {
+        val r = effectiveWeatherClient.fetchSatelliteLayer(location, layerType, attachToVision, timeoutMs)
+        return buildJsonObject {
+            put("success", r.success)
+            put("location", r.locationName)
+            put("latitude", r.latitude)
+            put("longitude", r.longitude)
+            put("layerType", r.layerType)
+            put("cloudTotalPercent", r.cloudTotalPercent)
+            put("cloudLowPercent", r.cloudLowPercent)
+            put("cloudMidPercent", r.cloudMidPercent)
+            put("cloudHighPercent", r.cloudHighPercent)
+            put("shortwaveRadiationWm2", r.shortwaveRadiationWm2)
+            put("directNormalIrradianceWm2", r.directNormalIrradianceWm2)
+            put("tileZoom", r.tileZoom)
+            put("tileX", r.tileX)
+            put("tileY", r.tileY)
+            put("radarTileUrl", r.radarTileUrl)
+            put("infraredTileUrl", r.infraredTileUrl)
+            put("attachedToVision", r.attachedToVision)
+            put("durationMs", r.durationMs)
+            if (r.errorMessage.isNotBlank()) put("error", r.errorMessage)
+        }.toString()
+    }
+
+    private suspend fun handleRemoteCamerasAction(
+        action: String,
+        name: String,
+        url: String,
+        location: String,
+        kind: String
+    ): String {
+        val op = action.trim().lowercase(Locale.US).ifBlank { "list" }
+        when (op) {
+            "add", "upsert", "save" -> {
+                val added = runCatching {
+                    effectiveStreamHarvester.upsertCamera(name = name, streamUrl = url, kind = kind, locationTag = location)
+                }
+                added.fold(
+                    onSuccess = { cam ->
+                        return buildJsonObject {
+                            put("success", true)
+                            put("action", "add")
+                            put("cameraId", cam.id)
+                            put("name", cam.name)
+                            put("kind", cam.kind.name)
+                            put("streamUrl", cam.streamUrl)
+                        }.toString()
+                    },
+                    onFailure = { err ->
+                        return buildJsonObject {
+                            put("success", false)
+                            put("error", err.localizedMessage ?: "Failed to add camera")
+                        }.toString()
+                    }
+                )
+            }
+            "remove", "delete" -> {
+                val removed = effectiveStreamHarvester.removeCamera(name.ifBlank { url })
+                return buildJsonObject {
+                    put("success", removed)
+                    put("action", "remove")
+                    put("removed", removed)
+                }.toString()
+            }
+            else -> {
+                val cams = effectiveStreamHarvester.listCameras()
+                val arr = buildJsonArray {
+                    cams.forEach { c ->
+                        add(buildJsonObject {
+                            put("id", c.id)
+                            put("name", c.name)
+                            put("kind", c.kind.name)
+                            put("locationTag", c.locationTag)
+                            put("streamUrl", c.streamUrl)
+                            put("lastStatus", c.lastStatus)
+                        })
+                    }
+                }
+                return buildJsonObject {
+                    put("success", true)
+                    put("count", cams.size)
+                    put("cameras", arr)
+                }.toString()
+            }
+        }
+    }
+
+    private suspend fun handleCaptureStreamFeed(
+        cameraIdOrUrl: String,
+        attachToVision: Boolean,
+        label: String,
+        timeoutMs: Long
+    ): String {
+        val r = effectiveStreamHarvester.captureStreamFeed(cameraIdOrUrl, attachToVision, label, timeoutMs)
+        return buildJsonObject {
+            put("success", r.success)
+            put("cameraId", r.cameraId)
+            put("cameraName", r.cameraName)
+            put("sourceKind", r.sourceKind.name)
+            put("widthPx", r.widthPx)
+            put("heightPx", r.heightPx)
+            put("compressedBase64Bytes", r.compressedBase64Bytes)
+            put("attachedToVision", r.attachedToVision)
+            put("contentType", r.contentType)
+            put("durationMs", r.durationMs)
+            if (r.errorMessage.isNotBlank()) put("error", r.errorMessage)
+        }.toString()
+    }
+
+    private suspend fun handleScanLocalNetwork(
+        target: String,
+        portsCsv: String,
+        timeoutMs: Long
+    ): String {
+        val engine = effectiveNetworkDiscovery
+            ?: return """{"success":false,"error":"NetworkDiscoveryEngine unavailable (Android context missing)"}"""
+        val ports = portsCsv.split(',')
+            .mapNotNull { it.trim().toIntOrNull() }
+            .filter { it in 1..65535 }
+            .ifEmpty { NetworkDiscoveryEngine.DEFAULT_SCAN_PORTS }
+        val r = engine.scanLocalNetwork(targetCidrOrHost = target, ports = ports, timeoutMs = timeoutMs)
+        val hostsArr = buildJsonArray {
+            r.hosts.forEach { h ->
+                add(buildJsonObject {
+                    put("ip", h.ipAddress)
+                    put("hostName", h.hostName)
+                    put("macAddress", h.macAddress)
+                    put("discoverySource", h.discoverySource)
+                    putJsonArray("openPorts") { h.openPorts.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
+                    putJsonArray("services") { h.detectedServices.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
+                })
+            }
+        }
+        return buildJsonObject {
+            put("success", r.success)
+            put("scannedTarget", r.scannedTarget)
+            putJsonArray("localInterfaces") { r.localInterfaces.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
+            put("hostsScannedCount", r.hostsScannedCount)
+            put("activeHostsCount", r.hosts.size)
+            put("hosts", hostsArr)
+            put("durationMs", r.durationMs)
+            if (r.errorMessage.isNotBlank()) put("error", r.errorMessage)
+        }.toString()
+    }
+
+    private suspend fun handleSendRawSocketCommand(
+        host: String,
+        port: Int,
+        payload: String,
+        protocol: String,
+        readResponse: Boolean,
+        timeoutMs: Long
+    ): String {
+        val engine = effectiveNetworkDiscovery
+            ?: return """{"success":false,"error":"NetworkDiscoveryEngine unavailable (Android context missing)"}"""
+        val r = engine.sendRawSocketCommand(host, port, payload, protocol, readResponse, timeoutMs)
+        return buildJsonObject {
+            put("success", r.success)
+            put("host", r.host)
+            put("port", r.port)
+            put("protocol", r.protocol)
+            put("bytesSent", r.bytesSent)
+            put("responseText", r.responseText.take(1500))
+            put("durationMs", r.durationMs)
+            if (r.errorMessage.isNotBlank()) put("error", r.errorMessage)
+        }.toString()
+    }
+
+    private suspend fun handleExecuteSystemShell(
+        command: String,
+        mode: String,
+        socketName: String,
+        tcpPort: Int,
+        timeoutMs: Long,
+        offlineOnly: Boolean
+    ): String {
+        val r = effectiveSystemShell.executeCommand(
+            command = command,
+            modeRaw = mode,
+            socketName = socketName,
+            tcpPort = tcpPort,
+            timeoutMs = timeoutMs,
+            offlineOnly = offlineOnly
+        )
+        return buildJsonObject {
+            put("success", r.success)
+            put("modeUsed", r.modeUsed.name)
+            put("exitCode", r.exitCode)
+            put("stdout", r.stdout.take(1500))
+            put("stderr", r.stderr.take(600))
+            put("durationMs", r.durationMs)
+            if (r.errorMessage.isNotBlank()) put("error", r.errorMessage)
+        }.toString()
+    }
+
     companion object {
         const val YOUTUBE_MUSIC_PACKAGE = YouTubeMusicLauncher.YOUTUBE_MUSIC_PACKAGE
         internal val OFFLINE_TOOL_NAMES = setOf(
@@ -1744,7 +2297,8 @@ class SovereignToolRegistry(
                 "list_protocols", "run_protocol", "read_screen_ui", "click_ui_element", "input_ui_text",
                 "scroll_screen", "global_nav_action", "open_app", "dial_phone", "send_sms",
                 "open_navigation", "set_alarm", "create_calendar_event",
-                "run_autonomous_task", "execute_sandbox_script", "list_autonomous_tasks"
+                "run_autonomous_task", "execute_sandbox_script", "list_autonomous_tasks",
+                "list_remote_cameras", "execute_system_shell", "tap_screen_coordinates", "swipe_screen_gesture"
             )
     }
 
