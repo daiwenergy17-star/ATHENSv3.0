@@ -12,6 +12,7 @@ import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.RepetitionPenaltyConfig
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.tool
 import kotlinx.coroutines.CancellationException
@@ -198,7 +199,15 @@ class LocalInferenceEngine(
 
                 val conversationConfig = ConversationConfig(
                     systemInstruction = systemContents,
-                    samplerConfig = SamplerConfig(topK = LOCAL_TOP_K, topP = LOCAL_TOP_P, temperature = LOCAL_TEMPERATURE),
+                    samplerConfig = SamplerConfig(
+                        topK = LOCAL_TOP_K,
+                        topP = LOCAL_TOP_P,
+                        temperature = LOCAL_TEMPERATURE
+                    ),
+                    maxOutputToken = LOCAL_MAX_OUTPUT_TOKENS,
+                    // Override model metadata with the canonical Qwen ChatML layout.
+                    // Messages remain structured (system + user); do not pre-wrap Message.user().
+                    chatTemplate = QWEN_CHATML_TEMPLATE,
                     tools = if (automaticToolCalling && toolSet != null) listOf(tool(toolSet)) else emptyList(),
                     automaticToolCalling = automaticToolCalling && toolSet != null
                 )
@@ -207,11 +216,43 @@ class LocalInferenceEngine(
                 activeEngine.createConversation(conversationConfig).use { conversation ->
                     val userMessage = runCatching { Message.user(safePrompt) }
                         .getOrElse { Message.user(safePrompt.toString()) }
-                    conversation.sendMessageAsync(userMessage).collect { messageChunk ->
-                        val chunkText = messageChunk.toString()
-                        if (chunkText.isNotEmpty()) {
-                            fullBuilder.append(chunkText)
-                            trySend(LocalStreamEvent.TextDelta(chunkText))
+                    val stopFilter = LocalStopSequenceFilter(LOCAL_STOP_SEQUENCES)
+                    var stopTriggered = false
+
+                    try {
+                        conversation.sendMessageAsync(
+                            message = userMessage,
+                            repetitionPenaltyConfig = RepetitionPenaltyConfig(
+                                repetitionPenalty = LOCAL_REPETITION_PENALTY
+                            ),
+                            maxOutputToken = LOCAL_MAX_OUTPUT_TOKENS
+                        ).collect { messageChunk ->
+                            val chunkText = messageChunk.toString()
+                            if (chunkText.isNotEmpty() && !stopTriggered) {
+                                val filtered = stopFilter.append(chunkText)
+                                if (filtered.visibleText.isNotEmpty()) {
+                                    fullBuilder.append(filtered.visibleText)
+                                    trySend(LocalStreamEvent.TextDelta(filtered.visibleText))
+                                }
+                                if (filtered.shouldStop) {
+                                    stopTriggered = true
+                                    // LiteRT-LM 0.19.1 exposes cancelProcess(); string stop
+                                    // sequences are enforced here because the API has no
+                                    // native stop-string configuration.
+                                    runCatching { conversation.cancelProcess() }
+                                        .onFailure { Log.w(TAG, "Unable to cancel after stop sequence", it) }
+                                }
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        if (!stopTriggered) throw cancelled
+                    }
+
+                    if (!stopTriggered) {
+                        val trailingText = stopFilter.finish()
+                        if (trailingText.isNotEmpty()) {
+                            fullBuilder.append(trailingText)
+                            trySend(LocalStreamEvent.TextDelta(trailingText))
                         }
                     }
                 }
@@ -241,9 +282,125 @@ class LocalInferenceEngine(
             "AUTO", "GPU" -> listOf("GPU", "CPU")
             else -> listOf("GPU", "CPU")
         }
-        const val LOCAL_TOP_K = 20
-        const val LOCAL_TOP_P = 0.90
-        const val LOCAL_TEMPERATURE = 0.45
+        const val LOCAL_TOP_K = 40
+        const val LOCAL_TOP_P = 0.8
+        const val LOCAL_TEMPERATURE = 0.35
+        const val LOCAL_MAX_OUTPUT_TOKENS = 384
+        const val LOCAL_REPETITION_PENALTY = 1.15f
+        internal val LOCAL_STOP_SEQUENCES = listOf(
+            "<|im_end|>",
+            "<|endoftext|>",
+            "นายท่าน:",
+            "User:"
+        )
+
+        // Qwen2.5-1.5B-Instruct ChatML template. Keep the official tool-call
+        // envelope so offline LiteRT tool calling remains compatible.
+        internal val QWEN_CHATML_TEMPLATE = """
+            {%- if tools %}
+            {{- '<|im_start|>system\\n' }}
+            {%- if messages[0]['role'] == 'system' %}
+            {{- messages[0]['content'] }}
+            {%- else %}
+            {{- 'You are ATHENS, a helpful personal assistant.' }}
+            {%- endif %}
+            {{- "\\n\\n# Tools\\n\\nYou may call one or more functions to assist with the user query.\\n\\nYou are provided with function signatures within <tools></tools> XML tags:\\n<tools>" }}
+            {%- for tool in tools %}
+            {{- "\\n" }}
+            {{- tool | tojson }}
+            {%- endfor %}
+            {{- "\\n</tools>\\n\\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\\n<tool_call>\\n{\\"name\\": <function-name>, \\"arguments\\": <args-json-object>}\\n</tool_call><|im_end|>\\n" }}
+            {%- else %}
+            {%- if messages[0]['role'] == 'system' %}
+            {{- '<|im_start|>system\\n' + messages[0]['content'] + '<|im_end|>\\n' }}
+            {%- else %}
+            {{- '<|im_start|>system\\nYou are ATHENS, a helpful personal assistant.<|im_end|>\\n' }}
+            {%- endif %}
+            {%- endif %}
+            {%- for message in messages %}
+            {%- if (message.role == "user") or (message.role == "system" and not loop.first) or (message.role == "assistant" and not message.tool_calls) %}
+            {{- '<|im_start|>' + message.role + '\\n' + message.content + '<|im_end|>' + '\\n' }}
+            {%- elif message.role == "assistant" %}
+            {{- '<|im_start|>' + message.role }}
+            {%- if message.content %}
+            {{- '\\n' + message.content }}
+            {%- endif %}
+            {%- for tool_call in message.tool_calls %}
+            {%- if tool_call.function is defined %}
+            {%- set tool_call = tool_call.function %}
+            {%- endif %}
+            {{- '\\n<tool_call>\\n{\\"name\\": \\"' }}
+            {{- tool_call.name }}
+            {{- '\\", \\"arguments\\": ' }}
+            {{- tool_call.arguments | tojson }}
+            {{- '}\\n</tool_call>' }}
+            {%- endfor %}
+            {{- '<|im_end|>\\n' }}
+            {%- elif message.role == "tool" %}
+            {%- if (loop.index0 == 0) or (messages[loop.index0 - 1].role != "tool") %}
+            {{- '<|im_start|>user' }}
+            {%- endif %}
+            {{- '\\n<tool_response>\\n' }}
+            {{- message.content }}
+            {{- '\\n</tool_response>' }}
+            {%- if loop.last or (messages[loop.index0 + 1].role != "tool") %}
+            {{- '<|im_end|>\\n' }}
+            {%- endif %}
+            {%- endif %}
+            {%- endfor %}
+            {%- if add_generation_prompt %}
+            {{- '<|im_start|>assistant\\n' }}
+            {%- endif %}
+        """.trimIndent()
+
         private const val TAG = "LocalInferenceEngine"
+    }
+}
+
+/** Incremental text filter that catches stop strings even when split across stream chunks. */
+internal data class LocalStopFilterResult(
+    val visibleText: String,
+    val shouldStop: Boolean
+)
+
+internal class LocalStopSequenceFilter(
+    private val stopSequences: List<String>
+) {
+    private val pending = StringBuilder()
+    private var stopped = false
+
+    fun append(chunk: String): LocalStopFilterResult {
+        if (stopped || chunk.isEmpty()) return LocalStopFilterResult("", stopped)
+        pending.append(chunk)
+
+        val matchIndex = stopSequences
+            .map { pending.indexOf(it) }
+            .filter { it >= 0 }
+            .minOrNull()
+
+        if (matchIndex != null) {
+            val visible = pending.substring(0, matchIndex)
+            pending.clear()
+            stopped = true
+            return LocalStopFilterResult(visible, true)
+        }
+
+        val maxRetained = minOf(
+            pending.length,
+            (stopSequences.maxOfOrNull { it.length } ?: 1) - 1
+        )
+        val retainedSuffixLength = (maxRetained downTo 1).firstOrNull { length ->
+            val suffix = pending.substring(pending.length - length)
+            stopSequences.any { it.startsWith(suffix) }
+        } ?: 0
+        val emitLength = pending.length - retainedSuffixLength
+        val visible = pending.substring(0, emitLength)
+        if (emitLength > 0) pending.delete(0, emitLength)
+        return LocalStopFilterResult(visible, false)
+    }
+
+    fun finish(): String {
+        if (stopped) return ""
+        return pending.toString().also { pending.clear() }
     }
 }
