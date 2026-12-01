@@ -1,6 +1,9 @@
 package com.example.core.voice
 
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
@@ -13,16 +16,15 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 class GeminiLiveWebSocketClientTest {
 
     @Test
-    fun setupFrameIsSentOnOpenAndAudioWaitsForSetupComplete() {
+    fun setupFrameIsSentOnOpenAndAudioWaitsForSetupComplete() = runTest {
         val factory = FakeSocketFactory()
         val playback = FakeAudioPlayback()
-        val client = newClient(factory, playback)
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val client = newClient(factory, playback, dispatcher)
 
         client.connect()
         factory.open()
@@ -46,10 +48,11 @@ class GeminiLiveWebSocketClientTest {
     }
 
     @Test
-    fun serverAudioInlineDataIsDecodedAndForwardedToPlayback() {
+    fun serverAudioInlineDataIsDecodedAndForwardedToPlayback() = runTest {
         val factory = FakeSocketFactory()
         val playback = FakeAudioPlayback()
-        val client = newClient(factory, playback)
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val client = newClient(factory, playback, dispatcher)
         client.connect()
         factory.open()
         factory.listener.onMessage(factory.socket, """{"setupComplete":{}}""")
@@ -75,16 +78,18 @@ class GeminiLiveWebSocketClientTest {
 
         factory.listener.onMessage(factory.socket, response)
 
-        assertTrue(playback.playbackReceived.await(2, TimeUnit.SECONDS))
+        advanceUntilIdle()
+
         assertTrue(pcm.contentEquals(playback.lastPcm))
         assertEquals(GeminiLiveConnectionStatus.Speaking, client.state.value.status)
     }
 
     @Test
-    fun interruptedServerContentFlushesPlaybackAndUpdatesState() {
+    fun interruptedServerContentFlushesPlaybackAndUpdatesState() = runTest {
         val factory = FakeSocketFactory()
         val playback = FakeAudioPlayback()
-        val client = newClient(factory, playback)
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val client = newClient(factory, playback, dispatcher)
         client.connect()
         factory.open()
         factory.listener.onMessage(factory.socket, """{"setupComplete":{}}""")
@@ -100,11 +105,13 @@ class GeminiLiveWebSocketClientTest {
 
     private fun newClient(
         factory: FakeSocketFactory,
-        playback: FakeAudioPlayback
+        playback: FakeAudioPlayback,
+        dispatcher: CoroutineDispatcher
     ) = GeminiLiveWebSocketClient(
         apiKey = "test-api-key",
         audioPlayback = playback,
-        socketFactory = factory
+        socketFactory = factory,
+        coroutineDispatcher = dispatcher
     )
 
     private class FakeSocketFactory : GeminiLiveSocketFactory {
@@ -149,13 +156,11 @@ class GeminiLiveWebSocketClientTest {
     private class FakeAudioPlayback : LiveAudioPlayback {
         @Volatile
         var lastPcm: ByteArray? = null
-        val playbackReceived = CountDownLatch(1)
         @Volatile
         var interruptCount = 0
 
         override suspend fun play(pcm16Mono24k: ByteArray) {
             lastPcm = pcm16Mono24k
-            playbackReceived.countDown()
         }
 
         override fun interrupt() {
