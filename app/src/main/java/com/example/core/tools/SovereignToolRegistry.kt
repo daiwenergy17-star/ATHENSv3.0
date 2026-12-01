@@ -55,6 +55,22 @@ data class ToolExecutionEvent(
     val durationMs: Long
 )
 
+/**
+ * Normalize values crossing the LiteRT-LM tool boundary.
+ * LiteRT-LM does not accept Kotlin Long values in structured payloads.
+ */
+internal fun sanitizePayload(data: Any?): Any? = when (data) {
+    null -> null
+    is Long -> data.toString()
+    is Int, is Float, is Double, is Boolean, is String -> data
+    is Map<*, *> -> data.entries.associate { (key, value) ->
+        key.toString() to sanitizePayload(value)
+    }
+    is Iterable<*> -> data.map { sanitizePayload(it) }
+    is Array<*> -> data.map { sanitizePayload(it) }
+    else -> data.toString()
+}
+
 class SovereignToolRegistry(
     private val telemetryCollector: DeviceTelemetryCollector,
     private val auditLogDao: AuditLogDao,
@@ -937,7 +953,8 @@ class SovereignToolRegistry(
                 val start = SystemClock.elapsedRealtime()
                 var success = true
                 val output = try {
-                    block()
+                    val rawOutput = block()
+                    (sanitizePayload(rawOutput) as? String) ?: rawOutput.toString()
                 } catch (e: Exception) {
                     success = false
                     """{"error":"${e.localizedMessage ?: "Execution error"}"}"""
