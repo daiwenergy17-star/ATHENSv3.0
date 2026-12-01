@@ -108,6 +108,7 @@ class FloatingHudOverlay(
     private val context: Context,
     private val voiceStateFlow: StateFlow<VoiceCortexState>,
     private val sensoryStateFlow: StateFlow<SensoryCortexSnapshot> = MutableStateFlow(SensoryCortexSnapshot()),
+    private val proactiveAlertFlow: StateFlow<String?> = MutableStateFlow(null),
     private val onToggleMicOrBargeIn: () -> Unit,
     private val onStopVoice: () -> Unit,
     private val onSetExpanded: (Boolean) -> Unit,
@@ -179,9 +180,11 @@ class FloatingHudOverlay(
                 AthensTheme {
                     val voiceState by voiceStateFlow.collectAsStateWithLifecycle()
                     val sensoryState by sensoryStateFlow.collectAsStateWithLifecycle()
+                    val proactiveAlert by proactiveAlertFlow.collectAsStateWithLifecycle()
                     FloatingHudRoot(
                         state = voiceState,
                         sensoryState = sensoryState,
+                        proactiveAlert = proactiveAlert,
                         onTapOrb = {
                             onSetExpanded(true)
                         },
@@ -419,6 +422,7 @@ class FloatingHudOverlay(
 private fun FloatingHudRoot(
     state: VoiceCortexState,
     sensoryState: SensoryCortexSnapshot,
+    proactiveAlert: String?,
     onTapOrb: () -> Unit,
     onToggleMicOrBargeIn: () -> Unit,
     onStopVoice: () -> Unit,
@@ -437,7 +441,25 @@ private fun FloatingHudRoot(
         VoicePhase.IDLE -> HolographicCyan
     }
 
-    AnimatedContent(
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!proactiveAlert.isNullOrBlank()) {
+            Surface(
+                color = DeepNavySurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, SovereignAmber.copy(alpha = 0.65f)),
+                modifier = Modifier.widthIn(max = 300.dp)
+            ) {
+                Text(
+                    text = proactiveAlert,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                )
+            }
+        }
+        AnimatedContent(
         targetState = state.isHudExpanded,
         label = "hud_expand"
     ) { expanded ->
@@ -461,6 +483,7 @@ private fun FloatingHudRoot(
                 onLaunchCameraX = onLaunchCameraX,
                 onCaptureScreen = onCaptureScreen
             )
+        }
         }
     }
 }

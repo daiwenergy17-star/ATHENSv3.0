@@ -18,9 +18,11 @@ import com.example.core.protocol.ProtocolStep
         AuditLogEntity::class,
         MemoryEntryEntity::class,
         ContextLinkEntity::class,
-        ProtocolEntity::class
+        ProtocolEntity::class,
+        KnowledgeEntity::class,
+        KnowledgeEdgeEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AthensDatabase : RoomDatabase() {
@@ -29,6 +31,7 @@ abstract class AthensDatabase : RoomDatabase() {
     abstract fun auditLogDao(): AuditLogDao
     abstract fun memoryDao(): MemoryDao
     abstract fun protocolDao(): ProtocolDao
+    abstract fun knowledgeGraphDao(): KnowledgeGraphDao
 
     companion object {
         private const val TAG = "AthensDatabase"
@@ -104,6 +107,42 @@ abstract class AthensDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `knowledge_entities` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `normalizedName` TEXT NOT NULL,
+                        `entityType` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_knowledge_entities_normalizedName` ON `knowledge_entities` (`normalizedName`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_knowledge_entities_entityType` ON `knowledge_entities` (`entityType`)")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS `knowledge_edges` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `fromEntityId` TEXT NOT NULL,
+                        `toEntityId` TEXT NOT NULL,
+                        `relationType` TEXT NOT NULL,
+                        `weight` REAL NOT NULL,
+                        `validAt` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        FOREIGN KEY(`fromEntityId`) REFERENCES `knowledge_entities`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`toEntityId`) REFERENCES `knowledge_entities`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_knowledge_edges_fromEntityId` ON `knowledge_edges` (`fromEntityId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_knowledge_edges_toEntityId` ON `knowledge_edges` (`toEntityId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_knowledge_edges_relationType` ON `knowledge_edges` (`relationType`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_knowledge_edges_fromEntityId_toEntityId_relationType` ON `knowledge_edges` (`fromEntityId`, `toEntityId`, `relationType`)")
+            }
+        }
+
         val TOTAL_RECALL_CALLBACK: Callback = object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 super.onCreate(db)
@@ -170,7 +209,7 @@ abstract class AthensDatabase : RoomDatabase() {
                 AthensDatabase::class.java,
                 "athens_sovereign.db"
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .addCallback(TOTAL_RECALL_CALLBACK)
                 .build()
         }

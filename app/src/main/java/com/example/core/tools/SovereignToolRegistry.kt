@@ -387,6 +387,9 @@ class SovereignToolRegistry(
                 add(functionTool("open_navigation", "Open a navigation app with a destination.", listOf(Triple("destination", "STRING", "Place name or address."))))
                 add(functionTool("set_alarm", "Open Android alarm clock to create an alarm.", listOf(Triple("hour", "INTEGER", "Hour 0-23."), Triple("minute", "INTEGER", "Minute 0-59."), Triple("label", "STRING", "Alarm label."))))
                 add(functionTool("create_calendar_event", "Open calendar editor with event title and epoch-millisecond times.", listOf(Triple("title", "STRING", "Event title."), Triple("begin_millis", "INTEGER", "Start epoch milliseconds."), Triple("end_millis", "INTEGER", "End epoch milliseconds."))))
+                add(functionTool("get_upcoming_calendar_events", "Read today's and tomorrow's calendar events. If READ_CALENDAR is not granted, return permission guidance without crashing.", emptyList()))
+                add(functionTool("query_knowledge_graph", "Search ATHENS predictive knowledge graph and return related entities and weighted relationships.", listOf(Triple("query", "STRING", "Entity name or topic to search."))))
+                add(functionTool("upsert_knowledge_relation", "Store a relationship between two knowledge entities.", listOf(Triple("subject", "STRING", "Source entity name."), Triple("relation", "STRING", "Relationship label."), Triple("target", "STRING", "Target entity name."), Triple("weight", "NUMBER", "Relationship strength from 0 to 1."))))
                 add(functionTool("publish_mqtt_message", "Publish an MQTT 3.1.1 message over TCP/TLS with QoS 0/1 and bounded timeout.", listOf(Triple("host", "STRING", "Broker host."), Triple("port", "INTEGER", "Broker port."), Triple("topic", "STRING", "MQTT topic."), Triple("payload", "STRING", "Message payload."), Triple("username", "STRING", "Optional username."), Triple("password", "STRING", "Optional password."), Triple("qos", "INTEGER", "QoS 0 or 1."), Triple("use_tls", "BOOLEAN", "Use TLS."), Triple("timeout_ms", "INTEGER", "Timeout 500-30000 ms.")), listOf("host", "topic", "payload")))
             }
         })
@@ -421,6 +424,38 @@ class SovereignToolRegistry(
         var success = true
         val resultString = try {
             when (name) {
+                "get_upcoming_calendar_events" -> {
+                    val ctx = context
+                    val manager = memoryManager
+                    if (ctx == null || manager == null) {
+                        """{"available":false,"message":"Calendar context service is not initialized"}"""
+                    } else {
+                        val events = com.example.core.proactive.CalendarContextIngestor(ctx, manager).upcomingEvents()
+                        events.fold(
+                            onSuccess = { items ->
+                                kotlinx.serialization.json.buildJsonArray {
+                                    items.forEach { item ->
+                                        add(buildJsonObject {
+                                            put("title", item.title)
+                                            put("beginAt", item.beginAt)
+                                            put("endAt", item.endAt)
+                                        })
+                                    }
+                                }.toString()
+                            },
+                            onFailure = { """{"available":false,"message":"${it.localizedMessage ?: "Calendar permission or provider unavailable"}"}""" }
+                        )
+                    }
+                }
+                "query_knowledge_graph" -> memoryManager?.queryKnowledgeGraph(
+                    args["query"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                ) ?: "Knowledge Graph is not initialized"
+                "upsert_knowledge_relation" -> memoryManager?.upsertKnowledgeRelation(
+                    subject = args["subject"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    relation = args["relation"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    target = args["target"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    weight = args["weight"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull() ?: 1f
+                ) ?: "Knowledge Graph is not initialized"
                 "get_device_telemetry" -> handleDeviceTelemetry()
                 "get_current_datetime" -> handleCurrentDatetime()
                 "evaluate_math_or_unit" -> {

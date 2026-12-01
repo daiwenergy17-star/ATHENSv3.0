@@ -7,6 +7,10 @@ import com.example.data.local.AuditLogEntity
 import com.example.data.local.ContextLinkEntity
 import com.example.data.local.MemoryDao
 import com.example.data.local.MemoryEntryEntity
+import com.example.data.local.KnowledgeGraphDao
+import com.example.data.local.KnowledgeEntity
+import com.example.data.local.KnowledgeEdgeEntity
+import com.example.core.proactive.ProactiveAlertBus
 import kotlinx.coroutines.flow.Flow
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -25,7 +29,8 @@ data class CrossContextDigestItem(
 class TotalRecallMemoryManager(
     private val memoryDao: MemoryDao,
     private val auditLogDao: AuditLogDao,
-    private val selfPackageName: String
+    private val selfPackageName: String,
+    private val knowledgeGraphDao: KnowledgeGraphDao? = null
 ) {
     val recentMemoriesFlow: Flow<List<MemoryEntryEntity>> = memoryDao.observeRecentMemories(60)
     val memoryCountFlow: Flow<Int> = memoryDao.observeMemoryCount()
@@ -74,6 +79,13 @@ class TotalRecallMemoryManager(
                 )
                 val insertedId = memoryDao.insertMemory(entry)
                 val linkedCount = linkRelatedMemories(insertedId, entry, now)
+                if (decision.importance >= 3) {
+                    ProactiveAlertBus.publish(
+                        key = "important-notification:${candidate.packageName}",
+                        message = "มีการแจ้งเตือนสำคัญจาก ${decision.cleanAppLabel}: ${decision.cleanTitle}",
+                        cooldownMs = 15L * 60L * 1000L
+                    )
+                }
                 pruneIfNeeded()
 
                 runCatching {
@@ -115,7 +127,12 @@ class TotalRecallMemoryManager(
         val finalTitle = cleanTitle.ifBlank { cleanContent.take(48) }
         val finalContent = cleanContent.ifBlank { finalTitle }
         val hash = NotificationFilter.computeContentHash(sourceType, finalTitle, finalContent)
-        val duplicate = memoryDao.findRecentDuplicate(hash, now - DEDUP_WINDOW_MS)
+        val dedupWindow = when (sourceType.uppercase(Locale.US)) {
+            "CALENDAR" -> 24L * 60L * 60L * 1000L
+            "LOCATION", "NETWORK" -> 6L * 60L * 60L * 1000L
+            else -> DEDUP_WINDOW_MS
+        }
+        val duplicate = memoryDao.findRecentDuplicate(hash, now - dedupWindow)
         if (duplicate != null) {
             return MemoryIngestResult.Skipped("Duplicate memory entry")
         }
@@ -197,6 +214,87 @@ class TotalRecallMemoryManager(
         return results.values.take(safeLimit)
     }
 
+
+    suspend fun upsertKnowledgeRelation(
+        subject: String,
+        relation: String,
+        target: String,
+        weight: Float = 1.0f,
+        validAt: Long = System.currentTimeMillis()
+    ): String {
+        val dao = knowledgeGraphDao ?: return "Knowledge Graph ยังไม่พร้อมใช้งาน"
+        val cleanSubject = subject.trim().take(120)
+        val cleanTarget = target.trim().take(120)
+        val cleanRelation = relation.trim().take(80)
+        if (cleanSubject.isBlank() || cleanTarget.isBlank() || cleanRelation.isBlank()) {
+            return "ต้องระบุ subject, relation และ target ให้ครบ"
+        }
+        val from = knowledgeEntity(cleanSubject)
+        val to = knowledgeEntity(cleanTarget)
+        dao.upsertEntity(from)
+        dao.upsertEntity(to)
+        dao.upsertEdge(
+            KnowledgeEdgeEntity(
+                fromEntityId = from.id,
+                toEntityId = to.id,
+                relationType = cleanRelation,
+                weight = weight.coerceIn(0f, 1f),
+                validAt = validAt
+            )
+        )
+        return "บันทึกความสัมพันธ์แล้ว: ${from.name} —${cleanRelation}→ ${to.name}"
+    }
+
+    suspend fun queryKnowledgeGraph(query: String, limit: Int = 8): String {
+        val dao = knowledgeGraphDao ?: return "Knowledge Graph ยังไม่พร้อมใช้งาน"
+        val clean = query.trim().take(120)
+        val safeLimit = limit.coerceIn(1, 20)
+        val matches = linkedMapOf<String, KnowledgeEntity>()
+        dao.searchEntities(clean, safeLimit).forEach { matches[it.id] = it }
+        if (matches.size < safeLimit) {
+            extractQueryTokens(clean).take(5).forEach { token ->
+                if (matches.size < safeLimit) {
+                    dao.searchEntities(token, safeLimit - matches.size).forEach { matches[it.id] = it }
+                }
+            }
+        }
+        val entities = matches.values.toList()
+        if (entities.isEmpty()) return "ไม่พบ Entity ที่ตรงกับคำค้นใน Knowledge Graph"
+        val entitySummaries = mutableListOf<String>()
+        for (entity in entities) {
+            val relations = dao.getRelations(entity.id, 6)
+            val related = dao.getRelatedEntities(entity.id, 6).associateBy { it.id }
+            val edges = relations.mapNotNull { edge ->
+                val otherId = if (edge.fromEntityId == entity.id) edge.toEntityId else edge.fromEntityId
+                related[otherId]?.let { other ->
+                    val relationTime = SimpleDateFormat("dd/MM HH:mm", Locale.US).format(Date(edge.validAt))
+                    "${edge.relationType} → ${other.name} (weight=${"%.2f".format(Locale.US, edge.weight)}, at=$relationTime)"
+                }
+            }
+            entitySummaries += "${entity.name} [${entity.entityType}]" +
+                if (edges.isEmpty()) "" else ": " + edges.joinToString("; ")
+        }
+        return entitySummaries.joinToString("\\n").take(2400)
+    }
+
+    private fun knowledgeEntity(name: String): KnowledgeEntity {
+        val normalized = name.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+        val id = NotificationFilter.computeContentHash("KG", normalized, "").take(40)
+        val type = when {
+            normalized.startsWith("person:") -> "PERSON"
+            normalized.startsWith("place:") -> "PLACE"
+            normalized.startsWith("project:") -> "PROJECT"
+            normalized.startsWith("event:") -> "EVENT"
+            else -> "CONCEPT"
+        }
+        return KnowledgeEntity(
+            id = id,
+            name = name.trim().take(120),
+            normalizedName = normalized,
+            entityType = type
+        )
+    }
+
     suspend fun buildCompactContextBlock(userPrompt: String, maxChars: Int = 680): String {
         return buildCrossContextBlock(
             userPrompt = userPrompt,
@@ -222,12 +320,20 @@ class TotalRecallMemoryManager(
             if (combined.size < 6) combined[it.id] = it
         }
 
-        return formatCrossContextBlock(
+        val graphContext = if (knowledgeGraphDao != null && userPrompt.isNotBlank()) {
+            runCatching { queryKnowledgeGraph(userPrompt, 5) }.getOrDefault("")
+        } else ""
+        val graphBlock = graphContext.take(420).takeIf { it.isNotBlank() }?.let { "[KNOWLEDGE GRAPH]\n$it" }
+        val baseBudget = (maxChars - (graphBlock?.length ?: 0) - if (graphBlock != null) 1 else 0).coerceAtLeast(0)
+        val baseContext = formatCrossContextBlock(
             entries = combined.values.toList(),
             activeVisualSummary = activeVisualSummary,
             pendingVisualSource = pendingVisualSource,
-            maxChars = maxChars
+            maxChars = baseBudget
         )
+        return listOfNotNull(baseContext.takeIf { it.isNotBlank() }, graphBlock)
+            .joinToString("\n")
+            .take(maxChars.coerceAtLeast(0))
     }
 
     suspend fun summarizeRecentContext(topic: String, limit: Int = 8): List<CrossContextDigestItem> {

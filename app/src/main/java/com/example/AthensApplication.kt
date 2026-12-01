@@ -14,6 +14,12 @@ import com.example.core.bridge.TermuxSshBridge
 import com.example.core.media.MediaPipelineManager
 import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.protocol.ProtocolEngine
+import com.example.core.proactive.CalendarContextIngestor
+import com.example.core.proactive.ProactiveEngineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import java.util.concurrent.TimeUnit
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.telemetry.ResourceGuard
 import com.example.core.tools.SovereignToolRegistry
@@ -37,11 +43,14 @@ class AthensServiceContainer(application: Application) {
     val telemetryCollector: DeviceTelemetryCollector by lazy { DeviceTelemetryCollector(application) }
     val resourceGuard: ResourceGuard by lazy { ResourceGuard(telemetryCollector) }
 
+    val calendarContextIngestor: CalendarContextIngestor by lazy { CalendarContextIngestor(application, totalRecallMemoryManager) }
+
     val totalRecallMemoryManager: TotalRecallMemoryManager by lazy {
         TotalRecallMemoryManager(
             memoryDao = database.memoryDao(),
             auditLogDao = database.auditLogDao(),
-            selfPackageName = application.packageName
+            selfPackageName = application.packageName,
+            knowledgeGraphDao = database.knowledgeGraphDao()
         )
     }
 
@@ -213,6 +222,12 @@ class AthensApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AthensServiceContainer(this)
+        val proactiveWork = PeriodicWorkRequestBuilder<ProactiveEngineWorker>(15, TimeUnit.MINUTES).build()
+        runCatching {
+            WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+                "athens-proactive-engine", ExistingPeriodicWorkPolicy.KEEP, proactiveWork
+            )
+        }
         appScope.launch {
             container.repository.initializeDefaults()
         }

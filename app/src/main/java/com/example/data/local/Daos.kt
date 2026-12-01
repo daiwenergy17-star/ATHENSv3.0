@@ -153,3 +153,41 @@ interface ProtocolDao {
     @Query("DELETE FROM protocols WHERE id = :id")
     suspend fun deleteProtocol(id: String)
 }
+
+
+@Dao
+interface KnowledgeGraphDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEntity(entity: KnowledgeEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEdge(edge: KnowledgeEdgeEntity): Long
+
+    @Query("SELECT * FROM knowledge_entities WHERE normalizedName = :normalizedName LIMIT 1")
+    suspend fun findEntity(normalizedName: String): KnowledgeEntity?
+
+    @Query("""
+        SELECT e.* FROM knowledge_entities e
+        INNER JOIN knowledge_edges r ON (r.fromEntityId = e.id OR r.toEntityId = e.id)
+        WHERE r.fromEntityId = :entityId OR r.toEntityId = :entityId
+        ORDER BY r.weight DESC, r.validAt DESC LIMIT :limit
+    """)
+    suspend fun getRelatedEntities(entityId: String, limit: Int = 12): List<KnowledgeEntity>
+
+    @Query("""
+        SELECT r.* FROM knowledge_edges r
+        WHERE r.fromEntityId = :entityId OR r.toEntityId = :entityId
+        ORDER BY r.weight DESC, r.validAt DESC LIMIT :limit
+    """)
+    suspend fun getRelations(entityId: String, limit: Int = 12): List<KnowledgeEdgeEntity>
+
+    @Query("""
+        SELECT e.* FROM knowledge_entities e
+        WHERE e.normalizedName LIKE '%' || :query || '%'
+           OR e.name LIKE '%' || :query || '%'
+           OR e.description LIKE '%' || :query || '%'
+           OR e.entityType LIKE '%' || :query || '%'
+        ORDER BY e.updatedAt DESC LIMIT :limit
+    """)
+    suspend fun searchEntities(query: String, limit: Int = 12): List<KnowledgeEntity>
+}
