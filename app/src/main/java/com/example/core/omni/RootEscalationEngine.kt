@@ -853,7 +853,7 @@ class RootEscalationEngine(
     private fun executeViaShizukuUid2000(command: String): Result<String>? {
         if (!ShizukuUid2000Bridge.isReady()) return null
         return runCatching<String> {
-            ShizukuUid2000Bridge.executeCommand(command, 10_000L)
+            ShizukuUid2000Bridge.executeCommand(context, command, 10_000L)
                 ?: throw IllegalStateException("Shizuku UID 2000 Binder returned no output")
         }
     }
