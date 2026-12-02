@@ -25,6 +25,7 @@ import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import com.example.core.omni.ShizukuUid2000Bridge
 
 data class ShellProcessResult(
     val success: Boolean,
@@ -441,6 +442,20 @@ class RootEscalationEngine(
             }
         }
 
+        // Shizuku Binder fallback (UID 2000); continue to other shell tiers if unavailable/failing.
+        val shizukuBinderResult: Result<String>? = executeViaShizukuUid2000(cmd)
+        if (shizukuBinderResult?.isSuccess == true) {
+            val output = shizukuBinderResult.getOrThrow()
+            return TierExecutionOutcome(
+                tier = AccessTier.PRIVILEGED_SHELL,
+                mechanism = "Shizuku(UID 2000 Binder)",
+                success = true,
+                exitCode = 0,
+                output = output,
+                durationMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
+            )
+        }
+
         // Try local Termux SSH or configured SSH bridge first if loopback/configured
         if (settings.hasBridgeSshDefaults && !request.offlineOnly) {
             val sshRes = systemShellBridge.executeCommand(
@@ -832,6 +847,14 @@ class RootEscalationEngine(
                 total += n
             }
             return out.toString(StandardCharsets.UTF_8.name()).trim()
+        }
+    }
+
+    private fun executeViaShizukuUid2000(command: String): Result<String>? {
+        if (!ShizukuUid2000Bridge.isReady()) return null
+        return runCatching<String> {
+            ShizukuUid2000Bridge.executeCommand(command, 10_000L)
+                ?: throw IllegalStateException("Shizuku UID 2000 Binder returned no output")
         }
     }
 }
