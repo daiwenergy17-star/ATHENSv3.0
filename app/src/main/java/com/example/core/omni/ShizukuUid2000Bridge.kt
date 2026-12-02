@@ -14,6 +14,13 @@ object ShizukuUid2000Bridge {
     private const val TAG = "ShizukuUid2000Bridge"
     private const val REQUEST_CODE = 2000
 
+    @Volatile
+    private var appContext: Context? = null
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+    }
+
     fun isReady(): Boolean {
         return runCatching {
             Shizuku.pingBinder() &&
@@ -28,11 +35,21 @@ object ShizukuUid2000Bridge {
                 return@runCatching false
             }
             if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                Log.i(TAG, "Shizuku permission already granted")
                 return@runCatching true
             }
+            Log.i(TAG, "Requesting Shizuku permission (code=$requestCode)")
             Shizuku.requestPermission(requestCode)
             true
         }.getOrDefault(false)
+    }
+
+    fun executeCommand(command: String, timeoutMs: Long = 12_000L): String? {
+        val ctx = appContext ?: run {
+            Log.w(TAG, "App context not initialized")
+            return null
+        }
+        return executeCommand(ctx, command, timeoutMs)
     }
 
     fun executeCommand(
@@ -40,11 +57,15 @@ object ShizukuUid2000Bridge {
         command: String,
         timeoutMs: Long = 12_000L
     ): String? {
+        if (appContext == null) {
+            appContext = context.applicationContext
+        }
         if (!isReady()) {
             Log.w(TAG, "Shizuku not ready (binder or permission missing)")
             return null
         }
 
+        Log.i(TAG, "Executing via Shizuku UID 2000: $command")
         var result: String? = null
         val latch = CountDownLatch(1)
 
@@ -92,6 +113,7 @@ object ShizukuUid2000Bridge {
                 Shizuku.unbindUserService(userServiceArgs, connection, true)
             }
 
+            Log.i(TAG, "Shizuku execution finished (len=${result?.length ?: -1})")
             result
         } catch (e: Exception) {
             Log.e(TAG, "Shizuku execution error", e)

@@ -80,11 +80,35 @@ import com.example.ui.theme.HolographicCyan
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.SovereignAmber
 import com.example.ui.theme.TextSecondary
+import android.content.pm.PackageManager
+import android.util.Log
+import com.example.core.omni.ShizukuUid2000Bridge
+import rikka.shizuku.Shizuku
 
 class MainActivity : ComponentActivity() {
+    private val shizukuBinderListener = Shizuku.OnBinderReceivedListener {
+        Log.i("ShizukuUid2000Bridge", "Shizuku binder received")
+        if (!ShizukuUid2000Bridge.isReady()) {
+            ShizukuUid2000Bridge.requestPermission()
+        }
+    }
+
+    private val shizukuPermissionListener =
+        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+            if (requestCode == 2000) {
+                val granted = grantResult == PackageManager.PERMISSION_GRANTED
+                Log.i("ShizukuUid2000Bridge", "Shizuku permission result: granted=$granted")
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        ShizukuUid2000Bridge.init(applicationContext)
+        runCatching {
+            Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
+            Shizuku.addBinderReceivedListenerSticky(shizukuBinderListener)
+        }
         val app = application as AthensApplication
         setContent {
             AthensTheme {
@@ -97,6 +121,14 @@ class MainActivity : ComponentActivity() {
                 AthensCommandShell(viewModel = viewModel)
             }
         }
+    }
+
+    override fun onDestroy() {
+        runCatching {
+            Shizuku.removeBinderReceivedListener(shizukuBinderListener)
+            Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
+        }
+        super.onDestroy()
     }
 }
 

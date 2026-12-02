@@ -74,13 +74,46 @@ class SystemShellBridge(
 
         val result = try {
             withTimeout(effectiveTimeout) {
-                when (resolvedMode) {
-                    ShellExecutionMode.LOCAL_SOCKET -> withContext(Dispatchers.IO) {
-                        executeViaLocalSocket(cleanCmd, socketName, tcpPort, effectiveTimeout.toInt(), start)
+                val shizukuOutput = if (
+                    requestedMode == ShellExecutionMode.AUTO &&
+                    socketName.isBlank() &&
+                    tcpPort !in 1..65535 &&
+                    ShizukuUid2000Bridge.isReady()
+                ) {
+                    withContext(Dispatchers.IO) {
+                        ShizukuUid2000Bridge.executeCommand(cleanCmd, effectiveTimeout)
                     }
-                    ShellExecutionMode.TERMUX_SSH -> executeViaTermuxSsh(cleanCmd, effectiveTimeout, start)
-                    ShellExecutionMode.ANDROID_SH, ShellExecutionMode.AUTO -> withContext(Dispatchers.IO) {
-                        executeViaAndroidShell(cleanCmd, effectiveTimeout, start)
+                } else null
+
+                if (shizukuOutput != null) {
+                    val dur = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+                    val firstLine = shizukuOutput.lineSequence().firstOrNull().orEmpty()
+                    val hasExitHeader = firstLine.startsWith("EXIT_CODE:")
+                    val exitCode = if (hasExitHeader) {
+                        firstLine.removePrefix("EXIT_CODE:").trim().toIntOrNull() ?: 0
+                    } else 0
+                    val body = if (hasExitHeader) {
+                        shizukuOutput.substringAfter('\n', "").trim()
+                    } else shizukuOutput.trim()
+                    SystemShellResult(
+                        success = exitCode == 0,
+                        modeUsed = ShellExecutionMode.ANDROID_SH,
+                        command = cleanCmd,
+                        exitCode = exitCode,
+                        stdout = body,
+                        stderr = if (exitCode == 0) "" else body,
+                        durationMs = dur,
+                        errorMessage = if (exitCode == 0) "" else "Shizuku UID 2000 exit code $exitCode"
+                    )
+                } else {
+                    when (resolvedMode) {
+                        ShellExecutionMode.LOCAL_SOCKET -> withContext(Dispatchers.IO) {
+                            executeViaLocalSocket(cleanCmd, socketName, tcpPort, effectiveTimeout.toInt(), start)
+                        }
+                        ShellExecutionMode.TERMUX_SSH -> executeViaTermuxSsh(cleanCmd, effectiveTimeout, start)
+                        ShellExecutionMode.ANDROID_SH, ShellExecutionMode.AUTO -> withContext(Dispatchers.IO) {
+                            executeViaAndroidShell(cleanCmd, effectiveTimeout, start)
+                        }
                     }
                 }
             }
