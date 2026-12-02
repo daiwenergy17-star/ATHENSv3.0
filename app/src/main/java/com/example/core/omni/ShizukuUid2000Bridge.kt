@@ -31,7 +31,7 @@ object ShizukuUid2000Bridge {
             ComponentName("com.example.athens", ShizukuShellUserService::class.java.name)
         )
             .daemon(false)
-            .processSuffix("shizuku_shell")
+            .processNameSuffix("shizuku_shell")
             .version(1)
 
         val connection = object : ServiceConnection {
