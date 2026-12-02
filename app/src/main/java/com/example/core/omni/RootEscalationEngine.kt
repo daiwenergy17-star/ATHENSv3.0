@@ -25,6 +25,7 @@ import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import com.example.core.omni.ShizukuUid2000Bridge
 
 data class ShellProcessResult(
     val success: Boolean,
