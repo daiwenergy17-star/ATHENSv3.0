@@ -107,25 +107,37 @@ class OpenApiPluginImporter(
                     val loc = paramObj["in"]?.jsonPrimitive?.contentOrNull ?: "query"
                     if (loc == "header" || loc == "cookie") return@forEach
                     val req = paramObj["required"]?.jsonPrimitive?.booleanOrNull ?: (loc == "path")
-                    val pSchema = runCatching { paramObj["schema"]?.jsonObject }.getOrNull()
-                    val pType = pSchema?.get("type")?.jsonPrimitive?.contentOrNull
-                        ?: paramObj["type"]?.jsonPrimitive?.contentOrNull ?: "string"
+                    val rawParamSchema = runCatching { paramObj["schema"]?.jsonObject }.getOrNull()
+                        ?: paramObj
+                    val paramDesc = paramObj["description"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val resolvedSchema = resolveLocalSchemaRefs(root, rawParamSchema)
+                    val mergedSchema = if (paramDesc.isNotBlank() && resolvedSchema["description"] == null) {
+                        JsonObject(resolvedSchema + ("description" to kotlinx.serialization.json.JsonPrimitive(paramDesc)))
+                    } else {
+                        resolvedSchema
+                    }
+                    val sanitizedSchema = sanitizeGeminiToolSchema(mergedSchema)
+                    val pType = sanitizedSchema["type"]?.jsonPrimitive?.contentOrNull ?: "STRING"
                     params += PluginParamSpec(
                         name = pName,
                         type = pType,
-                        description = paramObj["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        description = paramDesc.ifBlank {
+                            sanitizedSchema["description"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        },
                         required = req,
-                        location = loc
+                        location = loc,
+                        schemaJson = sanitizedSchema.toString()
                     )
                 }
 
                 // Extract OpenAPI 3 requestBody JSON properties if present
-                val reqBodySchema = runCatching {
+                val rawReqBodySchema = runCatching {
                     opObj["requestBody"]?.jsonObject
                         ?.get("content")?.jsonObject
                         ?.get("application/json")?.jsonObject
                         ?.get("schema")?.jsonObject
                 }.getOrNull()
+                val reqBodySchema = rawReqBodySchema?.let { resolveLocalSchemaRefs(root, it) }
                 val reqRequired = runCatching {
                     reqBodySchema?.get("required")?.jsonArray
                         ?.mapNotNull { it.jsonPrimitive.contentOrNull }
@@ -134,12 +146,16 @@ class OpenApiPluginImporter(
                 val reqProps = runCatching { reqBodySchema?.get("properties")?.jsonObject }.getOrNull()
                 reqProps?.entries?.forEach { (propName, propEl) ->
                     val propObj = runCatching { propEl.jsonObject }.getOrNull()
+                        ?: buildJsonObject { put("type", kotlinx.serialization.json.JsonPrimitive("string")) }
+                    val resolvedProp = resolveLocalSchemaRefs(root, propObj)
+                    val sanitizedProp = sanitizeGeminiToolSchema(resolvedProp)
                     params += PluginParamSpec(
                         name = propName,
-                        type = propObj?.get("type")?.jsonPrimitive?.contentOrNull ?: "string",
-                        description = propObj?.get("description")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        type = sanitizedProp["type"]?.jsonPrimitive?.contentOrNull ?: "STRING",
+                        description = sanitizedProp["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                         required = propName in reqRequired,
-                        location = "body"
+                        location = "body",
+                        schemaJson = sanitizedProp.toString()
                     )
                 }
 
@@ -163,6 +179,66 @@ class OpenApiPluginImporter(
             baseUrl = baseUrl,
             tools = specs
         )
+    }
+
+    fun sanitizeGeminiToolSchema(schema: JsonObject): JsonObject =
+        PluginSchemaSanitizer.sanitizeGeminiToolSchema(schema)
+
+    private fun resolveLocalSchemaRefs(
+        root: JsonObject,
+        schema: JsonObject,
+        visitedRefs: Set<String> = emptySet(),
+        depth: Int = 0
+    ): JsonObject {
+        if (depth >= 4) return schema
+        val ref = runCatching { schema["\$ref"]?.jsonPrimitive?.contentOrNull?.trim() }.getOrNull()
+        val baseObj = if (!ref.isNullOrBlank() && ref.startsWith("#/") && ref !in visitedRefs) {
+            val target = resolveJsonPointer(root, ref)
+            if (target != null) {
+                val merged = linkedMapOf<String, kotlinx.serialization.json.JsonElement>()
+                merged.putAll(target)
+                schema.entries.forEach { (k, v) ->
+                    if (k != "\$ref") merged[k] = v
+                }
+                resolveLocalSchemaRefs(root, JsonObject(merged), visitedRefs + ref, depth + 1)
+            } else {
+                schema
+            }
+        } else {
+            schema
+        }
+
+        val updated = linkedMapOf<String, kotlinx.serialization.json.JsonElement>()
+        baseObj.entries.forEach { (k, v) ->
+            when {
+                k == "items" && v is JsonObject -> {
+                    updated[k] = resolveLocalSchemaRefs(root, v, visitedRefs, depth + 1)
+                }
+                k == "properties" && v is JsonObject -> {
+                    val resolvedProps = linkedMapOf<String, kotlinx.serialization.json.JsonElement>()
+                    v.entries.forEach { (pKey, pEl) ->
+                        resolvedProps[pKey] = if (pEl is JsonObject) {
+                            resolveLocalSchemaRefs(root, pEl, visitedRefs, depth + 1)
+                        } else {
+                            pEl
+                        }
+                    }
+                    updated[k] = JsonObject(resolvedProps)
+                }
+                else -> updated[k] = v
+            }
+        }
+        return JsonObject(updated)
+    }
+
+    private fun resolveJsonPointer(root: JsonObject, pointer: String): JsonObject? {
+        val segments = pointer.removePrefix("#/").split('/').filter { it.isNotBlank() }
+        var current: kotlinx.serialization.json.JsonElement = root
+        for (segment in segments) {
+            val unescaped = segment.replace("~1", "/").replace("~0", "~")
+            current = (current as? JsonObject)?.get(unescaped) ?: return null
+        }
+        return current as? JsonObject
     }
 
     suspend fun executeEndpoint(

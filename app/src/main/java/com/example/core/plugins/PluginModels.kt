@@ -28,7 +28,8 @@ data class PluginParamSpec(
     val type: String = "string",
     val description: String = "",
     val required: Boolean = false,
-    val location: String = "body" // "path", "query", "body", "arg"
+    val location: String = "body", // "path", "query", "body", "arg"
+    val schemaJson: String = ""
 )
 
 @Serializable

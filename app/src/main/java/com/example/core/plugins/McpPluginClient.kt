@@ -91,12 +91,15 @@ class McpPluginClient(
                 val props = runCatching { inputSchema?.get("properties")?.jsonObject }.getOrNull()
                 val params = props?.entries?.map { (paramName, schemaEl) ->
                     val schemaObj = runCatching { schemaEl.jsonObject }.getOrNull()
+                        ?: buildJsonObject { put("type", "string") }
+                    val sanitized = sanitizeGeminiToolSchema(schemaObj)
                     PluginParamSpec(
                         name = paramName,
-                        type = schemaObj?.get("type")?.jsonPrimitive?.contentOrNull ?: "string",
-                        description = schemaObj?.get("description")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        type = sanitized["type"]?.jsonPrimitive?.contentOrNull ?: "STRING",
+                        description = sanitized["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                         required = paramName in requiredSet,
-                        location = "body"
+                        location = "body",
+                        schemaJson = sanitized.toString()
                     )
                 } ?: emptyList()
 
@@ -112,6 +115,9 @@ class McpPluginClient(
             }
         }
     }
+
+    fun sanitizeGeminiToolSchema(schema: JsonObject): JsonObject =
+        PluginSchemaSanitizer.sanitizeGeminiToolSchema(schema)
 
     suspend fun callTool(
         pluginId: String,

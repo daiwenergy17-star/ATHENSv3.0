@@ -30,6 +30,7 @@ import com.example.core.omni.NetworkDiscoveryEngine
 import com.example.core.omni.OmniStreamHarvester
 import com.example.core.omni.RootEscalationEngine
 import com.example.core.omni.SystemShellBridge
+import com.example.core.plugins.PluginSchemaSanitizer
 import com.example.core.plugins.UniversalPluginManager
 import com.example.core.protocol.ProtocolEngine
 import com.example.core.protocol.ProtocolJsonCodec
@@ -801,7 +802,10 @@ class SovereignToolRegistry(
                     required = listOf("tool_or_plugin_id")
                 ))
                 universalPluginManager?.dynamicGeminiFunctionDeclarations()?.forEach { dynamicDecl ->
-                    add(dynamicDecl)
+                    val sanitizedDecl = PluginSchemaSanitizer.sanitizeFunctionDeclaration(dynamicDecl)
+                    if (PluginSchemaSanitizer.validateToolSchema(sanitizedDecl).isValid) {
+                        add(sanitizedDecl)
+                    }
                 }
             }
         })
@@ -815,18 +819,20 @@ class SovereignToolRegistry(
     ): JsonObject = buildJsonObject {
         put("name", name)
         put("description", description)
-        putJsonObject("parameters") {
-            put("type", "OBJECT")
-            putJsonObject("properties") {
-                properties.forEach { (key, type, detail) ->
-                    putJsonObject(key) {
-                        put("type", type)
-                        put("description", detail)
+        if (properties.isNotEmpty()) {
+            putJsonObject("parameters") {
+                put("type", "OBJECT")
+                putJsonObject("properties") {
+                    properties.forEach { (key, type, detail) ->
+                        putJsonObject(key) {
+                            put("type", type)
+                            put("description", detail)
+                        }
                     }
                 }
-            }
-            putJsonArray("required") {
-                required.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+                putJsonArray("required") {
+                    required.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+                }
             }
         }
     }

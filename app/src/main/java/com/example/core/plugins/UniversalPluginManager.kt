@@ -11,6 +11,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -65,26 +66,36 @@ class UniversalPluginManager(
                         PluginInstallResult(false, errorMessage = "MCP server discovery requires network (blocked in LOCAL_ONLY)")
                     } else {
                         mcpClient.discoverTools(pluginId, cleanEndpoint, authHeaderJson).fold(
-                            onSuccess = { specs ->
-                                val name = customName.trim().ifBlank { "MCP: ${cleanEndpoint.substringAfter("://").take(28)}" }
-                                val entity = PluginEntity(
-                                    id = pluginId,
-                                    name = name,
-                                    description = "MCP Server (${specs.size} tools)",
-                                    sourceType = sourceType.name,
-                                    endpointOrPath = cleanEndpoint,
-                                    authHeaderOrEnvJson = authHeaderJson,
-                                    toolManifestJson = PluginJsonCodec.encodeSpecs(specs),
-                                    isEnabled = true
-                                )
-                                persistAndReload(entity)
-                                PluginInstallResult(
-                                    success = true,
-                                    plugin = entity,
-                                    discoveredTools = specs,
-                                    message = "เชื่อมต่อ MCP '$name' สำเร็จ พบ ${specs.size} เครื่องมือและพร้อมใช้งานทันทีครับ",
-                                    durationMs = (System.currentTimeMillis() - start).coerceAtLeast(1L)
-                                )
+                            onSuccess = { rawSpecs ->
+                                val (specs, rejectedReasons) = filterValidToolSpecs(rawSpecs)
+                                if (rawSpecs.isNotEmpty() && specs.isEmpty()) {
+                                    PluginInstallResult(
+                                        success = false,
+                                        errorMessage = "MCP tools failed Gemini schema validation: ${rejectedReasons.firstOrNull().orEmpty()}",
+                                        durationMs = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                                    )
+                                } else {
+                                    val name = customName.trim().ifBlank { "MCP: ${cleanEndpoint.substringAfter("://").take(28)}" }
+                                    val entity = PluginEntity(
+                                        id = pluginId,
+                                        name = name,
+                                        description = "MCP Server (${specs.size} tools)",
+                                        sourceType = sourceType.name,
+                                        endpointOrPath = cleanEndpoint,
+                                        authHeaderOrEnvJson = authHeaderJson,
+                                        toolManifestJson = PluginJsonCodec.encodeSpecs(specs),
+                                        isEnabled = true
+                                    )
+                                    persistAndReload(entity)
+                                    val skipSuffix = if (rejectedReasons.isNotEmpty()) " (ข้าม ${rejectedReasons.size} tool ที่ schema ไม่สมบูรณ์)" else ""
+                                    PluginInstallResult(
+                                        success = true,
+                                        plugin = entity,
+                                        discoveredTools = specs,
+                                        message = "เชื่อมต่อ MCP '$name' สำเร็จ พบ ${specs.size} เครื่องมือและพร้อมใช้งานทันทีครับ$skipSuffix",
+                                        durationMs = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                                    )
+                                }
                             },
                             onFailure = { err ->
                                 PluginInstallResult(
@@ -102,25 +113,35 @@ class UniversalPluginManager(
                     } else {
                         openApiImporter.importFromUrlOrJson(pluginId, cleanEndpoint, authHeaderJson).fold(
                             onSuccess = { parsed ->
-                                val name = customName.trim().ifBlank { parsed.title }
-                                val entity = PluginEntity(
-                                    id = pluginId,
-                                    name = name,
-                                    description = parsed.description.ifBlank { "OpenAPI (${parsed.tools.size} endpoints)" },
-                                    sourceType = sourceType.name,
-                                    endpointOrPath = parsed.baseUrl.ifBlank { cleanEndpoint.take(160) },
-                                    authHeaderOrEnvJson = authHeaderJson,
-                                    toolManifestJson = PluginJsonCodec.encodeSpecs(parsed.tools),
-                                    isEnabled = true
-                                )
-                                persistAndReload(entity)
-                                PluginInstallResult(
-                                    success = true,
-                                    plugin = entity,
-                                    discoveredTools = parsed.tools,
-                                    message = "นำเข้า OpenAPI '$name' สำเร็จ พบ ${parsed.tools.size} endpoint และ Hot-Load เข้า ATHENS แล้วครับ",
-                                    durationMs = (System.currentTimeMillis() - start).coerceAtLeast(1L)
-                                )
+                                val (validTools, rejectedReasons) = filterValidToolSpecs(parsed.tools)
+                                if (parsed.tools.isNotEmpty() && validTools.isEmpty()) {
+                                    PluginInstallResult(
+                                        success = false,
+                                        errorMessage = "OpenAPI endpoints failed Gemini schema validation: ${rejectedReasons.firstOrNull().orEmpty()}",
+                                        durationMs = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                                    )
+                                } else {
+                                    val name = customName.trim().ifBlank { parsed.title }
+                                    val entity = PluginEntity(
+                                        id = pluginId,
+                                        name = name,
+                                        description = parsed.description.ifBlank { "OpenAPI (${validTools.size} endpoints)" },
+                                        sourceType = sourceType.name,
+                                        endpointOrPath = parsed.baseUrl.ifBlank { cleanEndpoint.take(160) },
+                                        authHeaderOrEnvJson = authHeaderJson,
+                                        toolManifestJson = PluginJsonCodec.encodeSpecs(validTools),
+                                        isEnabled = true
+                                    )
+                                    persistAndReload(entity)
+                                    val skipSuffix = if (rejectedReasons.isNotEmpty()) " (ข้าม ${rejectedReasons.size} endpoint ที่ schema ไม่สมบูรณ์)" else ""
+                                    PluginInstallResult(
+                                        success = true,
+                                        plugin = entity,
+                                        discoveredTools = validTools,
+                                        message = "นำเข้า OpenAPI '$name' สำเร็จ พบ ${validTools.size} endpoint และ Hot-Load เข้า ATHENS แล้วครับ$skipSuffix",
+                                        durationMs = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                                    )
+                                }
                             },
                             onFailure = { err ->
                                 PluginInstallResult(
@@ -239,19 +260,27 @@ class UniversalPluginManager(
     fun listInstalledPluginsSnapshot(): List<PluginEntity> =
         activePluginMap.values.sortedByDescending { it.installedAt }
 
-    fun dynamicGeminiFunctionDeclarations(): List<JsonObject> {
-        return activeToolLookup.values.map { (_, spec) ->
-            buildJsonObject {
-                put("name", spec.toolName)
-                put("description", spec.description.take(280))
+    fun validateToolSchema(declaration: JsonObject): SchemaValidationResult =
+        PluginSchemaSanitizer.validateToolSchema(declaration)
+
+    internal fun buildFunctionDeclaration(spec: DynamicToolSpec): JsonObject {
+        val rawDecl = buildJsonObject {
+            put("name", spec.toolName)
+            put("description", spec.description.take(280))
+            if (spec.parameters.isNotEmpty()) {
                 putJsonObject("parameters") {
                     put("type", "OBJECT")
                     putJsonObject("properties") {
                         spec.parameters.forEach { param ->
-                            putJsonObject(param.name) {
-                                put("type", mapJsonSchemaType(param.type))
+                            val rawParamSchema = if (param.schemaJson.isNotBlank()) {
+                                runCatching { json.parseToJsonElement(param.schemaJson).jsonObject }.getOrNull()
+                            } else {
+                                null
+                            } ?: buildJsonObject {
+                                put("type", param.type)
                                 put("description", param.description.ifBlank { param.name })
                             }
+                            put(param.name, PluginSchemaSanitizer.sanitizeGeminiToolSchema(rawParamSchema))
                         }
                     }
                     putJsonArray("required") {
@@ -259,6 +288,14 @@ class UniversalPluginManager(
                     }
                 }
             }
+        }
+        return PluginSchemaSanitizer.sanitizeFunctionDeclaration(rawDecl)
+    }
+
+    fun dynamicGeminiFunctionDeclarations(): List<JsonObject> {
+        return activeToolLookup.values.mapNotNull { (_, spec) ->
+            val decl = buildFunctionDeclaration(spec)
+            if (PluginSchemaSanitizer.validateToolSchema(decl).isValid) decl else null
         }
     }
 
@@ -363,6 +400,21 @@ class UniversalPluginManager(
         rebuildHotRegistry(merged)
     }
 
+    private fun filterValidToolSpecs(specs: List<DynamicToolSpec>): Pair<List<DynamicToolSpec>, List<String>> {
+        val valid = mutableListOf<DynamicToolSpec>()
+        val rejected = mutableListOf<String>()
+        specs.forEach { spec ->
+            val decl = buildFunctionDeclaration(spec)
+            val check = PluginSchemaSanitizer.validateToolSchema(decl)
+            if (check.isValid) {
+                valid += spec
+            } else {
+                rejected += "${spec.toolName}: ${check.reason}"
+            }
+        }
+        return valid to rejected
+    }
+
     private fun rebuildHotRegistry(plugins: List<PluginEntity>) {
         activePluginMap.clear()
         activeToolLookup.clear()
@@ -370,7 +422,10 @@ class UniversalPluginManager(
             activePluginMap[plugin.id] = plugin
             if (plugin.isEnabled) {
                 PluginJsonCodec.decodeSpecs(plugin.toolManifestJson).forEach { spec ->
-                    activeToolLookup[spec.toolName] = plugin to spec
+                    val decl = buildFunctionDeclaration(spec)
+                    if (PluginSchemaSanitizer.validateToolSchema(decl).isValid) {
+                        activeToolLookup[spec.toolName] = plugin to spec
+                    }
                 }
             }
         }
@@ -380,14 +435,5 @@ class UniversalPluginManager(
     private fun buildPluginId(sourceType: PluginSourceType, seed: String): String {
         val base = PluginJsonCodec.sanitizeIdentifier(seed.substringAfter("://"), 20)
         return "${sourceType.name.lowercase()}_$base"
-    }
-
-    private fun mapJsonSchemaType(raw: String): String = when (raw.lowercase()) {
-        "integer", "int" -> "INTEGER"
-        "number", "float", "double" -> "NUMBER"
-        "boolean", "bool" -> "BOOLEAN"
-        "array" -> "ARRAY"
-        "object" -> "OBJECT"
-        else -> "STRING"
     }
 }
