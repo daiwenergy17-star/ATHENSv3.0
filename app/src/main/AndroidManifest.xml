@@ -55,7 +55,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.ATHENS"
         android:usesCleartextTraffic="true">
-                <provider
+        <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
             android:multiprocess="false"
