@@ -442,6 +442,20 @@ class RootEscalationEngine(
             }
         }
 
+        // Shizuku Binder fallback (UID 2000); continue to other shell tiers if unavailable/failing.
+        val shizukuBinderResult: Result<String>? = executeViaShizukuUid2000(cmd)
+        if (shizukuBinderResult?.isSuccess == true) {
+            val output = shizukuBinderResult.getOrThrow()
+            return TierExecutionOutcome(
+                tier = AccessTier.PRIVILEGED_SHELL,
+                mechanism = "Shizuku(UID 2000 Binder)",
+                success = true,
+                exitCode = 0,
+                output = output,
+                durationMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
+            )
+        }
+
         // Try local Termux SSH or configured SSH bridge first if loopback/configured
         if (settings.hasBridgeSshDefaults && !request.offlineOnly) {
             val sshRes = systemShellBridge.executeCommand(
@@ -837,14 +851,10 @@ class RootEscalationEngine(
     }
 
     private fun executeViaShizukuUid2000(command: String): Result<String>? {
-        val bridge = runCatching { ShizukuUid2000Bridge(context.packageName) }.getOrNull() ?: return null
-        if (!bridge.isBinderReady() || !bridge.hasPermission()) return null
-        return runCatching {
-            kotlinx.coroutines.runBlocking {
-                kotlinx.coroutines.withTimeout(10_000L) {
-                    bridge.execute(command, 10_000L).getOrThrow()
-                }
-            }
+        if (!ShizukuUid2000Bridge.isReady()) return null
+        return runCatching<String> {
+            ShizukuUid2000Bridge.executeCommand(command, 10_000L)
+                ?: throw IllegalStateException("Shizuku UID 2000 Binder returned no output")
         }
     }
 }
