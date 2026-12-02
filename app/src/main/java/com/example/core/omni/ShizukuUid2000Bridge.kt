@@ -7,6 +7,7 @@ import android.util.Log
 import rikka.shizuku.Shizuku
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import android.content.pm.PackageManager
 
 object ShizukuUid2000Bridge {
     private const val TAG = "ShizukuUid2000Bridge"
@@ -63,4 +64,11 @@ object ShizukuUid2000Bridge {
 
         return result
     }
+
+    fun requestPermission(requestCode = 2000) = runCatching {
+        if (!Shizuku.pingBinder()) return@runCatching false
+        if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) return@runCatching true
+        Shizuku.requestPermission(requestCode)
+        true
+    }.getOrDefault(false)
 }
