@@ -207,6 +207,13 @@ class SovereignPreferences(private val context: Context) {
         context.sovereignDataStore.edit { it[Keys.PROACTIVE_ALERTS_ENABLED] = enabled }
     }
 
+    suspend fun setSovereignOverrideEnabled(enabled: Boolean) {
+        context.sovereignDataStore.edit {
+            it[Keys.SOVEREIGN_OVERRIDE] = enabled
+            it[Keys.AUTOMATIC_TOOL_CALLING] = enabled
+        }
+    }
+
     suspend fun setWebhookBridgeConfig(baseUrl: String, bearerToken: String) {
         context.sovereignDataStore.edit {
             it[Keys.DEFAULT_WEBHOOK_BASE_URL] = baseUrl.trim().trimEnd('/')

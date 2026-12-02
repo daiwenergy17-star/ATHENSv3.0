@@ -6,10 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import android.graphics.Bitmap
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -723,25 +725,68 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `command center bottom navigation switches tabs`() {
+    fun `unified chat tactical deck navigates settings, advanced models, audit logs, and terminal sheet`() {
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("nav_chat").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("unified_chat_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("athens_monogram_background").assertIsDisplayed()
+        composeRule.onNodeWithTag("tactical_deck_button").assertIsDisplayed()
         composeRule.onNodeWithTag("chat_prompt_input").assertIsDisplayed()
-        composeRule.onNodeWithTag("chat_camerax_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("chat_screen_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("voice_mic_button").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("nav_models").performClick()
+        // Open Tactical Deck [+] -> PureSettingsScreen -> Advanced Models -> Back -> Back
+        composeRule.onNodeWithTag("tactical_deck_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tactical_bottom_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("tactical_action_settings").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("pure_settings_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("pure_settings_list").performScrollToNode(hasTestTag("switch_unrestricted_mode"))
+        composeRule.onNodeWithTag("switch_unrestricted_mode").assertIsDisplayed()
+        composeRule.onNodeWithTag("info_system_privilege").assertIsDisplayed()
+        composeRule.onNodeWithTag("pure_settings_list").performScrollToNode(hasTestTag("switch_barge_in"))
+        composeRule.onNodeWithTag("switch_barge_in").assertIsDisplayed()
+        composeRule.onNodeWithTag("switch_ambient_loop").assertIsDisplayed()
+        composeRule.onNodeWithTag("pure_settings_list").performScrollToNode(hasTestTag("info_total_recall_memory"))
+        composeRule.onNodeWithTag("info_total_recall_memory").assertIsDisplayed()
+        composeRule.onNodeWithTag("switch_proactive_worker").assertIsDisplayed()
+        composeRule.onNodeWithTag("pure_settings_list").performScrollToNode(hasTestTag("open_advanced_models_row"))
+        composeRule.onNodeWithTag("info_termux_ssh_node").assertIsDisplayed()
+        composeRule.onNodeWithTag("info_current_build").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("open_advanced_models_row").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("test_gemini_connection_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("models_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("pure_settings_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("unified_chat_screen").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("nav_audit").performClick()
+        // Open Tactical Deck [+] -> Audit Log Screen -> Back
+        composeRule.onNodeWithTag("tactical_deck_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tactical_action_audit").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("audit_filter_all").assertIsDisplayed()
         composeRule.onNodeWithTag("audit_filter_protocol").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("audit_filter_bridge").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("audit_filter_memory").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("audit_filter_vision").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("audit_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("unified_chat_screen").assertIsDisplayed()
+
+        // Open Tactical Deck [+] -> Privileged Terminal Console Sheet
+        composeRule.onNodeWithTag("tactical_deck_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tactical_action_terminal").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("terminal_console_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("terminal_command_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("terminal_run_shell_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("terminal_escalate_button").assertIsDisplayed()
     }
 
     @Test

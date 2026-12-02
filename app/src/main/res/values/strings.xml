@@ -29,5 +29,8 @@
     <string name="athens_accessibility_service_description">Allows ATHENS to read a bounded, password-filtered view of the active screen and perform user-requested accessibility actions across apps. Enable only if you want to use Cross-App Automation.</string>
     <string name="cd_toggle_tool_details">Toggle execution details</string>
     <string name="cd_brain_thinking">ATHENS neural processing indicator</string>
+    <string name="cd_tactical_deck">Open ATHENS Tactical Deck</string>
+    <string name="cd_navigate_back">Back to ATHENS Unified Chat</string>
+    <string name="cd_expand_message">Expand or collapse message</string>
 </resources>
 

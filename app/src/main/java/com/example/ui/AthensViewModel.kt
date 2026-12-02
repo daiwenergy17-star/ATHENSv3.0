@@ -40,12 +40,16 @@ import com.example.data.local.ProtocolEntity
 import com.example.data.local.RoutingPolicy
 import com.example.data.local.SovereignSettings
 import com.example.data.repository.AthensRepository
+import com.example.core.omni.ShizukuUid2000Bridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
@@ -53,6 +57,18 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+
+enum class AthensScreenDestination {
+    UNIFIED_CHAT,
+    PURE_SETTINGS,
+    AUDIT_LOGS,
+    ADVANCED_MODELS
+}
+
+sealed interface AthensUiEvent {
+    data object LaunchCameraCapture : AthensUiEvent
+    data object LaunchScreenCapture : AthensUiEvent
+}
 
 sealed interface ChatStreamUiState {
     data object Idle : ChatStreamUiState
@@ -192,6 +208,18 @@ class AthensViewModel(
     private val _protocolFeedback = MutableStateFlow<String?>(null)
     val protocolFeedback: StateFlow<String?> = _protocolFeedback.asStateFlow()
 
+    private val _currentDestination = MutableStateFlow(AthensScreenDestination.UNIFIED_CHAT)
+    val currentDestination: StateFlow<AthensScreenDestination> = _currentDestination.asStateFlow()
+
+    private val _showTerminalConsole = MutableStateFlow(false)
+    val showTerminalConsole: StateFlow<Boolean> = _showTerminalConsole.asStateFlow()
+
+    private val _isShizukuConnected = MutableStateFlow(ShizukuUid2000Bridge.isReady())
+    val isShizukuConnected: StateFlow<Boolean> = _isShizukuConnected.asStateFlow()
+
+    private val _uiEvents = MutableSharedFlow<AthensUiEvent>(extraBufferCapacity = 8)
+    val uiEvents: SharedFlow<AthensUiEvent> = _uiEvents.asSharedFlow()
+
     init {
         viewModelScope.launch {
             while (isActive) {
@@ -256,6 +284,58 @@ class AthensViewModel(
 
     fun setProactiveAlertsEnabled(enabled: Boolean) {
         viewModelScope.launch { repository.setProactiveAlertsEnabled(enabled) }
+    }
+
+    fun setSovereignOverrideEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setSovereignOverrideEnabled(enabled) }
+    }
+
+    fun refreshShizukuStatus() {
+        _isShizukuConnected.value = ShizukuUid2000Bridge.isReady()
+    }
+
+    fun requestShizukuPermission() {
+        ShizukuUid2000Bridge.requestPermission()
+        refreshShizukuStatus()
+    }
+
+    fun openSettings() {
+        refreshShizukuStatus()
+        _currentDestination.value = AthensScreenDestination.PURE_SETTINGS
+    }
+
+    fun openAuditLogs() {
+        _currentDestination.value = AthensScreenDestination.AUDIT_LOGS
+    }
+
+    fun openAdvancedModels() {
+        _currentDestination.value = AthensScreenDestination.ADVANCED_MODELS
+    }
+
+    fun navigateBackToChat() {
+        _currentDestination.value = AthensScreenDestination.UNIFIED_CHAT
+    }
+
+    fun triggerCameraCapture() {
+        _uiEvents.tryEmit(AthensUiEvent.LaunchCameraCapture)
+    }
+
+    fun triggerScreenCapture() {
+        _uiEvents.tryEmit(AthensUiEvent.LaunchScreenCapture)
+    }
+
+    fun triggerLanScan() {
+        _ammsFeedback.value = AmmsFeedback("กำลังสแกนเครือข่าย LAN...", false)
+        scanLocalNetwork("")
+    }
+
+    fun openTerminalConsole() {
+        refreshShizukuStatus()
+        _showTerminalConsole.value = true
+    }
+
+    fun closeTerminalConsole() {
+        _showTerminalConsole.value = false
     }
 
     fun toggleVoiceInput() {

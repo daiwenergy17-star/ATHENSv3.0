@@ -1,88 +1,63 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.automirrored.filled.ReceiptLong
-import androidx.compose.material.icons.automirrored.outlined.Chat
-import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
-import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavDestination.Companion.hasRoute
-import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
+import com.example.core.omni.ShizukuUid2000Bridge
 import com.example.core.permissions.PermissionHelper
 import com.example.core.vision.CameraXCaptureActivity
-import com.example.service.AthensAmbientService
 import com.example.service.AthensAccessibilityService
+import com.example.service.AthensAmbientService
+import com.example.ui.AthensScreenDestination
+import com.example.ui.AthensUiEvent
 import com.example.ui.AthensViewModel
-import com.example.ui.navigation.AuditRoute
-import com.example.ui.navigation.ChatRoute
-import com.example.ui.navigation.DashboardRoute
-import com.example.ui.navigation.ModelsRoute
+import com.example.ui.components.AthensChampagneGold
 import com.example.ui.screens.AuditLogScreen
-import com.example.ui.screens.ChatScreen
-import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.ModelsScreen
+import com.example.ui.screens.PureSettingsScreen
+import com.example.ui.screens.UnifiedAthensChatScreen
 import com.example.ui.theme.AthensTheme
-import com.example.ui.theme.DeepNavySurface
-import com.example.ui.theme.HolographicCyan
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.SovereignAmber
-import com.example.ui.theme.TextSecondary
-import android.content.pm.PackageManager
-import android.util.Log
-import com.example.core.omni.ShizukuUid2000Bridge
 import rikka.shizuku.Shizuku
 
 class MainActivity : ComponentActivity() {
@@ -132,35 +107,17 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class NavItem(
-    val route: Any,
-    val labelRes: Int,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector,
-    val testTag: String
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AthensCommandShell(viewModel: AthensViewModel) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val navController = rememberNavController()
-    val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentDestination = backStackEntry?.destination
 
+    val currentDestination by viewModel.currentDestination.collectAsStateWithLifecycle()
     val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
-    // ChatMessageEntity stores the measured RouterStreamEvent latency for each completed response.
-    // Restrict the dashboard metric to Gemini REST responses and retain the latest successful value.
-    val latestGeminiLatencyMs = chatMessages.lastOrNull {
-        it.role == "model" && it.engineSource == "CLOUD_GEMINI" && it.latencyMs > 0L
-    }?.latencyMs ?: 0L
-    val chatStreamState by viewModel.chatStreamState.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
-    val liveSessionState by viewModel.liveSessionState.collectAsStateWithLifecycle()
-    val liveMicAmplitude by viewModel.liveMicAmplitude.collectAsStateWithLifecycle()
+    val isShizukuConnected by viewModel.isShizukuConnected.collectAsStateWithLifecycle()
     val models by viewModel.models.collectAsStateWithLifecycle()
     val localEngineState by viewModel.localEngineState.collectAsStateWithLifecycle()
     val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
@@ -171,11 +128,8 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     val connectionTestState by viewModel.connectionTestState.collectAsStateWithLifecycle()
     val memoryCount by viewModel.memoryCount.collectAsStateWithLifecycle()
     val recentMemories by viewModel.recentMemories.collectAsStateWithLifecycle()
-    val sensorySnapshot by viewModel.sensorySnapshot.collectAsStateWithLifecycle()
     val protocols by viewModel.protocols.collectAsStateWithLifecycle()
-    val pinnedProtocols by viewModel.pinnedProtocols.collectAsStateWithLifecycle()
     val activeProtocolId by viewModel.activeProtocolId.collectAsStateWithLifecycle()
-    val protocolFeedback by viewModel.protocolFeedback.collectAsStateWithLifecycle()
     val autonomousState by viewModel.autonomousState.collectAsStateWithLifecycle()
     val omniState by viewModel.omniState.collectAsStateWithLifecycle()
     val evolutionState by viewModel.evolutionState.collectAsStateWithLifecycle()
@@ -191,6 +145,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 permissionSnapshot = PermissionHelper.capture(context)
+                viewModel.refreshShizukuStatus()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -268,15 +223,6 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
         }
     }
 
-    fun triggerVoiceMicWithPermission() {
-        if (PermissionHelper.hasRecordAudioPermission(context)) {
-            viewModel.toggleVoiceInput()
-        } else {
-            pendingMicStartVoice = true
-            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        }
-    }
-
     fun triggerLiveSessionWithPermission() {
         if (PermissionHelper.hasRecordAudioPermission(context)) {
             viewModel.toggleLiveSession(context)
@@ -286,190 +232,125 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
         }
     }
 
-    val navItems = listOf(
-        NavItem(
-            route = DashboardRoute,
-            labelRes = R.string.nav_dashboard,
-            selectedIcon = Icons.Filled.Dashboard,
-            unselectedIcon = Icons.Outlined.Dashboard,
-            testTag = "nav_dashboard"
-        ),
-        NavItem(
-            route = ChatRoute,
-            labelRes = R.string.nav_chat,
-            selectedIcon = Icons.AutoMirrored.Filled.Chat,
-            unselectedIcon = Icons.AutoMirrored.Outlined.Chat,
-            testTag = "nav_chat"
-        ),
-        NavItem(
-            route = ModelsRoute,
-            labelRes = R.string.nav_models,
-            selectedIcon = Icons.Filled.Memory,
-            unselectedIcon = Icons.Outlined.Memory,
-            testTag = "nav_models"
-        ),
-        NavItem(
-            route = AuditRoute,
-            labelRes = R.string.nav_audit,
-            selectedIcon = Icons.AutoMirrored.Filled.ReceiptLong,
-            unselectedIcon = Icons.AutoMirrored.Outlined.ReceiptLong,
-            testTag = "nav_audit"
-        )
-    )
-
-    fun navigateTo(route: Any) {
-        navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
+    LaunchedEffect(viewModel) {
+        viewModel.uiEvents.collect { event ->
+            when (event) {
+                AthensUiEvent.LaunchCameraCapture -> {
+                    context.startActivity(
+                        CameraXCaptureActivity.createIntent(context, autoAnalyze = true)
+                    )
+                }
+                AthensUiEvent.LaunchScreenCapture -> {
+                    requestNotificationIfNeeded()
+                    AthensAmbientService.captureScreenOrRequestConsent(
+                        context = context,
+                        autoAnalyze = true
+                    )
+                }
             }
-            launchSingleTop = true
-            restoreState = true
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 600.dp
-
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = ObsidianVoid,
-            contentWindowInsets = WindowInsets.safeDrawing,
-            topBar = {
-                // The Orb dashboard already carries the ATHENS brand lockup below the orb.
-                // Keep the shared app bar on Chat, Settings, and Audit/Diagnostics only.
-                if (currentDestination?.hasRoute(DashboardRoute::class) != true) {
-                    CenterAlignedTopAppBar(
-                        title = {
-                            Text(
-                                text = "A.T.H.E.N.S.",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = SovereignAmber
-                            )
-                        },
-                        colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                            containerColor = ObsidianVoid,
-                            titleContentColor = SovereignAmber
-                        )
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = Color(0xFF000000)
+    ) {
+        Crossfade(
+            targetState = currentDestination,
+            animationSpec = tween(durationMillis = 180),
+            label = "athens_screen_crossfade"
+        ) { destination ->
+            when (destination) {
+                AthensScreenDestination.UNIFIED_CHAT -> {
+                    UnifiedAthensChatScreen(
+                        viewModel = viewModel,
+                        onToggleLiveVoice = ::triggerLiveSessionWithPermission
                     )
                 }
-            },
-            bottomBar = {
-                if (!useRail) {
-                    NavigationBar(
-                        containerColor = DeepNavySurface,
-                        windowInsets = WindowInsets.navigationBars
-                    ) {
-                        navItems.forEach { item ->
-                            val selected = currentDestination?.hasRoute(item.route::class) == true
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateTo(item.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                        contentDescription = stringResource(item.labelRes)
-                                    )
-                                },
-                                label = { Text(stringResource(item.labelRes)) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = SovereignAmber,
-                                    selectedTextColor = SovereignAmber,
-                                    indicatorColor = Color(0x603A3124),
-                                    unselectedIconColor = TextSecondary,
-                                    unselectedTextColor = TextSecondary
-                                ),
-                                modifier = Modifier.testTag(item.testTag)
-                            )
-                        }
-                    }
+
+                AthensScreenDestination.PURE_SETTINGS -> {
+                    PureSettingsScreen(
+                        settings = settings,
+                        voiceState = voiceState,
+                        isShizukuConnected = isShizukuConnected,
+                        memoryCount = memoryCount,
+                        evolutionState = evolutionState,
+                        onBack = viewModel::navigateBackToChat,
+                        onToggleSovereignOverride = viewModel::setSovereignOverrideEnabled,
+                        onRequestShizukuPermission = viewModel::requestShizukuPermission,
+                        onToggleHandsFreeBargeIn = viewModel::setHandsFreeBargeIn,
+                        onToggleAmbientLoop = ::toggleAmbientServiceAction,
+                        onToggleProactiveWorker = viewModel::setProactiveAlertsEnabled,
+                        onOpenAdvancedModels = viewModel::openAdvancedModels
+                    )
                 }
-            }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                if (useRail) {
-                    NavigationRail(containerColor = DeepNavySurface) {
-                        navItems.forEach { item ->
-                            val selected = currentDestination?.hasRoute(item.route::class) == true
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { navigateTo(item.route) },
-                                icon = {
+
+                AthensScreenDestination.AUDIT_LOGS -> {
+                    BackHandler { viewModel.navigateBackToChat() }
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        TopAppBar(
+                            title = {
+                                Text(
+                                    text = "บันทึกวินิจฉัย • Audit Logs",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color.White
+                                )
+                            },
+                            navigationIcon = {
+                                IconButton(
+                                    onClick = viewModel::navigateBackToChat,
+                                    modifier = Modifier.testTag("audit_back_button")
+                                ) {
                                     Icon(
-                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                        contentDescription = stringResource(item.labelRes)
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = stringResource(R.string.cd_navigate_back),
+                                        tint = AthensChampagneGold
                                     )
-                                },
-                                label = { Text(stringResource(item.labelRes)) },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = HolographicCyan,
-                                    selectedTextColor = HolographicCyan,
-                                    indicatorColor = HolographicCyan.copy(alpha = 0.16f),
-                                    unselectedIconColor = TextSecondary,
-                                    unselectedTextColor = TextSecondary
-                                ),
-                                modifier = Modifier.testTag(item.testTag)
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = Color(0xFF000000),
+                                titleContentColor = Color.White
                             )
-                        }
+                        )
+                        AuditLogScreen(
+                            logs = auditLogs,
+                            activeFilter = auditFilter,
+                            onSelectFilter = viewModel::setAuditFilter,
+                            onClearLogs = viewModel::clearAuditLogs,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
 
-                NavHost(
-                    navController = navController,
-                    startDestination = DashboardRoute,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    composable<DashboardRoute> {
-                        DashboardScreen(
-                            telemetry = telemetry,
-                            settings = settings,
-                            voiceState = voiceState,
-                            liveSessionState = liveSessionState,
-                            liveMicAmplitude = liveMicAmplitude,
-                            latencyMs = latestGeminiLatencyMs,
-                            onOrbClick = { triggerVoiceMicWithPermission() },
-                            onToggleAmbientService = ::toggleAmbientServiceAction,
-                            onToggleFloatingHud = ::toggleFloatingHudAction,
-                            onToggleLiveSession = ::triggerLiveSessionWithPermission,
-                            quickProtocols = pinnedProtocols,
-                            activeProtocolId = activeProtocolId,
-                            protocolFeedback = protocolFeedback,
-                            onRunProtocol = viewModel::runProtocol,
-                            onDismissProtocolFeedback = viewModel::clearProtocolFeedback
-                        )
-                    }
-                    composable<ChatRoute> {
-                        ChatScreen(
-                            messages = chatMessages,
-                            streamState = chatStreamState,
-                            voiceState = voiceState,
-                            settings = settings,
-                            onSendPrompt = viewModel::sendPrompt,
-                            onStopGeneration = viewModel::stopGeneration,
-                            onToggleVoiceMic = { triggerVoiceMicWithPermission() },
-                            onStopVoice = viewModel::stopVoiceActivity,
-                            onClearHistory = viewModel::clearChatHistory,
-                            onDismissError = viewModel::dismissChatError,
-                            sensorySnapshot = sensorySnapshot,
-                            onLaunchCameraX = {
-                                context.startActivity(
-                                    CameraXCaptureActivity.createIntent(context, autoAnalyze = true)
+                AthensScreenDestination.ADVANCED_MODELS -> {
+                    BackHandler { viewModel.openSettings() }
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        TopAppBar(
+                            title = {
+                                Text(
+                                    text = "AMMS & Advanced Engine",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color.White
                                 )
                             },
-                            onCaptureScreen = {
-                                requestNotificationIfNeeded()
-                                AthensAmbientService.captureScreenOrRequestConsent(
-                                    context = context,
-                                    autoAnalyze = true
-                                )
+                            navigationIcon = {
+                                IconButton(
+                                    onClick = viewModel::openSettings,
+                                    modifier = Modifier.testTag("models_back_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = stringResource(R.string.cd_navigate_back),
+                                        tint = AthensChampagneGold
+                                    )
+                                }
                             },
-                            onClearVisualAttachment = viewModel::clearPendingVisualAttachment
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = Color(0xFF000000),
+                                titleContentColor = Color.White
+                            )
                         )
-                    }
-                    composable<ModelsRoute> {
                         ModelsScreen(
                             settings = settings,
                             models = models,
@@ -497,7 +378,12 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             onToggleHandsFreeBargeIn = viewModel::setHandsFreeBargeIn,
                             onToggleProactiveAlerts = viewModel::setProactiveAlertsEnabled,
                             onRequestContextPermissions = {
-                                contextPermissionLauncher.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.ACCESS_COARSE_LOCATION))
+                                contextPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.READ_CALENDAR,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
                             },
                             onSelectVoiceLanguage = viewModel::setVoiceLanguageTag,
                             onSelectGeminiModel = viewModel::setGeminiModelId,
@@ -536,7 +422,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             accessibilityConnected = accessibilityState.connected,
                             activeAccessibilityPackage = accessibilityState.activePackageName,
                             onOpenAccessibilitySettings = {
-                                context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                             },
                             autonomousState = autonomousState,
                             onRunAutonomousGoal = viewModel::runAutonomousGoal,
@@ -561,15 +447,8 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             pluginState = pluginState,
                             onInstallPlugin = viewModel::installUniversalPlugin,
                             onTogglePlugin = viewModel::toggleUniversalPlugin,
-                            onRemovePlugin = viewModel::removeUniversalPlugin
-                        )
-                    }
-                    composable<AuditRoute> {
-                        AuditLogScreen(
-                            logs = auditLogs,
-                            activeFilter = auditFilter,
-                            onSelectFilter = viewModel::setAuditFilter,
-                            onClearLogs = viewModel::clearAuditLogs
+                            onRemovePlugin = viewModel::removeUniversalPlugin,
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
