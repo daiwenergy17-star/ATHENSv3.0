@@ -65,7 +65,7 @@ object ShizukuUid2000Bridge {
         return result
     }
 
-    fun requestPermission(requestCode = 2000) = runCatching {
+    fun requestPermission(requestCode: Int = 2000) = runCatching {
         if (!Shizuku.pingBinder()) return@runCatching false
         if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) return@runCatching true
         Shizuku.requestPermission(requestCode)
