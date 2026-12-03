@@ -3,6 +3,7 @@ package com.example.core.omni
 import android.graphics.BitmapFactory
 import android.os.SystemClock
 import com.example.core.vision.SensoryCortexManager
+import com.example.core.network.AthensBoundedDns
 import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
 import kotlinx.coroutines.CancellationException
@@ -37,7 +38,7 @@ class GlobalWeatherClient(
     private val forecastBaseUrl: String = DEFAULT_FORECAST_URL,
     private val rainViewerBaseUrl: String = DEFAULT_RAINVIEWER_URL
 ) {
-    private val client: OkHttpClient by lazy { baseClient ?: OkHttpClient() }
+    private val client: OkHttpClient by lazy { baseClient ?: OkHttpClient.Builder().dns(AthensBoundedDns).build() }
 
     suspend fun getGlobalWeather(
         locationOrCoords: String,
@@ -246,6 +247,8 @@ class GlobalWeatherClient(
 
     private fun executeHttpGet(url: String, timeoutMs: Long): String {
         val callClient = client.newBuilder()
+            .dns(AthensBoundedDns)
+            .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .build()
