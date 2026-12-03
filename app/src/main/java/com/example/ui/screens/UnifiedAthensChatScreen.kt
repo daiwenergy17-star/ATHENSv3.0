@@ -263,8 +263,8 @@ fun UnifiedAthensChatContent(
 
     LaunchedEffect(messages.size, isThinking, streamingText.length) {
         val totalItems = messages.size +
-            if (streamingText.isNotBlank()) 1 else 0 +
-            if (isThinking) 1 else 0
+            (if (streamingText.isNotBlank()) 1 else 0) +
+            (if (isThinking) 1 else 0)
         if (totalItems > 0) listState.animateScrollToItem(totalItems - 1)
     }
 
