@@ -23,7 +23,7 @@ data class MqttPublishRequest(
     val password: String = "",
     val qos: Int = 0,
     val useTls: Boolean = false,
-    val timeoutMs: Int = 5_000
+    val timeoutMs: Int = 3_000
 )
 
 data class MqttPublishResult(
@@ -127,7 +127,7 @@ class MqttIoTBridge(private val auditLogDao: AuditLogDao) {
 
     companion object {
         const val MIN_TIMEOUT_MS = 500
-        const val MAX_TIMEOUT_MS = 30_000
+        const val MAX_TIMEOUT_MS = 3_000
         const val MAX_PAYLOAD_BYTES = 1_048_576
     }
 }
