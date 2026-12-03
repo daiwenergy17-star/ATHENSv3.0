@@ -33,7 +33,7 @@ class SystemShellBridge(
         val start = SystemClock.elapsedRealtime()
         val cleanCmd = command.trim()
         val requestedMode = ShellExecutionMode.fromString(modeRaw)
-        val effectiveTimeout = timeoutMs.coerceIn(500L, 30_000L)
+        val effectiveTimeout = timeoutMs.coerceIn(250L, ShizukuUid2000Bridge.MAX_OPERATION_TIMEOUT_MS)
 
         if (cleanCmd.isBlank()) {
             val dur = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
