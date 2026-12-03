@@ -43,7 +43,7 @@ class HttpWebhookBridge(
         timeoutMs: Long = DEFAULT_TIMEOUT_MS
     ): WebhookResult {
         val start = SystemClock.elapsedRealtime()
-        val effectiveTimeout = timeoutMs.coerceIn(1_500L, 30_000L)
+        val effectiveTimeout = timeoutMs.coerceIn(250L, 3_000L)
         val normalizedMethod = method.trim().uppercase(Locale.US).ifBlank { "POST" }
         val settings = preferences.currentSettings()
         val resolvedUrl = resolveTargetUrl(url, settings.defaultWebhookBaseUrl)
