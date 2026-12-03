@@ -2,11 +2,10 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,44 +13,46 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.BuildConfig
-import com.example.R
 import com.example.core.evolution.EvolutionSuiteState
 import com.example.core.voice.VoiceCortexState
 import com.example.data.local.SovereignSettings
 import com.example.ui.components.AthensChampagneGold
-import com.example.ui.components.TacticalCyan
-import com.example.ui.theme.EmeraldNominal
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val SettingsCanvas = Color(0xFF000000)
+private val SettingsPrimary = Color(0xFFE8EAF0)
+private val SettingsSecondary = Color(0xFF777E89)
+private val SettingsHairline = Color(0xFF1A1D24)
+private val SettingsAmber = Color(0xFFD4AF6A)
+
 @Composable
 fun PureSettingsScreen(
     settings: SovereignSettings,
@@ -66,321 +67,374 @@ fun PureSettingsScreen(
     onToggleAmbientLoop: () -> Unit,
     onToggleProactiveWorker: (Boolean) -> Unit,
     onOpenAdvancedModels: () -> Unit = {},
+    onToggleFloatingHud: (Boolean) -> Unit = {},
+    activeLocalModelName: String = "Not loaded",
+    permissionsSummary: String = if (isShizukuConnected) "All Granted" else "Review Needed",
+    onOpenPermissions: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
+    var showBridgesDialog by remember { mutableStateOf(false) }
 
-    val sshHost = settings.defaultSshHost.trim().ifBlank { "127.0.0.1" }
-    val sshNodeValue = "$sshHost:${settings.defaultSshPort}"
-    val buildSummary = evolutionState.lastCiStatus
-        ?.takeIf { it.runNumber > 0 || it.commitSha.isNotBlank() }
-        ?.let { ci ->
-            val sha = ci.commitSha.take(7).ifBlank { "main" }
-            "Run #${ci.runNumber} ($sha)"
-        }
-        ?: "v${BuildConfig.VERSION_NAME} (${settings.githubRepo.substringAfter('/')})"
-
-    val systemPrivilegeText = if (isShizukuConnected) {
-        "UID 2000 (CONNECTED)"
-    } else {
-        "UID 2000 (CONNECTED / STANDBY)"
-    }
-
-    Scaffold(
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .testTag("pure_settings_screen"),
-        containerColor = Color(0xFF000000),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "การตั้งค่าระบบ",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = Color.White
-                    )
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("settings_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_navigate_back),
-                            tint = AthensChampagneGold
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color(0xFF000000),
-                    titleContentColor = Color.White
+            .background(SettingsCanvas)
+            .testTag("pure_settings_screen")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(62.dp)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("settings_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = SettingsAmber
                 )
+            }
+            Text(
+                text = "Settings",
+                modifier = Modifier.padding(start = 8.dp),
+                color = SettingsPrimary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Medium
             )
         }
-    ) { innerPadding ->
+
+        HorizontalDivider(color = SettingsHairline, thickness = 0.8.dp)
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .testTag("pure_settings_list"),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .testTag("pure_settings_list")
         ) {
-            // 1. หมวดสมองและสิทธิ์ (BRAIN & SOVEREIGN)
-            item(key = "cat_brain_sovereign") {
-                SettingsCategorySection(title = "BRAIN & SOVEREIGN • สมองและสิทธิ์") {
-                    SettingsSwitchRow(
-                        title = "โหมด Unrestricted (Execute-First)",
-                        subtitle = "ปลดล็อก automaticToolCalling และสั่งงานทันที",
-                        checked = settings.sovereignOverrideEnabled,
-                        onCheckedChange = onToggleSovereignOverride,
-                        testTag = "switch_unrestricted_mode"
-                    )
-                    SettingsRowDivider()
-                    SettingsInfoRow(
-                        title = "สิทธิ์ระดับระบบ",
-                        value = if (isShizukuConnected) "UID 2000 (CONNECTED)" else systemPrivilegeText,
-                        valueColor = if (isShizukuConnected) EmeraldNominal else AthensChampagneGold,
-                        onClick = onRequestShizukuPermission,
-                        testTag = "info_system_privilege"
-                    )
+            item(key = "intelligence_header") {
+                SettingsSectionHeader("INTELLIGENCE")
+            }
+            item(key = "ai_routing") {
+                SettingsValueRow(
+                    title = "AI Routing",
+                    value = settings.routingPolicy.name,
+                    testTag = "setting_ai_routing"
+                )
+            }
+            item(key = "cloud_models") {
+                val modelLabel = if (settings.geminiModelId.contains("3.5", true)) {
+                    "Gemini 3.5"
+                } else {
+                    settings.geminiModelId.removePrefix("models/")
                 }
+                SettingsValueRow(
+                    title = "Cloud & Live Models",
+                    value = modelLabel,
+                    testTag = "setting_cloud_models"
+                )
+            }
+            item(key = "local_models") {
+                SettingsValueRow(
+                    title = "Local Models (AMMS)",
+                    value = activeLocalModelName,
+                    chevron = true,
+                    testTag = "setting_local_models",
+                    onClick = onOpenAdvancedModels
+                )
+            }
+            item(key = "sovereign_override") {
+                SettingsToggleRow(
+                    title = "Sovereign Override",
+                    subtitle = "Founder-controlled execution policy",
+                    checked = settings.sovereignOverrideEnabled,
+                    testTag = "switch_unrestricted_mode",
+                    onCheckedChange = onToggleSovereignOverride
+                )
             }
 
-            // 2. หมวดประสาทสัมผัสและเสียง (VOICE & SENSORY)
-            item(key = "cat_voice_sensory") {
-                SettingsCategorySection(title = "VOICE & SENSORY • ประสาทสัมผัสและเสียง") {
-                    SettingsSwitchRow(
-                        title = "สลับเสียงพูดแทรก (Barge-in)",
-                        subtitle = "แทรกคำสั่งเสียงได้ทันทีระหว่าง ATHENS กำลังพูด",
-                        checked = settings.handsFreeBargeIn,
-                        onCheckedChange = onToggleHandsFreeBargeIn,
-                        testTag = "switch_barge_in"
-                    )
-                    SettingsRowDivider()
-                    SettingsSwitchRow(
-                        title = "Hands-free (Ambient Loop)",
-                        subtitle = "ควบคุมการลอยตัวและรับฟังของ Monogram A",
-                        checked = voiceState.isServiceRunning,
-                        onCheckedChange = { onToggleAmbientLoop() },
-                        testTag = "switch_ambient_loop"
-                    )
-                }
+            item(key = "voice_header") {
+                SettingsSectionHeader("VOICE & INTERFACE")
+            }
+            item(key = "voice_persona") {
+                SettingsValueRow(
+                    title = "Voice & Persona",
+                    value = "Gentleman",
+                    testTag = "setting_voice_persona"
+                )
+            }
+            item(key = "floating_hud") {
+                SettingsToggleRow(
+                    title = "Floating HUD",
+                    subtitle = "Ambient holographic interface",
+                    checked = settings.floatingHudEnabled,
+                    testTag = "switch_floating_hud",
+                    onCheckedChange = onToggleFloatingHud
+                )
+            }
+            item(key = "ambient_listening") {
+                SettingsToggleRow(
+                    title = "Ambient Listening",
+                    subtitle = "Background voice service",
+                    checked = voiceState.isServiceRunning,
+                    testTag = "switch_ambient_loop",
+                    onCheckedChange = { onToggleAmbientLoop() }
+                )
+            }
+            item(key = "barge_in") {
+                SettingsToggleRow(
+                    title = "Hands-free Barge-in",
+                    subtitle = "Allow voice interruption while ATHENS speaks",
+                    checked = settings.handsFreeBargeIn,
+                    testTag = "switch_barge_in",
+                    onCheckedChange = onToggleHandsFreeBargeIn
+                )
             }
 
-            // 3. หมวดความจำและสัญชาตญาณ (MEMORY & PROACTIVE)
-            item(key = "cat_memory_proactive") {
-                SettingsCategorySection(title = "MEMORY & PROACTIVE • ความจำและสัญชาตญาณ") {
-                    SettingsInfoRow(
-                        title = "Total Recall Memory",
-                        value = if (memoryCount > 0) {
-                            "FTS5 + Knowledge Graph (Active • $memoryCount)"
-                        } else {
-                            "FTS5 + Knowledge Graph (Active)"
-                        },
-                        valueColor = TacticalCyan,
-                        testTag = "info_total_recall_memory"
-                    )
-                    SettingsRowDivider()
-                    SettingsSwitchRow(
-                        title = "การแจ้งเตือนเชิงรุก (Proactive Worker)",
-                        subtitle = "ติดตามสถานะเครื่อง, ปฏิทิน และเหตุการณ์สำคัญเบื้องหลัง",
-                        checked = settings.proactiveAlertsEnabled,
-                        onCheckedChange = onToggleProactiveWorker,
-                        testTag = "switch_proactive_worker"
-                    )
-                }
+            item(key = "memory_header") {
+                SettingsSectionHeader("MEMORY & AUTOMATION")
             }
-
-            // 4. หมวดโครงข่ายและระบบ (SYSTEM & EVOLUTION)
-            item(key = "cat_system_evolution") {
-                SettingsCategorySection(title = "SYSTEM & EVOLUTION • โครงข่ายและระบบ") {
-                    SettingsInfoRow(
-                        title = "สถานะโหนด Termux SSH",
-                        value = sshNodeValue,
-                        valueColor = TacticalCyan,
-                        testTag = "info_termux_ssh_node"
-                    )
-                    SettingsRowDivider()
-                    SettingsInfoRow(
-                        title = "บิลด์ปัจจุบัน",
-                        value = buildSummary,
-                        valueColor = AthensChampagneGold,
-                        testTag = "info_current_build"
-                    )
-                    SettingsRowDivider()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onOpenAdvancedModels)
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
-                            .testTag("open_advanced_models_row"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "จัดการโมเดล AMMS / API Key / Plugins",
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                color = Color.White
-                            )
-                            Text(
-                                text = "เปิดคอนโซลโมเดลและปลั๊กอินขั้นสูง",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                                color = Color(0xFF9CA3AF)
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = AthensChampagneGold,
-                            modifier = Modifier.size(20.dp)
-                        )
+            item(key = "total_recall") {
+                SettingsValueRow(
+                    title = "Total Recall Memory",
+                    value = if (memoryCount > 0) "Active • $memoryCount" else "Active",
+                    testTag = "info_total_recall_memory"
+                )
+            }
+            item(key = "bridges") {
+                SettingsValueRow(
+                    title = "Bridges (HTTP • SSH • MQTT)",
+                    value = "",
+                    chevron = true,
+                    testTag = "setting_bridges",
+                    onClick = { showBridgesDialog = true }
+                )
+            }
+            item(key = "permissions") {
+                SettingsValueRow(
+                    title = "System Permissions",
+                    value = permissionsSummary,
+                    valueColor = if (permissionsSummary == "All Granted") {
+                        Color(0xFF57D99B)
+                    } else {
+                        SettingsSecondary
+                    },
+                    chevron = true,
+                    testTag = "setting_permissions",
+                    onClick = {
+                        if (!isShizukuConnected) onRequestShizukuPermission()
+                        else onOpenPermissions()
                     }
+                )
+            }
+            item(key = "proactive_worker") {
+                SettingsToggleRow(
+                    title = "Proactive Automation",
+                    subtitle = "Background alerts and context monitoring",
+                    checked = settings.proactiveAlertsEnabled,
+                    testTag = "switch_proactive_worker",
+                    onCheckedChange = onToggleProactiveWorker
+                )
+            }
+        }
+    }
+
+    if (showBridgesDialog) {
+        AlertDialog(
+            onDismissRequest = { showBridgesDialog = false },
+            containerColor = Color(0xFF0B0D11),
+            titleContentColor = SettingsPrimary,
+            textContentColor = SettingsSecondary,
+            title = {
+                Text(
+                    "SYSTEM BRIDGES",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    color = SettingsAmber,
+                    fontSize = 13.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    BridgeStatusLine(
+                        "HTTP / Webhook",
+                        if (settings.defaultWebhookBaseUrl.isNotBlank()) "Configured" else "Not configured"
+                    )
+                    BridgeStatusLine(
+                        "Termux / SSH",
+                        if (settings.hasBridgeSshDefaults) {
+                            "${settings.defaultSshHost}:${settings.defaultSshPort}"
+                        } else "Not configured"
+                    )
+                    BridgeStatusLine("MQTT / IoT", "Bridge module available")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBridgesDialog = false }) {
+                    Text("Close", color = SettingsAmber)
                 }
             }
-
-            item {
-                Spacer(modifier = Modifier.height(16.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsCategorySection(
-    title: String,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .widthIn(max = 640.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = JetBrainsMonoFontFamily,
-                letterSpacing = 0.8.sp
-            ),
-            color = AthensChampagneGold,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        )
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = Color(0xFF0F1117),
-            border = BorderStroke(0.75.dp, Color(0xFF20242E)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(content = content)
-        }
-    }
-}
-
-@Composable
-private fun SettingsSwitchRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium
-                ),
-                color = Color.White
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
-                color = Color(0xFF9CA3AF)
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.Black,
-                checkedTrackColor = AthensChampagneGold,
-                uncheckedThumbColor = Color(0xFF9CA3AF),
-                uncheckedTrackColor = Color(0xFF1F2430),
-                uncheckedBorderColor = Color(0xFF313746)
-            ),
-            modifier = Modifier.testTag(testTag)
         )
     }
 }
 
 @Composable
-private fun SettingsInfoRow(
+private fun SettingsSectionHeader(title: String) {
+    Text(
+        text = title,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 22.dp, end = 18.dp, top = 26.dp, bottom = 9.dp),
+        color = SettingsAmber.copy(alpha = 0.78f),
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = 2.sp,
+        fontFamily = JetBrainsMonoFontFamily
+    )
+}
+
+@Composable
+private fun SettingsValueRow(
     title: String,
     value: String,
-    valueColor: Color,
+    valueColor: Color = SettingsSecondary,
+    chevron: Boolean = false,
     testTag: String,
     onClick: (() -> Unit)? = null
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Medium
-            ),
-            color = Color.White,
-            modifier = Modifier.weight(0.45f)
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontSize = 11.5.sp,
-                fontFamily = JetBrainsMonoFontFamily,
-                fontWeight = FontWeight.SemiBold
-            ),
-            color = valueColor
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 58.dp)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(horizontal = 22.dp, vertical = 10.dp)
+                .testTag(testTag),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = title,
+                color = SettingsPrimary,
+                fontSize = 14.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (value.isNotBlank()) {
+                    Text(
+                        text = value,
+                        color = valueColor,
+                        fontSize = 12.sp
+                    )
+                }
+                if (chevron) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "Open",
+                        tint = SettingsSecondary,
+                        modifier = Modifier
+                            .padding(start = 5.dp)
+                            .size(19.dp)
+                    )
+                }
+            }
+        }
+        HorizontalDivider(
+            modifier = Modifier.padding(start = 22.dp, end = 18.dp),
+            color = SettingsHairline,
+            thickness = 0.8.dp
         )
     }
 }
 
 @Composable
-private fun SettingsRowDivider() {
-    HorizontalDivider(
-        thickness = 0.5.dp,
-        color = Color(0xFF1E222C),
-        modifier = Modifier.padding(horizontal = 16.dp)
+private fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .padding(horizontal = 22.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onCheckedChange(!checked) }
+            ) {
+                Text(title, color = SettingsPrimary, fontSize = 14.sp)
+                Text(
+                    subtitle,
+                    color = SettingsSecondary,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp
+                )
+            }
+            AthensGoldSwitch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                modifier = Modifier.testTag(testTag)
+            )
+        }
+        HorizontalDivider(
+            modifier = Modifier.padding(start = 22.dp, end = 18.dp),
+            color = SettingsHairline,
+            thickness = 0.8.dp
+        )
+    }
+}
+
+@Composable
+private fun AthensGoldSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val thumb = if (checked) SettingsAmber else Color(0xFF8B9099)
+    val track = if (checked) Color(0xFF70572D) else Color(0xFF282B31)
+
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier
+            .scale(0.88f)
+            .then(
+                if (checked) {
+                    Modifier.shadow(
+                        elevation = 4.dp,
+                        shape = CircleShape,
+                        ambientColor = SettingsAmber.copy(alpha = 0.24f),
+                        spotColor = SettingsAmber.copy(alpha = 0.24f)
+                    )
+                } else Modifier
+            ),
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = thumb,
+            checkedTrackColor = track,
+            checkedBorderColor = SettingsAmber.copy(alpha = 0.75f),
+            uncheckedThumbColor = thumb,
+            uncheckedTrackColor = track,
+            uncheckedBorderColor = SettingsHairline
+        )
     )
+}
+
+@Composable
+private fun BridgeStatusLine(label: String, status: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = SettingsPrimary, fontSize = 12.sp)
+        Text(status, color = SettingsSecondary, fontSize = 11.sp)
+    }
 }
