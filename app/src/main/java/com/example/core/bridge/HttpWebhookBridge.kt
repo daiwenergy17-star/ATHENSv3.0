@@ -4,6 +4,7 @@ import android.os.SystemClock
 import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.SovereignPreferences
+import com.example.core.network.AthensBoundedDns
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -80,6 +81,8 @@ class HttpWebhookBridge(
             withTimeout(effectiveTimeout) {
                 withContext(Dispatchers.IO) {
                     val callClient = lazyBaseClient.newBuilder()
+                         .dns(AthensBoundedDns)
+                        .callTimeout(effectiveTimeout, TimeUnit.MILLISECONDS)
                         .connectTimeout(effectiveTimeout, TimeUnit.MILLISECONDS)
                         .readTimeout(effectiveTimeout, TimeUnit.MILLISECONDS)
                         .writeTimeout(effectiveTimeout, TimeUnit.MILLISECONDS)
