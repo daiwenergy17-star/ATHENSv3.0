@@ -313,7 +313,11 @@ class GeminiRestClient(
                 var shouldRetry503 = false
                 var retryDelayMs = 0L
                 val result: Result<String>? = withTimeout(3_000L) {
-                    client.newCall(request).execute().use { response ->
+                    client.newBuilder()
+                        .callTimeout(3_000L, TimeUnit.MILLISECONDS)
+                        .build()
+                        .newCall(request)
+                        .execute().use { response ->
                         if (response.code == 503 && attemptIndex < RETRY_503_DELAYS_MS.size) {
                             retryDelayMs = RETRY_503_DELAYS_MS[attemptIndex]
                             shouldRetry503 = true
@@ -394,7 +398,11 @@ class GeminiRestClient(
                 var shouldRetry503 = false
                 var retryDelayMs = 0L
                 val result: Result<String>? = withTimeout(timeoutMs.coerceIn(250L, 3_000L)) {
-                    client.newCall(request).execute().use { response ->
+                    client.newBuilder()
+                        .callTimeout(timeoutMs.coerceIn(250L, 3_000L), TimeUnit.MILLISECONDS)
+                        .build()
+                        .newCall(request)
+                        .execute().use { response ->
                         if (response.code == 503 && attemptIndex < RETRY_503_DELAYS_MS.size) {
                             retryDelayMs = RETRY_503_DELAYS_MS[attemptIndex]
                             shouldRetry503 = true
