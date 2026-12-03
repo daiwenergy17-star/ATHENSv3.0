@@ -10,6 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,24 +40,34 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.Screenshot
-import androidx.compose.material.icons.filled.Sensors
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.FactCheck
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.Radar
+import androidx.compose.material.icons.outlined.Screenshot
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Sensors
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -63,8 +75,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.DrawerValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,8 +84,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -96,20 +110,26 @@ import com.example.core.voice.GeminiLiveSessionState
 import com.example.core.voice.VoiceCortexState
 import com.example.core.voice.VoicePhase
 import com.example.data.local.ChatMessageEntity
+import com.example.data.local.MemoryEntryEntity
 import com.example.ui.AmmsFeedback
 import com.example.ui.AthensViewModel
 import com.example.ui.ChatStreamUiState
+import com.example.ui.components.AthensChampagneGold
 import com.example.ui.components.AthensMessageItem
 import com.example.ui.components.BrainDotsThinkingIndicator
-import com.example.ui.components.AthensChampagneGold
 import com.example.ui.components.MarkdownText
 import com.example.ui.components.TacticalCyan
 import com.example.ui.components.UserMessageItem
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.EmeraldNominal
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val DrawerBlack = Color(0xFF090B0E)
+private val CanvasBlack = Color(0xFF000000)
+private val DrawerMuted = Color(0xFF747D89)
+private val DrawerDivider = Color(0xFF1A1D24)
+
 @Composable
 fun UnifiedAthensChatScreen(
     viewModel: AthensViewModel,
@@ -125,6 +145,7 @@ fun UnifiedAthensChatScreen(
     val showTerminalConsole by viewModel.showTerminalConsole.collectAsStateWithLifecycle()
     val omniState by viewModel.omniState.collectAsStateWithLifecycle()
     val isShizukuConnected by viewModel.isShizukuConnected.collectAsStateWithLifecycle()
+    val memorySearchResults by viewModel.memorySearchResults.collectAsStateWithLifecycle()
 
     UnifiedAthensChatContent(
         messages = messages,
@@ -136,6 +157,7 @@ fun UnifiedAthensChatScreen(
         omniState = omniState,
         showTerminalConsole = showTerminalConsole,
         isShizukuConnected = isShizukuConnected,
+        memorySearchResults = memorySearchResults,
         onSendPrompt = viewModel::sendPrompt,
         onStopGeneration = viewModel::stopGeneration,
         onToggleLiveVoice = onToggleLiveVoice,
@@ -150,9 +172,14 @@ fun UnifiedAthensChatScreen(
         onTriggerLanScan = viewModel::triggerLanScan,
         onOpenTerminalConsole = viewModel::openTerminalConsole,
         onCloseTerminalConsole = viewModel::closeTerminalConsole,
-        onExecuteShell = { cmd -> viewModel.executeSystemShell(cmd, "AUTO") },
-        onExecuteWithEscalation = { cmd -> viewModel.executeWithEscalation("Shell Console", cmd, "AUTO") },
+        onExecuteShell = { command -> viewModel.executeSystemShell(command, "AUTO") },
+        onExecuteWithEscalation = { command ->
+            viewModel.executeWithEscalation("Shell Console", command, "AUTO")
+        },
         onOpenAuditLogs = viewModel::openAuditLogs,
+        onOpenModels = viewModel::openAdvancedModels,
+        onRunProtocol = viewModel::runProtocol,
+        onSearchMemory = viewModel::searchMemories,
         modifier = modifier
     )
 }
@@ -186,46 +213,44 @@ fun UnifiedAthensChatContent(
     onExecuteShell: (String) -> Unit,
     onExecuteWithEscalation: (String) -> Unit,
     onOpenAuditLogs: () -> Unit,
+    memorySearchResults: List<MemoryEntryEntity> = emptyList(),
+    onSearchMemory: (String) -> Unit = {},
+    onOpenModels: () -> Unit = {},
+    onRunProtocol: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var inputText by rememberSaveable { mutableStateOf("") }
-    var showActionSheet by rememberSaveable { mutableStateOf(false) }
+    var drawerSearch by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val drawerScope = rememberCoroutineScope()
 
     val isThinking = streamState is ChatStreamUiState.Routing ||
         streamState is ChatStreamUiState.ExecutingTool ||
         streamState is ChatStreamUiState.Streaming
-    val isLiveVoiceActive = liveSessionState.status == GeminiLiveConnectionStatus.Listening ||
-        liveSessionState.status == GeminiLiveConnectionStatus.Speaking ||
-        liveSessionState.status == GeminiLiveConnectionStatus.Connecting ||
-        liveSessionState.status == GeminiLiveConnectionStatus.Interrupted ||
-        voiceState.phase == VoicePhase.LISTENING ||
-        voiceState.phase == VoicePhase.SPEAKING
+    val isLiveVoiceActive =
+        liveSessionState.status == GeminiLiveConnectionStatus.Listening ||
+            liveSessionState.status == GeminiLiveConnectionStatus.Speaking ||
+            liveSessionState.status == GeminiLiveConnectionStatus.Connecting ||
+            liveSessionState.status == GeminiLiveConnectionStatus.Interrupted ||
+            voiceState.phase == VoicePhase.LISTENING ||
+            voiceState.phase == VoicePhase.SPEAKING
     val isSpeaking = voiceState.phase == VoicePhase.SPEAKING ||
         liveSessionState.status == GeminiLiveConnectionStatus.Speaking
-
-    val pulseTransition = rememberInfiniteTransition(label = "monogram_pulse_transition")
     val isActiveGlow = isSpeaking || isThinking
-    val pulseMin = when {
-        isActiveGlow -> 0.80f
-        messages.isEmpty() -> 0.88f
-        else -> 0.55f
-    }
-    val pulseMax = when {
-        isActiveGlow || messages.isEmpty() -> 1.00f
-        else -> 0.70f
-    }
+
+    val pulseTransition = rememberInfiniteTransition(label = "athens_monogram_pulse")
     val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = pulseMin,
-        targetValue = pulseMax,
+        initialValue = if (isActiveGlow) 0.85f else 0.35f,
+        targetValue = if (isActiveGlow) 0.65f else 0.42f,
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = if (isActiveGlow) 550 else 2400,
+                durationMillis = if (isActiveGlow) 850 else 2_600,
                 easing = FastOutSlowInEasing
             ),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "monogram_pulse_alpha"
+        label = "athens_monogram_alpha"
     )
 
     val streamingText = (streamState as? ChatStreamUiState.Streaming)?.partialText.orEmpty()
@@ -237,201 +262,263 @@ fun UnifiedAthensChatContent(
     }
 
     LaunchedEffect(messages.size, isThinking, streamingText.length) {
-        val totalItems = messages.size + (if (isThinking) 1 else 0)
-        if (totalItems > 0) {
-            listState.animateScrollToItem(totalItems - 1)
-        }
+        val totalItems = messages.size +
+            if (streamingText.isNotBlank()) 1 else 0 +
+            if (isThinking) 1 else 0
+        if (totalItems > 0) listState.animateScrollToItem(totalItems - 1)
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color(0xFF000000))
-            .testTag("unified_chat_screen")
-    ) {
-        // Layer 1: Pure Black Background + Full-Screen Centered Champagne-Gold Monogram "A"
-        Image(
-            painter = painterResource(id = R.drawable.bg_athens_monogram),
-            contentDescription = stringResource(R.string.cd_core_banner),
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = pulseAlpha }
-                .testTag("athens_monogram_background")
-        )
-
-        // Layer 2: Foreground Chat + Status Strip + Clean Bottom Input Bar
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-                .widthIn(max = 760.dp)
-                .align(Alignment.TopCenter)
-        ) {
-            // Minimal discreet utility strip (Live Voice indicator + Clear History only when messages exist)
-            if (messages.isNotEmpty() || isLiveVoiceActive) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (isLiveVoiceActive) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.clickable { onStopVoice() }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .background(TacticalCyan, CircleShape)
-                            )
-                            Text(
-                                text = "LIVE VOICE • ${liveSessionState.status.name}",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.sp,
-                                    fontFamily = JetBrainsMonoFontFamily
-                                ),
-                                color = TacticalCyan
-                            )
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.width(1.dp))
-                    }
-
-                    if (messages.isNotEmpty()) {
-                        IconButton(
-                            onClick = onClearHistory,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("clear_chat_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.DeleteSweep,
-                                contentDescription = stringResource(R.string.cd_clear_chat),
-                                tint = Color(0xFF6B7280),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Transient Banners (Feedback / Error / Pending Visual Frame)
-            AnimatedVisibility(visible = feedback != null) {
-                if (feedback != null) {
-                    val accent = if (feedback.isError) CrimsonAlert else AthensChampagneGold
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFF0F1117).copy(alpha = 0.92f),
-                        border = BorderStroke(0.75.dp, accent.copy(alpha = 0.55f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                            .testTag("tactical_feedback_banner")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = feedback.message,
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                color = accent,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = onDismissFeedback,
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = stringResource(R.string.cd_stop_generation),
-                                    tint = accent,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            val pendingVisual = sensorySnapshot.pendingAttachment
-            AnimatedVisibility(visible = pendingVisual != null) {
-                if (pendingVisual != null) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = AthensChampagneGold.copy(alpha = 0.14f),
-                        border = BorderStroke(0.75.dp, AthensChampagneGold.copy(alpha = 0.6f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                            .testTag("chat_visual_attachment_chip")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "แนบภาพ: ${pendingVisual.label.ifBlank { pendingVisual.sourceType }}",
-                                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                                color = AthensChampagneGold,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = onClearVisualAttachment,
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .testTag("clear_visual_attachment_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = stringResource(R.string.cd_clear_visual),
-                                    tint = AthensChampagneGold,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Chat History Stream (LazyColumn)
-            LazyColumn(
-                state = listState,
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = !showTerminalConsole,
+        drawerContent = {
+            ModalDrawerSheet(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .fillMaxWidth(0.82f)
+                    .fillMaxHeight()
+                    .border(
+                        BorderStroke(0.8.dp, Color(0xFF272D36)),
+                        RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp)
+                    )
+                    .testTag("athens_navigation_drawer"),
+                drawerContainerColor = DrawerBlack,
+                drawerContentColor = Color.White
             ) {
-                items(messages, key = { it.id }) { msg ->
-                    if (msg.role == "user") {
-                        UserMessageItem(message = msg.content)
-                    } else {
-                        AthensMessageItem(
-                            content = msg.content,
-                            engineSource = msg.engineSource,
-                            latencyMs = msg.latencyMs,
-                            toolCallsJson = msg.toolCallsJson
-                        )
+                AthensNavigationDrawerContent(
+                    searchQuery = drawerSearch,
+                    onSearchQueryChange = { query ->
+                        drawerSearch = query
+                        onSearchMemory(query)
+                    },
+                    recentMessages = messages.filter { it.role == "user" }.takeLast(6).asReversed(),
+                    memoryResults = memorySearchResults,
+                    onNewChat = {
+                        drawerScope.launch { drawerState.close() }
+                        onClearHistory()
+                    },
+                    onRunProtocol = { name ->
+                        drawerScope.launch { drawerState.close() }
+                        onRunProtocol(name)
+                    },
+                    onOpenModels = {
+                        drawerScope.launch { drawerState.close() }
+                        onOpenModels()
+                    },
+                    onOpenAudit = {
+                        drawerScope.launch { drawerState.close() }
+                        onOpenAuditLogs()
+                    },
+                    onSelectRecent = { selected ->
+                        drawerScope.launch {
+                            drawerState.close()
+                            val index = messages.indexOfFirst { it.id == selected.id }
+                            if (index >= 0) listState.animateScrollToItem(index)
+                        }
+                    },
+                    onOpenCamera = {
+                        drawerScope.launch { drawerState.close() }
+                        onTriggerCameraCapture()
+                    },
+                    onOpenScreenCapture = {
+                        drawerScope.launch { drawerState.close() }
+                        onTriggerScreenCapture()
+                    },
+                    onOpenLanScan = {
+                        drawerScope.launch { drawerState.close() }
+                        onTriggerLanScan()
+                    },
+                    onOpenTerminal = {
+                        drawerScope.launch { drawerState.close() }
+                        onOpenTerminalConsole()
+                    },
+                    onOpenSettings = {
+                        drawerScope.launch { drawerState.close() }
+                        onOpenSettings()
+                    }
+                )
+            }
+        }
+    ) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(CanvasBlack)
+                .testTag("unified_chat_screen")
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.bg_athens_monogram),
+                contentDescription = stringResource(R.string.cd_core_banner),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = pulseAlpha }
+                    .testTag("athens_monogram_background")
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .widthIn(max = 760.dp)
+                    .align(Alignment.TopCenter)
+            ) {
+                if (messages.isNotEmpty() || isLiveVoiceActive) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isLiveVoiceActive) {
+                            Row(
+                                modifier = Modifier.clickable(onClick = onStopVoice),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(7.dp)
+                                        .background(TacticalCyan, CircleShape)
+                                )
+                                Text(
+                                    text = "LIVE VOICE • ${liveSessionState.status.name}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        fontFamily = JetBrainsMonoFontFamily
+                                    ),
+                                    color = TacticalCyan
+                                )
+                            }
+                        } else {
+                            Spacer(Modifier.width(1.dp))
+                        }
+
+                        if (messages.isNotEmpty()) {
+                            IconButton(
+                                onClick = onClearHistory,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("clear_chat_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteSweep,
+                                    contentDescription = stringResource(R.string.cd_clear_chat),
+                                    tint = Color(0xFF6B7280),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
-                if (streamState is ChatStreamUiState.Streaming && streamState.partialText.isNotBlank()) {
-                    item(key = "streaming_partial") {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                AnimatedVisibility(visible = feedback != null) {
+                    feedback?.let {
+                        val accent = if (it.isError) CrimsonAlert else AthensChampagneGold
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFF0F1117).copy(alpha = 0.92f),
+                            border = BorderStroke(0.75.dp, accent.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .testTag("tactical_feedback_banner")
                         ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = it.message,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                    color = accent,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = onDismissFeedback,
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Close,
+                                        contentDescription = "Dismiss feedback",
+                                        tint = accent,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val pendingVisual = sensorySnapshot.pendingAttachment
+                AnimatedVisibility(visible = pendingVisual != null) {
+                    pendingVisual?.let {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = AthensChampagneGold.copy(alpha = 0.14f),
+                            border = BorderStroke(0.75.dp, AthensChampagneGold.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .testTag("chat_visual_attachment_chip")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "แนบภาพ: ${it.label.ifBlank { it.sourceType }}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                                    color = AthensChampagneGold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = onClearVisualAttachment,
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .testTag("clear_visual_attachment_button")
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Close,
+                                        contentDescription = stringResource(R.string.cd_clear_visual),
+                                        tint = AthensChampagneGold,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    items(messages, key = { it.id }) { message ->
+                        if (message.role == "user") {
+                            UserMessageItem(message = message.content)
+                        } else {
+                            AthensMessageItem(
+                                content = message.content,
+                                engineSource = message.engineSource,
+                                latencyMs = message.latencyMs,
+                                toolCallsJson = message.toolCallsJson
+                            )
+                        }
+                    }
+
+                    if (streamState is ChatStreamUiState.Streaming &&
+                        streamState.partialText.isNotBlank()
+                    ) {
+                        item(key = "streaming_partial") {
                             MarkdownText(
                                 markdown = streamState.partialText,
                                 baseStyle = MaterialTheme.typography.bodyMedium.copy(
@@ -442,459 +529,591 @@ fun UnifiedAthensChatContent(
                             )
                         }
                     }
-                }
 
-                if (isThinking) {
-                    item(key = "thinking_indicator") {
-                        BrainDotsThinkingIndicator(
-                            isThinking = true,
-                            statusSubtitle = statusSubtitle,
-                            onStopGeneration = onStopGeneration
-                        )
+                    if (isThinking) {
+                        item(key = "thinking_indicator") {
+                            BrainDotsThinkingIndicator(
+                                isThinking = true,
+                                statusSubtitle = statusSubtitle,
+                                onStopGeneration = onStopGeneration
+                            )
+                        }
                     }
-                }
 
-                if (streamState is ChatStreamUiState.Error) {
-                    item(key = "stream_error") {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = CrimsonAlert.copy(alpha = 0.14f),
-                            border = BorderStroke(0.8.dp, CrimsonAlert.copy(alpha = 0.65f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                    if (streamState is ChatStreamUiState.Error) {
+                        item(key = "stream_error") {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = CrimsonAlert.copy(alpha = 0.14f),
+                                border = BorderStroke(0.8.dp, CrimsonAlert.copy(alpha = 0.65f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = streamState.message,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                    color = CrimsonAlert,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(onClick = onDismissError) {
-                                    Text("ปิด", color = CrimsonAlert, fontSize = 12.sp)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = streamState.message,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                        color = CrimsonAlert,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = onDismissError) {
+                                        Text("ปิด", color = CrimsonAlert, fontSize = 12.sp)
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            // Layer 3: Ultra-Clean Bottom Input Bar ([+] + TextField + Mic/Send)
-            Surface(
-                color = Color(0xFF0D0E11).copy(alpha = 0.90f),
-                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
+                Surface(
+                    color = Color(0xFF11151B).copy(alpha = 0.90f),
+                    shape = RoundedCornerShape(27.dp),
+                    border = BorderStroke(0.7.dp, Color(0xFF303741)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    // Leftmost: [+] Champagne Gold button in 42.dp dark circle
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF181C24))
-                            .minimumInteractiveComponentSize(),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         IconButton(
-                            onClick = { showActionSheet = true },
+                            onClick = { drawerScope.launch { drawerState.open() } },
                             modifier = Modifier
                                 .size(42.dp)
                                 .testTag("tactical_deck_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = stringResource(R.string.cd_tactical_deck),
+                                imageVector = Icons.Outlined.Menu,
+                                contentDescription = "Open navigation drawer",
                                 tint = AthensChampagneGold,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(23.dp)
                             )
                         }
-                    }
 
-                    // Center: Borderless transparent TextField
-                    TextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        placeholder = {
-                            Text(
-                                text = "ถามหรือสั่งงาน ATHENS...",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                                color = Color(0xFF8B909A),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.sp,
-                            color = Color.White
-                        ),
-                        maxLines = 4,
-                        keyboardOptions = KeyboardOptions(
-                            imeAction = if (inputText.isNotBlank() && !isThinking) ImeAction.Send else ImeAction.Default
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onSend = {
-                                if (inputText.isNotBlank() && !isThinking) {
-                                    val toSend = inputText
-                                    inputText = ""
-                                    onSendPrompt(toSend)
-                                }
-                            }
-                        ),
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            disabledContainerColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            disabledIndicatorColor = Color.Transparent,
-                            cursorColor = AthensChampagneGold
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("chat_prompt_input")
-                    )
-
-                    // Rightmost: Mic (when empty) or ArrowUpward Send (when text entered)
-                    if (inputText.isBlank()) {
-                        IconButton(
-                            onClick = onToggleLiveVoice,
-                            modifier = Modifier
-                                .size(42.dp)
-                                .minimumInteractiveComponentSize()
-                                .testTag("voice_mic_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Mic,
-                                contentDescription = stringResource(R.string.cd_voice_mic),
-                                tint = if (isLiveVoiceActive) TacticalCyan else AthensChampagneGold,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(AthensChampagneGold)
-                                .minimumInteractiveComponentSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            IconButton(
-                                onClick = {
+                        TextField(
+                            value = inputText,
+                            onValueChange = { inputText = it },
+                            placeholder = {
+                                Text(
+                                    text = "ถามหรือสั่งงาน ATHENS...",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                                    color = Color(0xFF8B909A),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 14.sp,
+                                color = Color.White
+                            ),
+                            maxLines = 4,
+                            keyboardOptions = KeyboardOptions(
+                                imeAction = if (inputText.isNotBlank() && !isThinking) {
+                                    ImeAction.Send
+                                } else ImeAction.Default
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onSend = {
                                     if (inputText.isNotBlank() && !isThinking) {
-                                        val toSend = inputText
+                                        val prompt = inputText.trim()
                                         inputText = ""
-                                        onSendPrompt(toSend)
+                                        onSendPrompt(prompt)
                                     }
-                                },
-                                enabled = !isThinking,
+                                }
+                            ),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                disabledContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                disabledIndicatorColor = Color.Transparent,
+                                cursorColor = AthensChampagneGold
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("chat_prompt_input")
+                        )
+
+                        if (inputText.isBlank()) {
+                            IconButton(
+                                onClick = onToggleLiveVoice,
                                 modifier = Modifier
                                     .size(42.dp)
-                                    .testTag("send_prompt_button")
+                                    .testTag("voice_mic_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.ArrowUpward,
-                                    contentDescription = stringResource(R.string.cd_send_command),
-                                    tint = Color.Black,
-                                    modifier = Modifier.size(21.dp)
+                                    imageVector = Icons.Outlined.Mic,
+                                    contentDescription = stringResource(R.string.cd_voice_mic),
+                                    tint = if (isLiveVoiceActive) TacticalCyan else AthensChampagneGold,
+                                    modifier = Modifier.size(23.dp)
                                 )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(AthensChampagneGold),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        if (!isThinking && inputText.isNotBlank()) {
+                                            val prompt = inputText.trim()
+                                            inputText = ""
+                                            onSendPrompt(prompt)
+                                        }
+                                    },
+                                    enabled = !isThinking,
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .testTag("send_prompt_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ArrowUpward,
+                                        contentDescription = stringResource(R.string.cd_send_command),
+                                        tint = Color.Black,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-    }
 
-    // Layer 4: Tactical Bottom Sheet [+]
-    if (showActionSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showActionSheet = false },
-            sheetState = sheetState,
-            containerColor = Color(0xFF0F1117),
-            contentColor = Color.White,
-            modifier = Modifier.testTag("tactical_bottom_sheet")
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text(
-                    text = "ATHENS TACTICAL DECK",
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        letterSpacing = 1.2.sp
-                    ),
-                    color = AthensChampagneGold
-                )
-
-                // 2 Columns x 3 Rows Grid
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    TacticalActionButton(
-                        label = "การตั้งค่าระบบ",
-                        icon = Icons.Default.Settings,
-                        accent = AthensChampagneGold,
-                        testTag = "tactical_action_settings",
-                        onClick = {
-                            showActionSheet = false
-                            onOpenSettings()
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    TacticalActionButton(
-                        label = "กล้องสแกนสด",
-                        icon = Icons.Default.PhotoCamera,
-                        accent = TacticalCyan,
-                        testTag = "tactical_action_camera",
-                        onClick = {
-                            showActionSheet = false
-                            onTriggerCameraCapture()
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    TacticalActionButton(
-                        label = "อ่านหน้าจอสด",
-                        icon = Icons.Default.Screenshot,
-                        accent = EmeraldNominal,
-                        testTag = "tactical_action_screen",
-                        onClick = {
-                            showActionSheet = false
-                            onTriggerScreenCapture()
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    TacticalActionButton(
-                        label = "สแกนเน็ตเวิร์ก",
-                        icon = Icons.Default.Sensors,
-                        accent = TacticalCyan,
-                        testTag = "tactical_action_lan",
-                        onClick = {
-                            showActionSheet = false
-                            onTriggerLanScan()
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    TacticalActionButton(
-                        label = "เชลล์สิทธิ์สูง",
-                        icon = Icons.Default.Terminal,
-                        accent = AthensChampagneGold,
-                        testTag = "tactical_action_terminal",
-                        onClick = {
-                            showActionSheet = false
-                            onOpenTerminalConsole()
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    TacticalActionButton(
-                        label = "บันทึกวินิจฉัย",
-                        icon = Icons.Default.History,
-                        accent = Color(0xFFA5B4FC),
-                        testTag = "tactical_action_audit",
-                        onClick = {
-                            showActionSheet = false
-                            onOpenAuditLogs()
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-    }
-
-    // Interactive UID 2000 / Shell Terminal Sheet triggered by "เชลล์สิทธิ์สูง"
-    if (showTerminalConsole) {
-        val termSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        var shellCmd by rememberSaveable { mutableStateOf("id && uname -a") }
-        ModalBottomSheet(
-            onDismissRequest = onCloseTerminalConsole,
-            sheetState = termSheetState,
-            containerColor = Color(0xFF0F1117),
-            contentColor = Color.White,
-            modifier = Modifier.testTag("terminal_console_sheet")
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "PRIVILEGED SHELL CONSOLE",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp
-                        ),
-                        color = AthensChampagneGold
-                    )
-                    Text(
-                        text = if (isShizukuConnected) "UID 2000 READY" else "AUTO ESCALATION",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily
-                        ),
-                        color = if (isShizukuConnected) EmeraldNominal else TacticalCyan
-                    )
-                }
-
-                OutlinedTextField(
-                    value = shellCmd,
-                    onValueChange = { shellCmd = it },
-                    label = { Text("Shell Command (Shizuku / SSH / sh)") },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AthensChampagneGold,
-                        unfocusedBorderColor = Color(0xFF2B303D),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White
-                    ),
+            if (showTerminalConsole) {
+                TerminalConsolePanel(
+                    isShizukuConnected = isShizukuConnected,
+                    omniState = omniState,
+                    onClose = onCloseTerminalConsole,
+                    onExecuteShell = onExecuteShell,
+                    onExecuteWithEscalation = onExecuteWithEscalation,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("terminal_command_input")
+                        .fillMaxSize()
+                        .background(CanvasBlack)
+                        .align(Alignment.Center)
                 )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = { onExecuteShell(shellCmd) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AthensChampagneGold,
-                            contentColor = Color.Black
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("terminal_run_shell_button")
-                    ) {
-                        Text("รันคำสั่ง (AUTO)", fontWeight = FontWeight.SemiBold)
-                    }
-                    Button(
-                        onClick = { onExecuteWithEscalation(shellCmd) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF1A2232),
-                            contentColor = TacticalCyan
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("terminal_escalate_button")
-                    ) {
-                        Text("Escalate Tier", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-
-                val shellResult = omniState.lastShellResult
-                val escReport = omniState.lastEscalationReport
-                val outputText = remember(shellResult, escReport) {
-                    when {
-                        shellResult != null -> "[${shellResult.modeUsed.displayLabel}] exit=${shellResult.exitCode}\n${shellResult.stdout.ifBlank { shellResult.stderr.ifBlank { shellResult.errorMessage } }}"
-                        escReport != null -> escReport.finalOutput.ifBlank { escReport.summary }
-                        else -> "พร้อมรับคำสั่งเชลล์สิทธิ์สูงครับนายท่าน"
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFF07090C),
-                    border = BorderStroke(0.75.dp, Color(0xFF232834)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 80.dp, max = 200.dp)
-                ) {
-                    Text(
-                        text = outputText,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp
-                        ),
-                        color = TacticalCyan,
-                        modifier = Modifier
-                            .padding(10.dp)
-                            .verticalScroll(rememberScrollState())
-                    )
-                }
             }
         }
     }
 }
 
 @Composable
-private fun TacticalActionButton(
-    label: String,
-    icon: ImageVector,
-    accent: Color,
-    testTag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+private fun AthensNavigationDrawerContent(
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    recentMessages: List<ChatMessageEntity>,
+    memoryResults: List<MemoryEntryEntity>,
+    onNewChat: () -> Unit,
+    onRunProtocol: (String) -> Unit,
+    onOpenModels: () -> Unit,
+    onOpenAudit: () -> Unit,
+    onSelectRecent: (ChatMessageEntity) -> Unit,
+    onOpenCamera: () -> Unit,
+    onOpenScreenCapture: () -> Unit,
+    onOpenLanScan: () -> Unit,
+    onOpenTerminal: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF171A23),
-        border = BorderStroke(0.8.dp, Color(0xFF262B38)),
-        modifier = modifier
-            .height(74.dp)
-            .minimumInteractiveComponentSize()
-            .testTag(testTag)
+    Column(
+        modifier = Modifier
+            .fillMaxHeight()
+            .background(DrawerBlack)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 18.dp, vertical = 14.dp)
     ) {
+        Text(
+            text = "A.T.H.E.N.S.",
+            color = AthensChampagneGold,
+            fontSize = 17.sp,
+            letterSpacing = 3.sp,
+            fontWeight = FontWeight.Medium
+        )
+        Text(
+            text = "SOVEREIGN INTERFACE",
+            color = DrawerMuted,
+            fontSize = 9.sp,
+            letterSpacing = 1.7.sp,
+            fontFamily = JetBrainsMonoFontFamily,
+            modifier = Modifier.padding(top = 4.dp, bottom = 18.dp)
+        )
+
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = onSearchQueryChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("drawer_search_input"),
+            singleLine = true,
+            placeholder = {
+                Text(
+                    "Search chats & memory...",
+                    fontSize = 12.sp,
+                    color = DrawerMuted
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    Icons.Outlined.Search,
+                    contentDescription = null,
+                    tint = DrawerMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            shape = CircleShape,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = AthensChampagneGold.copy(alpha = 0.75f),
+                unfocusedBorderColor = DrawerDivider,
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White,
+                cursorColor = AthensChampagneGold
+            )
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        DrawerActionRow(
+            title = "New Chat",
+            icon = Icons.Outlined.Add,
+            tint = AthensChampagneGold,
+            testTag = "drawer_action_new_chat",
+            onClick = onNewChat
+        )
+
+        HorizontalDivider(color = DrawerDivider, thickness = 0.8.dp)
+
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.Start
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = accent,
-                modifier = Modifier.size(21.dp)
+            DrawerSectionHeader("QUICK PROTOCOLS")
+            DrawerActionRow("Morning Briefing", Icons.Outlined.WbSunny) {
+                onRunProtocol("Morning Briefing")
+            }
+            DrawerActionRow("Focus Vibes", Icons.Outlined.GraphicEq) {
+                onRunProtocol("Focus Vibes")
+            }
+            DrawerActionRow("System Sweep", Icons.Outlined.Radar) {
+                onRunProtocol("System Sweep")
+            }
+
+            DrawerSectionHeader("SYSTEM")
+            DrawerActionRow(
+                title = "Local Models • AMMS",
+                icon = Icons.Outlined.Memory,
+                testTag = "drawer_action_models",
+                onClick = onOpenModels
             )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium
+            DrawerActionRow(
+                title = "Diagnostics & Audit",
+                icon = Icons.Outlined.FactCheck,
+                testTag = "drawer_action_audit",
+                onClick = onOpenAudit
+            )
+
+            DrawerSectionHeader("RECENT")
+            val filteredRecent = recentMessages.filter {
+                searchQuery.isBlank() || it.content.contains(searchQuery, ignoreCase = true)
+            }
+            if (filteredRecent.isEmpty()) {
+                Text(
+                    text = if (searchQuery.isBlank()) "No recent interactions" else "No matching chats",
+                    color = DrawerMuted,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(start = 10.dp, top = 8.dp, bottom = 10.dp)
+                )
+            } else {
+                filteredRecent.forEach { message ->
+                    DrawerActionRow(
+                        title = message.content.replace('\n', ' ').take(38),
+                        icon = Icons.Outlined.ChatBubbleOutline,
+                        trailingIcon = Icons.Outlined.History,
+                        onClick = { onSelectRecent(message) }
+                    )
+                }
+            }
+
+            if (searchQuery.isNotBlank()) {
+                DrawerSectionHeader("MEMORY MATCHES")
+                if (memoryResults.isEmpty()) {
+                    Text(
+                        text = "No matching memories",
+                        color = DrawerMuted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(start = 10.dp, top = 8.dp, bottom = 10.dp)
+                    )
+                } else {
+                    memoryResults.forEach { memory ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = memory.title,
+                                color = Color(0xFFE6E9EF),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = memory.content,
+                                color = DrawerMuted,
+                                fontSize = 10.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            DrawerSectionHeader("TOOLS")
+            DrawerActionRow("Live Camera Capture", Icons.Outlined.PhotoCamera, onClick = onOpenCamera)
+            DrawerActionRow("Screen Readout", Icons.Outlined.Screenshot, onClick = onOpenScreenCapture)
+            DrawerActionRow("Network Sweep", Icons.Outlined.Sensors, onClick = onOpenLanScan)
+            DrawerActionRow(
+                title = "UID 2000 Terminal",
+                icon = Icons.Outlined.Terminal,
+                testTag = "drawer_action_terminal",
+                onClick = onOpenTerminal
+            )
+        }
+
+        HorizontalDivider(color = DrawerDivider, thickness = 0.8.dp)
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color(0xFF14251E))
+                    .border(0.7.dp, Color(0xFF285B42), CircleShape)
+                    .padding(horizontal = 11.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Box(
+                    Modifier
+                        .size(6.dp)
+                        .background(Color(0xFF36D98B), CircleShape)
+                )
+                Text(
+                    "Sovereign Mode",
+                    color = Color(0xFF57D99B),
+                    fontSize = 10.sp,
+                    fontFamily = JetBrainsMonoFontFamily
+                )
+            }
+
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag("drawer_action_settings")
+            ) {
+                Icon(
+                    Icons.Outlined.Settings,
+                    contentDescription = "Settings",
+                    tint = AthensChampagneGold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerSectionHeader(title: String) {
+    Text(
+        text = title,
+        modifier = Modifier.padding(start = 9.dp, top = 21.dp, bottom = 7.dp),
+        color = Color(0xFF68717D),
+        fontSize = 10.sp,
+        letterSpacing = 1.8.sp,
+        fontFamily = JetBrainsMonoFontFamily,
+        fontWeight = FontWeight.Medium
+    )
+}
+
+@Composable
+private fun DrawerActionRow(
+    title: String,
+    icon: ImageVector,
+    tint: Color = Color(0xFFB7BEC8),
+    trailingIcon: ImageVector? = null,
+    testTag: String? = null,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+            .padding(horizontal = 9.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+        Text(
+            text = title,
+            color = Color(0xFFE3E6EC),
+            fontSize = 12.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (trailingIcon != null) {
+            Icon(
+                trailingIcon,
+                contentDescription = null,
+                tint = DrawerMuted,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TerminalConsolePanel(
+    isShizukuConnected: Boolean,
+    omniState: OmniSuiteState,
+    onClose: () -> Unit,
+    onExecuteShell: (String) -> Unit,
+    onExecuteWithEscalation: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var shellCommand by rememberSaveable { mutableStateOf("id && uname -a") }
+
+    Column(
+        modifier = modifier
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    "PRIVILEGED SHELL CONSOLE",
+                    color = AthensChampagneGold,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    letterSpacing = 1.sp
+                )
+                Text(
+                    if (isShizukuConnected) "UID 2000 READY" else "AUTO ESCALATION",
+                    color = if (isShizukuConnected) EmeraldNominal else TacticalCyan,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 10.sp
+                )
+            }
+            IconButton(onClick = onClose) {
+                Icon(Icons.Outlined.Close, contentDescription = "Close terminal", tint = Color.White)
+            }
+        }
+
+        OutlinedTextField(
+            value = shellCommand,
+            onValueChange = { shellCommand = it },
+            label = { Text("Shell command") },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("terminal_command_input"),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = AthensChampagneGold,
+                unfocusedBorderColor = Color(0xFF2B303D),
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White
+            )
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(
+                onClick = { onExecuteShell(shellCommand) },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AthensChampagneGold,
+                    contentColor = Color.Black
                 ),
-                color = Color(0xFFF3F4F6),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("terminal_run_shell_button")
+            ) {
+                Text("Run • AUTO")
+            }
+            Button(
+                onClick = { onExecuteWithEscalation(shellCommand) },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF1A2232),
+                    contentColor = TacticalCyan
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("terminal_escalate_button")
+            ) {
+                Text("Escalate")
+            }
+        }
+
+        val shellResult = omniState.lastShellResult
+        val escalation = omniState.lastEscalationReport
+        val output = remember(shellResult, escalation) {
+            when {
+                shellResult != null ->
+                    "[${shellResult.modeUsed.displayLabel}] exit=${shellResult.exitCode}\n" +
+                        shellResult.stdout.ifBlank {
+                            shellResult.stderr.ifBlank { shellResult.errorMessage }
+                        }
+                escalation != null ->
+                    escalation.finalOutput.ifBlank { escalation.summary }
+                else -> "Ready. Shell execution is isolated from the UI thread."
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = Color(0xFF07090C),
+            border = BorderStroke(0.75.dp, Color(0xFF232834)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .heightIn(min = 110.dp, max = 320.dp)
+        ) {
+            Text(
+                text = output,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp
+                ),
+                color = TacticalCyan,
+                modifier = Modifier
+                    .padding(12.dp)
+                    .verticalScroll(rememberScrollState())
             )
         }
     }
