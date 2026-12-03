@@ -42,6 +42,7 @@ import com.example.data.local.SovereignSettings
 import com.example.data.repository.AthensRepository
 import com.example.core.omni.ShizukuUid2000Bridge
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -55,6 +56,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -147,8 +149,26 @@ class AthensViewModel(
 
     private var activeGenerationJob: Job? = null
     private var activeDownloadJob: Job? = null
+    private var memorySearchJob: Job? = null
 
-    private val _telemetry = MutableStateFlow(repository.captureTelemetry())
+    private val _telemetry = MutableStateFlow(
+        DeviceTelemetrySnapshot(
+            deviceModel = "Loading",
+            androidVersion = "Loading",
+            cpuCores = 0,
+            availableRamMb = 0L,
+            totalRamMb = 0L,
+            ramUsagePercent = 0,
+            isLowMemory = false,
+            freeStorageGb = 0.0,
+            totalStorageGb = 0.0,
+            batteryPercent = 0,
+            isCharging = false,
+            batteryTempCelsius = 0.0,
+            networkStatus = "UNKNOWN",
+            isOnline = false
+        )
+    )
     val telemetry: StateFlow<DeviceTelemetrySnapshot> = _telemetry.asStateFlow()
 
     val settings: StateFlow<SovereignSettings> = repository.settingsFlow
@@ -166,6 +186,9 @@ class AthensViewModel(
 
     val recentMemories: StateFlow<List<MemoryEntryEntity>> = repository.recentMemoriesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _memorySearchResults = MutableStateFlow<List<MemoryEntryEntity>>(emptyList())
+    val memorySearchResults: StateFlow<List<MemoryEntryEntity>> = _memorySearchResults.asStateFlow()
 
     val memoryCount: StateFlow<Int> = repository.memoryCountFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
@@ -214,29 +237,57 @@ class AthensViewModel(
     private val _showTerminalConsole = MutableStateFlow(false)
     val showTerminalConsole: StateFlow<Boolean> = _showTerminalConsole.asStateFlow()
 
-    private val _isShizukuConnected = MutableStateFlow(ShizukuUid2000Bridge.isReady())
+    private val _isShizukuConnected = MutableStateFlow(false)
     val isShizukuConnected: StateFlow<Boolean> = _isShizukuConnected.asStateFlow()
 
     private val _uiEvents = MutableSharedFlow<AthensUiEvent>(extraBufferCapacity = 8)
     val uiEvents: SharedFlow<AthensUiEvent> = _uiEvents.asSharedFlow()
 
     init {
-        viewModelScope.launch {
+        // Device services, filesystem statistics and RAM guard work never run on Main.
+        viewModelScope.launch(Dispatchers.IO) {
             while (isActive) {
-                delay(4000L)
-                _telemetry.value = repository.captureTelemetry()
-                if (repository.checkAndEnforceRamGuard()) {
-                    _ammsFeedback.value = AmmsFeedback(
-                        "RAM ใกล้เต็ม ระบบคืนหน่วยความจำจากโมเดล Local อัตโนมัติเพื่อรักษาเสถียรภาพครับนายท่าน",
-                        true
-                    )
+                runCatching {
+                    _telemetry.value = repository.captureTelemetry()
+                    if (repository.checkAndEnforceRamGuard()) {
+                        _ammsFeedback.value = AmmsFeedback(
+                            "RAM ใกล้เต็ม ระบบคืนหน่วยความจำจากโมเดล Local อัตโนมัติเพื่อรักษาเสถียรภาพครับนายท่าน",
+                            true
+                        )
+                    }
                 }
+                delay(4000L)
             }
         }
+        refreshShizukuStatus()
     }
 
     fun refreshTelemetry() {
-        _telemetry.value = repository.captureTelemetry()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.captureTelemetry() }
+                .onSuccess { _telemetry.value = it }
+        }
+    }
+
+    fun searchMemories(query: String) {
+        val cleanQuery = query.trim()
+        memorySearchJob?.cancel()
+        if (cleanQuery.isBlank()) {
+            _memorySearchResults.value = emptyList()
+            return
+        }
+        memorySearchJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val results = withTimeout(3_000L) {
+                    repository.searchMemories(cleanQuery, limit = 8)
+                }
+                _memorySearchResults.value = results
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _memorySearchResults.value = emptyList()
+            }
+        }
     }
 
     fun setRoutingPolicy(policy: RoutingPolicy) {
@@ -278,6 +329,10 @@ class AthensViewModel(
         viewModelScope.launch { repository.setHandsFreeBargeIn(enabled) }
     }
 
+    fun setFloatingHudEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setFloatingHudEnabled(enabled) }
+    }
+
     fun setVoiceLanguageTag(tag: String) {
         viewModelScope.launch { repository.setVoiceLanguageTag(tag) }
     }
@@ -291,12 +346,21 @@ class AthensViewModel(
     }
 
     fun refreshShizukuStatus() {
-        _isShizukuConnected.value = ShizukuUid2000Bridge.isReady()
+        viewModelScope.launch(Dispatchers.IO) {
+            val ready = runCatching {
+                ShizukuUid2000Bridge.refreshReady()
+            }.getOrDefault(false)
+            _isShizukuConnected.value = ready
+        }
     }
 
     fun requestShizukuPermission() {
-        ShizukuUid2000Bridge.requestPermission()
-        refreshShizukuStatus()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { ShizukuUid2000Bridge.requestPermissionSuspending() }
+            val ready = runCatching { ShizukuUid2000Bridge.refreshReady() }
+                .getOrDefault(false)
+            _isShizukuConnected.value = ready
+        }
     }
 
     fun openSettings() {
