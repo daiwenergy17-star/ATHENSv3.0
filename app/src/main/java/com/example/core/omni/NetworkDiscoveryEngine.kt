@@ -39,7 +39,7 @@ class NetworkDiscoveryEngine(
         timeoutMs: Long = DEFAULT_SCAN_TIMEOUT_MS
     ): LanScanReport {
         val start = SystemClock.elapsedRealtime()
-        val effectiveTimeout = timeoutMs.coerceIn(1_000L, 20_000L)
+        val effectiveTimeout = timeoutMs.coerceIn(250L, 3_000L)
         val cleanTarget = targetCidrOrHost.trim()
         val cleanPorts = ports.filter { it in 1..65535 }.distinct().ifEmpty { DEFAULT_SCAN_PORTS }.take(12)
 
