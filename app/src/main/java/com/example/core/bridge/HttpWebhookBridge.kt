@@ -4,6 +4,7 @@ import android.os.SystemClock
 import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.SovereignPreferences
+import com.example.core.network.AthensBoundedDns
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -43,7 +44,7 @@ class HttpWebhookBridge(
         timeoutMs: Long = DEFAULT_TIMEOUT_MS
     ): WebhookResult {
         val start = SystemClock.elapsedRealtime()
-        val effectiveTimeout = timeoutMs.coerceIn(1_500L, 30_000L)
+        val effectiveTimeout = timeoutMs.coerceIn(250L, 3_000L)
         val normalizedMethod = method.trim().uppercase(Locale.US).ifBlank { "POST" }
         val settings = preferences.currentSettings()
         val resolvedUrl = resolveTargetUrl(url, settings.defaultWebhookBaseUrl)
@@ -80,6 +81,8 @@ class HttpWebhookBridge(
             withTimeout(effectiveTimeout) {
                 withContext(Dispatchers.IO) {
                     val callClient = lazyBaseClient.newBuilder()
+                         .dns(AthensBoundedDns)
+                        .callTimeout(effectiveTimeout, TimeUnit.MILLISECONDS)
                         .connectTimeout(effectiveTimeout, TimeUnit.MILLISECONDS)
                         .readTimeout(effectiveTimeout, TimeUnit.MILLISECONDS)
                         .writeTimeout(effectiveTimeout, TimeUnit.MILLISECONDS)
@@ -165,7 +168,7 @@ class HttpWebhookBridge(
     }
 
     companion object {
-        const val DEFAULT_TIMEOUT_MS = 10_000L
+        const val DEFAULT_TIMEOUT_MS = 3_000L
         private const val MAX_BODY_CHARS = 4096
 
         internal fun resolveTargetUrl(rawUrl: String, defaultBaseUrl: String): String {

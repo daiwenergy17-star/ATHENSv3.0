@@ -3,6 +3,7 @@ package com.example
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -42,10 +43,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.omni.ShizukuUid2000Bridge
 import com.example.core.permissions.PermissionHelper
+import com.example.core.permissions.PermissionSnapshot
 import com.example.core.vision.CameraXCaptureActivity
 import com.example.service.AthensAccessibilityService
 import com.example.service.AthensAmbientService
@@ -58,13 +61,18 @@ import com.example.ui.screens.ModelsScreen
 import com.example.ui.screens.PureSettingsScreen
 import com.example.ui.screens.UnifiedAthensChatScreen
 import com.example.ui.theme.AthensTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
 class MainActivity : ComponentActivity() {
     private val shizukuBinderListener = Shizuku.OnBinderReceivedListener {
         Log.i("ShizukuUid2000Bridge", "Shizuku binder received")
-        if (!ShizukuUid2000Bridge.isReady()) {
-            ShizukuUid2000Bridge.requestPermission()
+        lifecycleScope.launch(Dispatchers.IO) {
+            if (!ShizukuUid2000Bridge.refreshReady()) {
+                ShizukuUid2000Bridge.requestPermissionSuspending()
+            }
         }
     }
 
@@ -136,15 +144,45 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     val pluginState by viewModel.pluginState.collectAsStateWithLifecycle()
     val accessibilityState by AthensAccessibilityService.state.collectAsStateWithLifecycle()
 
-    var permissionSnapshot by remember { mutableStateOf(PermissionHelper.capture(context)) }
+    var permissionSnapshot by remember {
+        mutableStateOf(
+            PermissionSnapshot(
+                hasRecordAudio = false,
+                hasOverlay = false,
+                hasNotifications = false,
+                hasNotificationListener = false,
+                hasCamera = false
+            )
+        )
+    }
     var pendingMicStartVoice by remember { mutableStateOf(false) }
     var pendingLiveSessionStart by remember { mutableStateOf(false) }
     var pendingOverlayShowHud by remember { mutableStateOf(false) }
 
+    fun refreshPermissionSnapshot(
+        onRefreshed: (PermissionSnapshot) -> Unit = {}
+    ) {
+        lifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            val snapshot = runCatching {
+                PermissionHelper.capture(context)
+            }.getOrElse {
+                PermissionSnapshot(false, false, false, false, false)
+            }
+            withContext(Dispatchers.Main.immediate) {
+                permissionSnapshot = snapshot
+                onRefreshed(snapshot)
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refreshPermissionSnapshot()
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                permissionSnapshot = PermissionHelper.capture(context)
+                refreshPermissionSnapshot()
                 viewModel.refreshShizukuStatus()
             }
         }
@@ -196,7 +234,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
 
     fun requestNotificationIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            !PermissionHelper.hasNotificationPermission(context)
+            !permissionSnapshot.hasNotifications
         ) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -212,19 +250,38 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     }
 
     fun toggleFloatingHudAction() {
-        if (voiceState.isHudVisible) {
+        val enabled = !settings.floatingHudEnabled
+        viewModel.setFloatingHudEnabled(enabled)
+        if (enabled) {
+            if (!permissionSnapshot.hasOverlay) {
+                pendingOverlayShowHud = true
+                overlaySettingsLauncher.launch(PermissionHelper.createOverlaySettingsIntent(context))
+            } else {
+                requestNotificationIfNeeded()
+                AthensAmbientService.startAmbient(context, showHud = true)
+            }
+        } else if (voiceState.isHudVisible) {
             AthensAmbientService.sendAction(context, AthensAmbientService.ACTION_HIDE_HUD)
-        } else if (!PermissionHelper.hasOverlayPermission(context)) {
-            pendingOverlayShowHud = true
-            overlaySettingsLauncher.launch(PermissionHelper.createOverlaySettingsIntent(context))
-        } else {
-            requestNotificationIfNeeded()
-            AthensAmbientService.startAmbient(context, showHud = true)
+        }
+    }
+
+    fun setFloatingHudAction(enabled: Boolean) {
+        viewModel.setFloatingHudEnabled(enabled)
+        if (enabled) {
+            if (!PermissionHelper.hasOverlayPermission(context)) {
+                pendingOverlayShowHud = true
+                overlaySettingsLauncher.launch(PermissionHelper.createOverlaySettingsIntent(context))
+            } else {
+                requestNotificationIfNeeded()
+                AthensAmbientService.startAmbient(context, showHud = true)
+            }
+        } else if (voiceState.isHudVisible) {
+            AthensAmbientService.sendAction(context, AthensAmbientService.ACTION_HIDE_HUD)
         }
     }
 
     fun triggerLiveSessionWithPermission() {
-        if (PermissionHelper.hasRecordAudioPermission(context)) {
+        if (permissionSnapshot.hasRecordAudio) {
             viewModel.toggleLiveSession(context)
         } else {
             pendingLiveSessionStart = true
@@ -281,7 +338,24 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                         onToggleHandsFreeBargeIn = viewModel::setHandsFreeBargeIn,
                         onToggleAmbientLoop = ::toggleAmbientServiceAction,
                         onToggleProactiveWorker = viewModel::setProactiveAlertsEnabled,
-                        onOpenAdvancedModels = viewModel::openAdvancedModels
+                        onOpenAdvancedModels = viewModel::openAdvancedModels,
+                        onToggleFloatingHud = ::setFloatingHudAction,
+                        activeLocalModelName = models.firstOrNull { it.isActive }?.name ?: "Not loaded",
+                        permissionsSummary = if (
+                            permissionSnapshot.hasRecordAudio &&
+                            permissionSnapshot.hasOverlay &&
+                            permissionSnapshot.hasNotifications &&
+                            permissionSnapshot.hasNotificationListener &&
+                            permissionSnapshot.hasCamera
+                        ) "All Granted" else "Review Needed",
+                        onOpenPermissions = {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                            )
+                        }
                     )
                 }
 

@@ -3,6 +3,7 @@ package com.example.core.omni
 import android.graphics.BitmapFactory
 import android.os.SystemClock
 import com.example.core.vision.SensoryCortexManager
+import com.example.core.network.AthensBoundedDns
 import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
 import kotlinx.coroutines.CancellationException
@@ -37,14 +38,14 @@ class GlobalWeatherClient(
     private val forecastBaseUrl: String = DEFAULT_FORECAST_URL,
     private val rainViewerBaseUrl: String = DEFAULT_RAINVIEWER_URL
 ) {
-    private val client: OkHttpClient by lazy { baseClient ?: OkHttpClient() }
+    private val client: OkHttpClient by lazy { baseClient ?: OkHttpClient.Builder().dns(AthensBoundedDns).build() }
 
     suspend fun getGlobalWeather(
         locationOrCoords: String,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS
     ): GlobalWeatherReport {
         val start = SystemClock.elapsedRealtime()
-        val effectiveTimeout = timeoutMs.coerceIn(1_500L, 25_000L)
+        val effectiveTimeout = timeoutMs.coerceIn(250L, 3_000L)
         val cleanInput = locationOrCoords.trim().ifBlank { "Bangkok" }
 
         val report = try {
@@ -117,7 +118,7 @@ class GlobalWeatherClient(
         timeoutMs: Long = DEFAULT_TIMEOUT_MS
     ): SatelliteLayerReport {
         val start = SystemClock.elapsedRealtime()
-        val effectiveTimeout = timeoutMs.coerceIn(1_500L, 25_000L)
+        val effectiveTimeout = timeoutMs.coerceIn(250L, 3_000L)
         val cleanInput = locationOrCoords.trim().ifBlank { "Bangkok" }
         val cleanLayer = layerType.trim().lowercase(Locale.US).ifBlank { "radar_cloud" }
 
@@ -246,6 +247,8 @@ class GlobalWeatherClient(
 
     private fun executeHttpGet(url: String, timeoutMs: Long): String {
         val callClient = client.newBuilder()
+            .dns(AthensBoundedDns)
+            .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .build()
@@ -280,7 +283,7 @@ class GlobalWeatherClient(
     }
 
     companion object {
-        const val DEFAULT_TIMEOUT_MS = 10_000L
+        const val DEFAULT_TIMEOUT_MS = 3_000L
         private const val DEFAULT_TILE_ZOOM = 6
         const val DEFAULT_GEOCODING_URL = "https://geocoding-api.open-meteo.com"
         const val DEFAULT_FORECAST_URL = "https://api.open-meteo.com"

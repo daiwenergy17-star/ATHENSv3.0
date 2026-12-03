@@ -4,6 +4,7 @@ import android.os.SystemClock
 import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.SovereignPreferences
+import com.example.core.network.AthensBoundedDns
 import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.Session
@@ -12,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.ByteArrayOutputStream
+import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 
 data class SshExecutionResult(
@@ -48,7 +50,7 @@ class TermuxSshBridge(
         val effectivePass = password.ifBlank { settings.defaultSshPassword }
         val effectiveKey = privateKey.trim().ifBlank { settings.defaultSshPrivateKey.trim() }
         val cleanCmd = command.trim()
-        val effectiveTimeout = timeoutMs.coerceIn(2_000L, 45_000L)
+        val effectiveTimeout = timeoutMs.coerceIn(250L, 3_000L)
 
         if (effectiveHost.isBlank() || effectiveUser.isBlank() || cleanCmd.isBlank()) {
             val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
@@ -140,6 +142,8 @@ class TermuxSshBridge(
         var session: Session? = null
         var channel: ChannelExec? = null
         return try {
+            val resolvedHost = AthensBoundedDns.lookup(host).firstOrNull()?.hostAddress
+                ?: throw UnknownHostException("No address resolved for SSH host")
             val jsch = JSch()
             if (privateKey.isNotBlank()) {
                 jsch.addIdentity(
@@ -149,7 +153,7 @@ class TermuxSshBridge(
                     if (password.isNotBlank()) password.toByteArray(StandardCharsets.UTF_8) else null
                 )
             }
-            session = jsch.getSession(username, host, port).apply {
+            session = jsch.getSession(username, resolvedHost, port).apply {
                 if (password.isNotBlank() && privateKey.isBlank()) {
                     setPassword(password.toByteArray(StandardCharsets.UTF_8))
                 }
@@ -214,7 +218,7 @@ class TermuxSshBridge(
     }
 
     companion object {
-        const val DEFAULT_TIMEOUT_MS = 12_000L
+        const val DEFAULT_TIMEOUT_MS = 3_000L
         private const val MAX_OUTPUT_BYTES = 8192
     }
 }

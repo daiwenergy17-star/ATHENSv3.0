@@ -2,6 +2,7 @@ package com.example.core.bridge
 
 import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
+import com.example.core.network.AthensBoundedDns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.put
@@ -9,6 +10,7 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
+import java.net.UnknownHostException
 import java.net.Socket
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
@@ -23,7 +25,7 @@ data class MqttPublishRequest(
     val password: String = "",
     val qos: Int = 0,
     val useTls: Boolean = false,
-    val timeoutMs: Int = 5_000
+    val timeoutMs: Int = 3_000
 )
 
 data class MqttPublishResult(
@@ -71,7 +73,9 @@ class MqttIoTBridge(private val auditLogDao: AuditLogDao) {
         val timeout = request.timeoutMs
         val rawSocket = Socket()
         rawSocket.use { raw ->
-            raw.connect(InetSocketAddress(request.host, request.port), timeout)
+            val address = AthensBoundedDns.lookup(request.host).firstOrNull()
+                ?: throw UnknownHostException("No address resolved for MQTT host")
+            raw.connect(InetSocketAddress(address, request.port), timeout)
             raw.soTimeout = timeout
             val socket: Socket = if (request.useTls) {
                 val tls = (SSLSocketFactory.getDefault() as SSLSocketFactory)
@@ -127,7 +131,7 @@ class MqttIoTBridge(private val auditLogDao: AuditLogDao) {
 
     companion object {
         const val MIN_TIMEOUT_MS = 500
-        const val MAX_TIMEOUT_MS = 30_000
+        const val MAX_TIMEOUT_MS = 3_000
         const val MAX_PAYLOAD_BYTES = 1_048_576
     }
 }

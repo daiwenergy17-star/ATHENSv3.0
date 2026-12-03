@@ -242,10 +242,10 @@ class RootEscalationEngine(
         tier: AccessTier,
         request: AdaptiveExecutionRequest,
         perAttemptTimeoutMs: Long
-    ): TierExecutionOutcome {
+    ): TierExecutionOutcome = withContext(Dispatchers.IO) {
         val start = SystemClock.elapsedRealtime()
-        val safeTimeout = perAttemptTimeoutMs.coerceIn(300L, 30_000L)
-        return when (tier) {
+        val safeTimeout = perAttemptTimeoutMs.coerceIn(250L, ShizukuUid2000Bridge.MAX_OPERATION_TIMEOUT_MS)
+        when (tier) {
             AccessTier.APP_INTENT -> executeTier1AppIntent(request, start)
             AccessTier.PRIVILEGED_SHELL -> executeTier2PrivilegedShell(request, safeTimeout, start)
             AccessTier.ROOT_SU -> executeTier3RootSu(request, safeTimeout, start)

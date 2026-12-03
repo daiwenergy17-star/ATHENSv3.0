@@ -1,6 +1,7 @@
 package com.example.core.ai
 
 import android.util.Log
+import com.example.core.network.AthensBoundedDns
 import com.example.core.persona.AthensPersona
 import com.example.core.tools.SovereignToolRegistry
 import com.example.core.tools.ToolExecutionEvent
@@ -59,9 +60,10 @@ class GeminiRestClient(
 
     private val client by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
+            .dns(AthensBoundedDns)
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(3, TimeUnit.SECONDS)
+            .writeTimeout(3, TimeUnit.SECONDS)
             .build()
     }
 
@@ -310,8 +312,12 @@ class GeminiRestClient(
             while (true) {
                 var shouldRetry503 = false
                 var retryDelayMs = 0L
-                val result: Result<String>? = withTimeout(30_000L) {
-                    client.newCall(request).execute().use { response ->
+                val result: Result<String>? = withTimeout(3_000L) {
+                    client.newBuilder()
+                        .callTimeout(3_000L, TimeUnit.MILLISECONDS)
+                        .build()
+                        .newCall(request)
+                        .execute().use { response ->
                         if (response.code == 503 && attemptIndex < RETRY_503_DELAYS_MS.size) {
                             retryDelayMs = RETRY_503_DELAYS_MS[attemptIndex]
                             shouldRetry503 = true
@@ -391,8 +397,12 @@ class GeminiRestClient(
             while (true) {
                 var shouldRetry503 = false
                 var retryDelayMs = 0L
-                val result: Result<String>? = withTimeout(timeoutMs) {
-                    client.newCall(request).execute().use { response ->
+                val result: Result<String>? = withTimeout(timeoutMs.coerceIn(250L, 3_000L)) {
+                    client.newBuilder()
+                        .callTimeout(timeoutMs.coerceIn(250L, 3_000L), TimeUnit.MILLISECONDS)
+                        .build()
+                        .newCall(request)
+                        .execute().use { response ->
                         if (response.code == 503 && attemptIndex < RETRY_503_DELAYS_MS.size) {
                             retryDelayMs = RETRY_503_DELAYS_MS[attemptIndex]
                             shouldRetry503 = true
