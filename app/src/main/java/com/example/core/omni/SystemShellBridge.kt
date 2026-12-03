@@ -317,7 +317,7 @@ class SystemShellBridge(
     }
 
     companion object {
-        const val DEFAULT_TIMEOUT_MS = 8_000L
+        const val DEFAULT_TIMEOUT_MS = ShizukuUid2000Bridge.MAX_OPERATION_TIMEOUT_MS
         const val DEFAULT_ABSTRACT_SOCKET = "athens_termux_bridge"
         private const val MAX_OUTPUT_BYTES = 8192
     }
