@@ -45,7 +45,7 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material.icons.outlined.FactCheck
+import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Memory
@@ -819,7 +819,7 @@ private fun AthensNavigationDrawerContent(
             )
             DrawerActionRow(
                 title = "Diagnostics & Audit",
-                icon = Icons.Outlined.FactCheck,
+                icon = Icons.AutoMirrored.Outlined.FactCheck,
                 testTag = "drawer_action_audit",
                 onClick = onOpenAudit
             )

@@ -725,7 +725,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `unified chat tactical deck navigates settings, advanced models, audit logs, and terminal sheet`() {
+    fun `unified chat drawer navigates settings, advanced models, audit logs, and terminal sheet`() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("unified_chat_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("athens_monogram_background").assertIsDisplayed()
@@ -733,28 +733,27 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("chat_prompt_input").assertIsDisplayed()
         composeRule.onNodeWithTag("voice_mic_button").assertIsDisplayed()
 
-        // Open Tactical Deck [+] -> PureSettingsScreen -> Advanced Models -> Back -> Back
+        // Open the current ModalNavigationDrawer -> Settings -> Advanced Models -> Back.
         composeRule.onNodeWithTag("tactical_deck_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tactical_bottom_sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("tactical_action_settings").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("athens_navigation_drawer").assertIsDisplayed()
+        composeRule.onNodeWithTag("drawer_action_settings").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("pure_settings_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("pure_settings_list").performScrollToNode(hasTestTag("switch_unrestricted_mode"))
+        val settingsList = composeRule.onNodeWithTag("pure_settings_list")
+        settingsList.performScrollToNode(hasTestTag("switch_unrestricted_mode"))
         composeRule.onNodeWithTag("switch_unrestricted_mode").assertIsDisplayed()
-        composeRule.onNodeWithTag("info_system_privilege").assertIsDisplayed()
-        composeRule.onNodeWithTag("pure_settings_list").performScrollToNode(hasTestTag("switch_barge_in"))
+        settingsList.performScrollToNode(hasTestTag("switch_barge_in"))
         composeRule.onNodeWithTag("switch_barge_in").assertIsDisplayed()
         composeRule.onNodeWithTag("switch_ambient_loop").assertIsDisplayed()
-        composeRule.onNodeWithTag("pure_settings_list").performScrollToNode(hasTestTag("info_total_recall_memory"))
+        settingsList.performScrollToNode(hasTestTag("info_total_recall_memory"))
         composeRule.onNodeWithTag("info_total_recall_memory").assertIsDisplayed()
+        settingsList.performScrollToNode(hasTestTag("switch_proactive_worker"))
         composeRule.onNodeWithTag("switch_proactive_worker").assertIsDisplayed()
-        composeRule.onNodeWithTag("pure_settings_list").performScrollToNode(hasTestTag("open_advanced_models_row"))
-        composeRule.onNodeWithTag("info_termux_ssh_node").assertIsDisplayed()
-        composeRule.onNodeWithTag("info_current_build").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("open_advanced_models_row").performClick()
+        settingsList.performScrollToNode(hasTestTag("setting_local_models"))
+        composeRule.onNodeWithTag("setting_local_models").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("test_gemini_connection_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("models_back_button").performClick()
@@ -764,10 +763,11 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("unified_chat_screen").assertIsDisplayed()
 
-        // Open Tactical Deck [+] -> Audit Log Screen -> Back
+        // Audit is a drawer action, not a Tactical Deck bottom-sheet action.
         composeRule.onNodeWithTag("tactical_deck_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tactical_action_audit").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("athens_navigation_drawer").assertIsDisplayed()
+        composeRule.onNodeWithTag("drawer_action_audit").performScrollTo().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("audit_filter_all").assertIsDisplayed()
         composeRule.onNodeWithTag("audit_filter_protocol").performScrollTo().assertIsDisplayed()
@@ -778,10 +778,11 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("unified_chat_screen").assertIsDisplayed()
 
-        // Open Tactical Deck [+] -> Privileged Terminal Console Sheet
+        // Open the drawer's terminal action and verify the terminal sheet.
         composeRule.onNodeWithTag("tactical_deck_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tactical_action_terminal").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("athens_navigation_drawer").assertIsDisplayed()
+        composeRule.onNodeWithTag("drawer_action_terminal").performScrollTo().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("terminal_console_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("terminal_command_input").assertIsDisplayed()

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -202,8 +203,10 @@ class UnifiedChatUiTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("pure_settings_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("pure_settings_list").performScrollToNode(hasText("All Granted"))
         composeRule.onNodeWithText("All Granted").assertIsDisplayed()
-        composeRule.onNodeWithTag("switch_unrestricted_mode").performClick()
+        composeRule.onNodeWithTag("pure_settings_list").performScrollToNode(hasTestTag("switch_unrestricted_mode"))
+        composeRule.onNodeWithTag("switch_unrestricted_mode").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(false, sovereignVal)
 
