@@ -1,0 +1,31 @@
+{
+  "name": "ATHENS v3.0 Android 17 Dev",
+  "image": "mcr.microsoft.com/devcontainers/java:21-bookworm",
+  "hostRequirements": {
+    "cpus": 4,
+    "memory": "8gb",
+    "storage": "32gb"
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "22"
+    },
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  "containerEnv": {
+    "ANDROID_HOME": "/opt/android-sdk",
+    "ANDROID_SDK_ROOT": "/opt/android-sdk",
+    "GRADLE_HOME": "/opt/gradle/gradle-9.3.1",
+    "GRADLE_OPTS": "-Xmx4g -Dorg.gradle.daemon=true",
+    "PATH": "${containerEnv:PATH}:/opt/gradle/gradle-9.3.1/bin:/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools"
+  },
+  "postCreateCommand": "bash -c 'set -e; sudo mkdir -p /opt/android-sdk/cmdline-tools /opt/gradle && sudo chown -R vscode:vscode /opt/android-sdk /opt/gradle; if [ ! -d /opt/gradle/gradle-9.3.1 ]; then curl -fsSL https://services.gradle.org/distributions/gradle-9.3.1-bin.zip -o /tmp/gradle.zip && unzip -q /tmp/gradle.zip -d /opt/gradle && rm /tmp/gradle.zip; fi; if [ ! -d /opt/android-sdk/cmdline-tools/latest ]; then curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline.zip && unzip -q /tmp/cmdline.zip -d /tmp/cmdline-extract && mv /tmp/cmdline-extract/cmdline-tools /opt/android-sdk/cmdline-tools/latest && rm -rf /tmp/cmdline.zip /tmp/cmdline-extract; fi; export PATH=\"$PATH:/opt/gradle/gradle-9.3.1/bin:/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools\"; yes | sdkmanager --licenses > /dev/null 2>&1 || true; sdkmanager \"platform-tools\" \"platforms;android-36\" \"build-tools;36.0.0\" || true; sdkmanager --channel=3 \"platforms;android-37\" \"build-tools;37.0.0\" || true; echo \"sdk.dir=/opt/android-sdk\" > local.properties; npm install -g @google/gemini-cli @anthropic-ai/claude-code || true; echo \"ATHENS DevContainer Ready\"'",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "fwcd.kotlin",
+        "vscjava.vscode-gradle"
+      ]
+    }
+  }
+}
