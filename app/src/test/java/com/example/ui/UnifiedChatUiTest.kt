@@ -107,7 +107,7 @@ class UnifiedChatUiTest {
     }
 
     @Test
-    fun unifiedChatContent_switchesMicToSendAndOpensTacticalBottomSheet() {
+    fun unifiedChatContent_switchesMicToSendAndOpensSlideOverDrawer() {
         var sentPrompt: String? = null
         var openedSettings = false
         val sampleMessages = listOf(
@@ -168,11 +168,11 @@ class UnifiedChatUiTest {
         composeRule.waitForIdle()
         assertEquals("สแกนโหนดทั้งหมด", sentPrompt)
 
-        // Open Tactical Deck and tap Settings
+        // Open the slide-over navigation drawer and tap Settings.
         composeRule.onNodeWithTag("tactical_deck_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tactical_bottom_sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("tactical_action_settings").performClick()
+        composeRule.onNodeWithTag("athens_navigation_drawer").assertIsDisplayed()
+        composeRule.onNodeWithTag("drawer_action_settings").performClick()
         composeRule.waitForIdle()
         assertTrue(openedSettings)
     }
@@ -202,7 +202,7 @@ class UnifiedChatUiTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("pure_settings_screen").assertIsDisplayed()
-        composeRule.onNodeWithText("UID 2000 (CONNECTED)").assertIsDisplayed()
+        composeRule.onNodeWithText("All Granted").assertIsDisplayed()
         composeRule.onNodeWithTag("switch_unrestricted_mode").performClick()
         composeRule.waitForIdle()
         assertEquals(false, sovereignVal)
