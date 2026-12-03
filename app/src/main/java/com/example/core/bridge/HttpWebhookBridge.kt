@@ -168,7 +168,7 @@ class HttpWebhookBridge(
     }
 
     companion object {
-        const val DEFAULT_TIMEOUT_MS = 10_000L
+        const val DEFAULT_TIMEOUT_MS = 3_000L
         private const val MAX_BODY_CHARS = 4096
 
         internal fun resolveTargetUrl(rawUrl: String, defaultBaseUrl: String): String {
