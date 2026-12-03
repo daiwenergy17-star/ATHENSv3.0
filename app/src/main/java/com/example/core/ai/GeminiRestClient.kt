@@ -59,9 +59,9 @@ class GeminiRestClient(
 
     private val client by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(3, TimeUnit.SECONDS)
+            .writeTimeout(3, TimeUnit.SECONDS)
             .build()
     }
 
@@ -310,7 +310,7 @@ class GeminiRestClient(
             while (true) {
                 var shouldRetry503 = false
                 var retryDelayMs = 0L
-                val result: Result<String>? = withTimeout(30_000L) {
+                val result: Result<String>? = withTimeout(3_000L) {
                     client.newCall(request).execute().use { response ->
                         if (response.code == 503 && attemptIndex < RETRY_503_DELAYS_MS.size) {
                             retryDelayMs = RETRY_503_DELAYS_MS[attemptIndex]
@@ -391,7 +391,7 @@ class GeminiRestClient(
             while (true) {
                 var shouldRetry503 = false
                 var retryDelayMs = 0L
-                val result: Result<String>? = withTimeout(timeoutMs) {
+                val result: Result<String>? = withTimeout(timeoutMs.coerceIn(250L, 3_000L)) {
                     client.newCall(request).execute().use { response ->
                         if (response.code == 503 && attemptIndex < RETRY_503_DELAYS_MS.size) {
                             retryDelayMs = RETRY_503_DELAYS_MS[attemptIndex]
