@@ -118,7 +118,7 @@ class GlobalWeatherClient(
         timeoutMs: Long = DEFAULT_TIMEOUT_MS
     ): SatelliteLayerReport {
         val start = SystemClock.elapsedRealtime()
-        val effectiveTimeout = timeoutMs.coerceIn(1_500L, 25_000L)
+        val effectiveTimeout = timeoutMs.coerceIn(250L, 3_000L)
         val cleanInput = locationOrCoords.trim().ifBlank { "Bangkok" }
         val cleanLayer = layerType.trim().lowercase(Locale.US).ifBlank { "radar_cloud" }
 
