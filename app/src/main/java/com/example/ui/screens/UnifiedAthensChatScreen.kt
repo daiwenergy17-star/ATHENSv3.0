@@ -261,11 +261,12 @@ fun UnifiedAthensChatContent(
         else -> ""
     }
 
-    LaunchedEffect(messages.size, isThinking, streamingText.length) {
+    // Batch stream auto-scroll updates to avoid launching a scroll animation for every token.
+    LaunchedEffect(messages.size, isThinking, streamingText.length / 48) {
         val totalItems = messages.size +
             (if (streamingText.isNotBlank()) 1 else 0) +
             (if (isThinking) 1 else 0)
-        if (totalItems > 0) listState.animateScrollToItem(totalItems - 1)
+        if (totalItems > 0) listState.scrollToItem(totalItems - 1)
     }
 
     ModalNavigationDrawer(
