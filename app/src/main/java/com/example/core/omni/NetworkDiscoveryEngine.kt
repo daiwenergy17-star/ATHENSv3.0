@@ -407,7 +407,7 @@ class NetworkDiscoveryEngine(
     }
 
     companion object {
-        const val DEFAULT_SCAN_TIMEOUT_MS = 8_000L
+        const val DEFAULT_SCAN_TIMEOUT_MS = 3_000L
         const val DEFAULT_SOCKET_TIMEOUT_MS = 4_000L
         private const val PORT_CONNECT_TIMEOUT_MS = 180
         private const val PROBE_CONCURRENCY = 20
