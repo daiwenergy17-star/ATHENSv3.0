@@ -1,6 +1,5 @@
 package com.example.core.omni
 
-import android.os.Binder
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
 
@@ -44,11 +43,12 @@ class ShizukuShellUserService : IShizukuShellService.Stub() {
             return "EXIT_CODE:-1\n${error.localizedMessage ?: "Shell process failed"}"
         }
 
+        val running = process ?: return "EXIT_CODE:-1\nShell process unavailable"
         return try {
-            val completed = process!!.waitFor(MAX_EXECUTION_MS, TimeUnit.MILLISECONDS)
+            val completed = running.waitFor(MAX_EXECUTION_MS, TimeUnit.MILLISECONDS)
             if (!completed) {
-                process.destroyForcibly()
-                process.waitFor(150, TimeUnit.MILLISECONDS)
+                running.destroyForcibly()
+                running.waitFor(150, TimeUnit.MILLISECONDS)
                 reader.join(150)
                 "EXIT_CODE:124\nCommand timed out after ${MAX_EXECUTION_MS}ms"
             } else {
@@ -56,14 +56,14 @@ class ShizukuShellUserService : IShizukuShellService.Stub() {
                 val text = synchronized(output) {
                     output.toString(Charsets.UTF_8.name())
                 }.trim()
-                "EXIT_CODE:${process.exitValue()}\n$text"
+                "EXIT_CODE:${running.exitValue()}\n$text"
             }
         } catch (error: InterruptedException) {
             Thread.currentThread().interrupt()
-            process?.destroyForcibly()
+            running.destroyForcibly()
             "EXIT_CODE:130\nShell execution interrupted"
         } finally {
-            if (process?.isAlive == true) process.destroyForcibly()
+            if (running.isAlive) running.destroyForcibly()
         }
     }
 
