@@ -162,7 +162,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     fun refreshPermissionSnapshot(
         onRefreshed: (PermissionSnapshot) -> Unit = {}
     ) {
-        lifecycleScope.launch(Dispatchers.IO) {
+        lifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             val snapshot = runCatching {
                 PermissionHelper.capture(context)
             }.getOrElse {
