@@ -10,6 +10,9 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Future
+import java.util.concurrent.TimeoutException
 import rikka.shizuku.Shizuku
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CountDownLatch
@@ -50,6 +53,19 @@ object ShizukuUid2000Bridge {
         ThreadPoolExecutor.AbortPolicy()
     )
 
+    // Binder control calls (ping, permission, bind/unbind) are isolated from command workers.
+    private val controlExecutor = ThreadPoolExecutor(
+        1,
+        1,
+        30L,
+        TimeUnit.SECONDS,
+        ArrayBlockingQueue(1),
+        ThreadFactory { task ->
+            Thread(task, "athens-shizuku-control").apply { isDaemon = true }
+        },
+        ThreadPoolExecutor.AbortPolicy()
+    )
+
     fun init(context: Context) {
         appContext = context.applicationContext
     }
@@ -60,17 +76,19 @@ object ShizukuUid2000Bridge {
     suspend fun refreshReady(
         timeoutMs: Long = MAX_OPERATION_TIMEOUT_MS
     ): Boolean = withContext(Dispatchers.IO) {
-        withTimeout(timeoutMs.coerceIn(250L, MAX_OPERATION_TIMEOUT_MS)) {
-            val ready = runCatching {
-                Shizuku.pingBinder() &&
-                    Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-            }.getOrDefault(false)
-            cachedReady = ready
-            ready
-        }
+        val bounded = timeoutMs.coerceIn(250L, MAX_OPERATION_TIMEOUT_MS)
+        val ready = runControlCall(bounded) {
+            Shizuku.pingBinder() &&
+                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        } ?: false
+        cachedReady = ready
+        ready
     }
 
     fun requestPermission(requestCode: Int = REQUEST_CODE): Boolean {
+        check(Looper.myLooper() != Looper.getMainLooper()) {
+            "Shizuku permission Binder calls must never run on the Main Thread"
+        }
         return runCatching {
             if (!Shizuku.pingBinder()) {
                 cachedReady = false
@@ -89,9 +107,9 @@ object ShizukuUid2000Bridge {
     suspend fun requestPermissionSuspending(
         requestCode: Int = REQUEST_CODE
     ): Boolean = withContext(Dispatchers.IO) {
-        withTimeout(MAX_OPERATION_TIMEOUT_MS) {
+        runControlCall(MAX_OPERATION_TIMEOUT_MS) {
             requestPermission(requestCode)
-        }
+        } ?: false
     }
 
     suspend fun executeCommandSuspending(
@@ -180,7 +198,16 @@ object ShizukuUid2000Bridge {
         }
 
         return try {
-            Shizuku.bindUserService(args, connection)
+            val bindRemaining = remainingMillis(deadlineNanos)
+            if (bindRemaining <= 0L ||
+                runControlCall(bindRemaining) {
+                    Shizuku.bindUserService(args, connection)
+                    true
+                } != true
+            ) {
+                Log.w(TAG, "Shizuku bind transaction timed out or was rejected")
+                return null
+            }
 
             val connectRemaining = remainingMillis(deadlineNanos)
             if (connectRemaining <= 0L ||
@@ -206,8 +233,9 @@ object ShizukuUid2000Bridge {
             Log.e(TAG, "Shizuku execution failed", error)
             null
         } finally {
-            runCatching {
+            runControlCall(250L) {
                 Shizuku.unbindUserService(args, connection, true)
+                true
             }
         }
     }
@@ -216,4 +244,27 @@ object ShizukuUid2000Bridge {
         TimeUnit.NANOSECONDS.toMillis(
             (deadlineNanos - System.nanoTime()).coerceAtLeast(0L)
         )
+
+    private fun <T> runControlCall(timeoutMs: Long, block: () -> T): T? {
+        val future: Future<T> = try {
+            controlExecutor.submit<T> { block() }
+        } catch (error: Exception) {
+            Log.w(TAG, "Shizuku control executor is saturated", error)
+            return null
+        }
+        return try {
+            future.get(timeoutMs.coerceAtLeast(1L), TimeUnit.MILLISECONDS)
+        } catch (error: TimeoutException) {
+            future.cancel(true)
+            Log.w(TAG, "Shizuku control Binder call timed out")
+            null
+        } catch (error: InterruptedException) {
+            future.cancel(true)
+            Thread.currentThread().interrupt()
+            null
+        } catch (error: ExecutionException) {
+            Log.e(TAG, "Shizuku control Binder call failed", error.cause ?: error)
+            null
+        }
+    }
 }
