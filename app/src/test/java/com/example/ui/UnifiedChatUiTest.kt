@@ -178,7 +178,7 @@ class UnifiedChatUiTest {
     }
 
     @Test
-    fun pureSettingsScreen_rendersFourCategoriesAndTogglesSwitches() {
+    fun pureSettingsScreen_rendersThreeFlatSectionsAndTogglesSwitches() {
         var sovereignVal: Boolean? = null
         var bargeInVal: Boolean? = null
         composeRule.setContent {
