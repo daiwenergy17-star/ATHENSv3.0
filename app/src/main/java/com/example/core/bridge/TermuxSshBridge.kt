@@ -48,7 +48,7 @@ class TermuxSshBridge(
         val effectivePass = password.ifBlank { settings.defaultSshPassword }
         val effectiveKey = privateKey.trim().ifBlank { settings.defaultSshPrivateKey.trim() }
         val cleanCmd = command.trim()
-        val effectiveTimeout = timeoutMs.coerceIn(250L, MAX_TIMEOUT_MS)
+        val effectiveTimeout = timeoutMs.coerceIn(250L, 3_000L)
 
         if (effectiveHost.isBlank() || effectiveUser.isBlank() || cleanCmd.isBlank()) {
             val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
