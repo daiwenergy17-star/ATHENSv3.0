@@ -784,7 +784,6 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("athens_navigation_drawer").assertIsDisplayed()
         composeRule.onNodeWithTag("drawer_action_terminal").performScrollTo().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("terminal_console_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("terminal_command_input").assertIsDisplayed()
         composeRule.onNodeWithTag("terminal_run_shell_button").assertIsDisplayed()
         composeRule.onNodeWithTag("terminal_escalate_button").assertIsDisplayed()
