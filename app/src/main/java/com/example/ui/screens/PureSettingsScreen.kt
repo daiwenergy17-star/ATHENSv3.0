@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -44,15 +46,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.evolution.EvolutionSuiteState
 import com.example.core.voice.VoiceCortexState
+import com.example.data.local.RoutingPolicy
 import com.example.data.local.SovereignSettings
-import com.example.ui.components.AthensChampagneGold
+import com.example.ui.ModelsSection
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
 private val SettingsCanvas = Color(0xFF000000)
-private val SettingsPrimary = Color(0xFFE8EAF0)
-private val SettingsSecondary = Color(0xFF777E89)
-private val SettingsHairline = Color(0xFF1A1D24)
-private val SettingsAmber = Color(0xFFD4AF6A)
+private val SettingsSurface = Color(0xFF0F0E0D)
+private val SettingsPrimary = Color(0xFFEDE0CE)
+private val SettingsSecondary = Color(0xFF8C7E6D)
+private val SettingsHairline = Color(0xFFD8B992).copy(alpha = 0.16f)
+private val SettingsAmber = Color(0xFFD8B992)
 
 @Composable
 fun PureSettingsScreen(
@@ -67,8 +71,11 @@ fun PureSettingsScreen(
     onToggleHandsFreeBargeIn: (Boolean) -> Unit,
     onToggleAmbientLoop: () -> Unit,
     onToggleProactiveWorker: (Boolean) -> Unit,
-    onOpenAdvancedModels: () -> Unit = {},
+    onOpenAdvancedModels: (ModelsSection) -> Unit = {},
     onToggleFloatingHud: (Boolean) -> Unit = {},
+    onSelectRoutingPolicy: (RoutingPolicy) -> Unit = {},
+    onOpenAuditLogs: () -> Unit = {},
+    onOpenTerminalConsole: () -> Unit = {},
     activeLocalModelName: String = "Not loaded",
     permissionsSummary: String = if (isShizukuConnected) "All Granted" else "Review Needed",
     onOpenPermissions: () -> Unit = {},
@@ -76,11 +83,14 @@ fun PureSettingsScreen(
 ) {
     BackHandler(onBack = onBack)
     var showBridgesDialog by remember { mutableStateOf(false) }
+    var showRoutingDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(SettingsCanvas)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .testTag("pure_settings_screen")
     ) {
         Row(
@@ -122,8 +132,10 @@ fun PureSettingsScreen(
             item(key = "ai_routing") {
                 SettingsValueRow(
                     title = "AI Routing",
-                    value = settings.routingPolicy.name,
-                    testTag = "setting_ai_routing"
+                    value = settings.routingPolicy.displayLabel,
+                    chevron = true,
+                    testTag = "setting_ai_routing",
+                    onClick = { showRoutingDialog = true }
                 )
             }
             item(key = "cloud_models") {
@@ -135,7 +147,9 @@ fun PureSettingsScreen(
                 SettingsValueRow(
                     title = "Cloud & Live Models",
                     value = modelLabel,
-                    testTag = "setting_cloud_models"
+                    chevron = true,
+                    testTag = "setting_cloud_models",
+                    onClick = { onOpenAdvancedModels(ModelsSection.OVERVIEW) }
                 )
             }
             item(key = "local_models") {
@@ -144,7 +158,7 @@ fun PureSettingsScreen(
                     value = activeLocalModelName,
                     chevron = true,
                     testTag = "setting_local_models",
-                    onClick = onOpenAdvancedModels
+                    onClick = { onOpenAdvancedModels(ModelsSection.AMMS_MODELS) }
                 )
             }
             item(key = "sovereign_override") {
@@ -163,8 +177,10 @@ fun PureSettingsScreen(
             item(key = "voice_persona") {
                 SettingsValueRow(
                     title = "Voice & Persona",
-                    value = "Gentleman",
-                    testTag = "setting_voice_persona"
+                    value = "Gentleman • ${settings.witLevel.displayLabel}",
+                    chevron = true,
+                    testTag = "setting_voice_persona",
+                    onClick = { onOpenAdvancedModels(ModelsSection.VOICE_AUDIO) }
                 )
             }
             item(key = "floating_hud") {
@@ -202,7 +218,9 @@ fun PureSettingsScreen(
                 SettingsValueRow(
                     title = "Total Recall Memory",
                     value = if (memoryCount > 0) "Active • $memoryCount" else "Active",
-                    testTag = "info_total_recall_memory"
+                    chevron = true,
+                    testTag = "info_total_recall_memory",
+                    onClick = { onOpenAdvancedModels(ModelsSection.MEMORY_VAULT) }
                 )
             }
             item(key = "bridges") {
@@ -219,7 +237,7 @@ fun PureSettingsScreen(
                     title = "System Permissions",
                     value = permissionsSummary,
                     valueColor = if (permissionsSummary == "All Granted") {
-                        Color(0xFF57D99B)
+                        Color(0xFF4ADE80)
                     } else {
                         SettingsSecondary
                     },
@@ -240,13 +258,86 @@ fun PureSettingsScreen(
                     onCheckedChange = onToggleProactiveWorker
                 )
             }
+
+            item(key = "security_header") {
+                SettingsSectionHeader("PRIVACY & DIAGNOSTICS")
+            }
+            item(key = "audit_logs") {
+                SettingsValueRow(
+                    title = "Diagnostics & Audit Logs",
+                    value = "Inspect",
+                    chevron = true,
+                    testTag = "setting_audit_logs",
+                    onClick = onOpenAuditLogs
+                )
+            }
+            item(key = "terminal_console") {
+                SettingsValueRow(
+                    title = "UID 2000 Privileged Console",
+                    value = if (isShizukuConnected) "Ready" else "Auto Escalation",
+                    valueColor = if (isShizukuConnected) Color(0xFF4ADE80) else SettingsSecondary,
+                    chevron = true,
+                    testTag = "setting_terminal_console",
+                    onClick = onOpenTerminalConsole
+                )
+            }
         }
+    }
+
+    if (showRoutingDialog) {
+        AlertDialog(
+            onDismissRequest = { showRoutingDialog = false },
+            containerColor = SettingsSurface,
+            titleContentColor = SettingsPrimary,
+            textContentColor = SettingsSecondary,
+            title = {
+                Text(
+                    "AI ROUTING POLICY",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    color = SettingsAmber,
+                    fontSize = 13.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RoutingPolicy.entries.forEach { policy ->
+                        val selected = settings.routingPolicy == policy
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSelectRoutingPolicy(policy)
+                                    showRoutingDialog = false
+                                }
+                                .padding(vertical = 10.dp, horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = policy.displayLabel,
+                                color = if (selected) SettingsAmber else SettingsPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                            if (selected) {
+                                Text("ACTIVE", color = Color(0xFF4ADE80), fontSize = 11.sp, fontFamily = JetBrainsMonoFontFamily)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showRoutingDialog = false }) {
+                    Text("Close", color = SettingsAmber)
+                }
+            }
+        )
     }
 
     if (showBridgesDialog) {
         AlertDialog(
             onDismissRequest = { showBridgesDialog = false },
-            containerColor = Color(0xFF0B0D11),
+            containerColor = SettingsSurface,
             titleContentColor = SettingsPrimary,
             textContentColor = SettingsSecondary,
             title = {
@@ -270,6 +361,15 @@ fun PureSettingsScreen(
                         } else "Not configured"
                     )
                     BridgeStatusLine("MQTT / IoT", "Bridge module available")
+                    BridgeStatusLine("GitHub OTA", if (evolutionState.lastConnection?.success == true) "Connected" else "Standby")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showBridgesDialog = false
+                    onOpenAdvancedModels(ModelsSection.AGENTS_PLUGINS)
+                }) {
+                    Text("Configure", color = SettingsAmber)
                 }
             },
             confirmButton = {

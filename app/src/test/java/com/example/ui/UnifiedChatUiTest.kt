@@ -2,6 +2,9 @@ package com.example.ui
 
 import android.content.Context
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -9,6 +12,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
@@ -18,7 +22,9 @@ import com.example.core.omni.OmniSuiteState
 import com.example.core.vision.SensoryCortexSnapshot
 import com.example.core.voice.GeminiLiveSessionState
 import com.example.core.voice.VoiceCortexState
+import com.example.core.voice.VoicePhase
 import com.example.data.local.ChatMessageEntity
+import com.example.data.local.RoutingPolicy
 import com.example.data.local.SovereignSettings
 import com.example.ui.components.AthensMessageItem
 import com.example.ui.components.BrainDotsThinkingIndicator
@@ -108,23 +114,168 @@ class UnifiedChatUiTest {
     }
 
     @Test
-    fun unifiedChatContent_switchesMicToSendAndOpensSlideOverDrawer() {
+    fun unifiedChat_state1AndState2_idleMonogramTopBarModeSwitchToastAndDictationToast() {
         var sentPrompt: String? = null
-        var openedSettings = false
+        var hudToggled = false
+        var currentSettings by mutableStateOf(SovereignSettings(routingPolicy = RoutingPolicy.LOCAL_ONLY))
+        var currentVoiceState by mutableStateOf(VoiceCortexState(phase = VoicePhase.IDLE))
+
+        composeRule.setContent {
+            MaterialTheme {
+                UnifiedAthensChatContent(
+                    messages = emptyList(),
+                    streamState = ChatStreamUiState.Idle,
+                    voiceState = currentVoiceState,
+                    liveSessionState = GeminiLiveSessionState(),
+                    sensorySnapshot = SensoryCortexSnapshot(),
+                    feedback = null,
+                    omniState = OmniSuiteState(),
+                    settings = currentSettings,
+                    onSendPrompt = { sentPrompt = it },
+                    onStopGeneration = {},
+                    onToggleRoutingMode = {
+                        val next = if (currentSettings.routingPolicy == RoutingPolicy.LOCAL_ONLY) {
+                            RoutingPolicy.AUTO
+                        } else {
+                            RoutingPolicy.LOCAL_ONLY
+                        }
+                        currentSettings = currentSettings.copy(routingPolicy = next)
+                        next
+                    },
+                    onToggleFloatingHud = { hudToggled = true }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        // State 1 checks
+        composeRule.onNodeWithTag("top_menu_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_sentinel_button").assertIsDisplayed().performClick()
+        assertTrue(hudToggled)
+        composeRule.onNodeWithTag("athens_monogram_background").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer_plus_toggle").assertIsDisplayed()
+        composeRule.onNodeWithTag("mode_switch_chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("dictation_mic_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("live_voice_button").assertIsDisplayed()
+
+        // State 2: toggle Local -> Cloud Hybrid and observe Top Pill Toast
+        composeRule.onNodeWithTag("mode_switch_chip").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("top_pill_toast").assertIsDisplayed()
+        composeRule.onNodeWithText("สลับเป็น ☁️ Cloud Hybrid").assertIsDisplayed()
+
+        // Toggle back to Local
+        composeRule.onNodeWithTag("mode_switch_chip").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("สลับเป็น ⚡ Local AI (LiteRT)").assertIsDisplayed()
+
+        // Dictation active toast overrides pill
+        currentVoiceState = VoiceCortexState(phase = VoicePhase.LISTENING)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("กำลังรับเสียงพิมพ์คำสั่ง...").assertIsDisplayed()
+
+        // Typing switches Live Voice waveform button -> Send button
+        composeRule.onNodeWithTag("chat_prompt_input").performTextInput("สแกนโหนดทั้งหมด")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("send_prompt_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals("สแกนโหนดทั้งหมด", sentPrompt)
+    }
+
+    @Test
+    fun unifiedChat_state3AndState4_actionPopoverAndLiveVoiceOverlay() {
+        var cameraClicked = false
+        var galleryClicked = false
+        var filesClicked = false
+        var agentsClicked = false
+        var memoryClicked = false
+        var modelsClicked = false
+        var startedLive = false
+        var stoppedLive = false
+
+        composeRule.setContent {
+            MaterialTheme {
+                UnifiedAthensChatContent(
+                    messages = emptyList(),
+                    streamState = ChatStreamUiState.Idle,
+                    voiceState = VoiceCortexState(),
+                    liveSessionState = GeminiLiveSessionState(),
+                    onSendPrompt = {},
+                    onStopGeneration = {},
+                    onTriggerCameraCapture = { cameraClicked = true },
+                    onPickGalleryImage = { galleryClicked = true },
+                    onPickDocumentFile = { filesClicked = true },
+                    onOpenAgents = { agentsClicked = true },
+                    onOpenMemoryVault = { memoryClicked = true },
+                    onOpenModels = { modelsClicked = true },
+                    onStartLiveVoice = { startedLive = true },
+                    onStopLiveVoice = { stoppedLive = true }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        // State 3: Open Popover and verify all 6 options
+        composeRule.onNodeWithTag("composer_plus_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("action_popover_menu").assertIsDisplayed()
+        composeRule.onNodeWithTag("popover_action_camera").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("popover_action_gallery").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("popover_action_files").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("popover_action_agents").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("popover_action_memory").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("popover_action_models").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue(modelsClicked)
+        composeRule.onNodeWithTag("action_popover_menu").assertDoesNotExist()
+
+        // Verify remaining popover triggers cleanly
+        composeRule.onNodeWithTag("composer_plus_toggle").performClick()
+        composeRule.onNodeWithTag("popover_action_camera").performScrollTo().performClick()
+        assertTrue(cameraClicked)
+        composeRule.onNodeWithTag("composer_plus_toggle").performClick()
+        composeRule.onNodeWithTag("popover_action_gallery").performScrollTo().performClick()
+        assertTrue(galleryClicked)
+        composeRule.onNodeWithTag("composer_plus_toggle").performClick()
+        composeRule.onNodeWithTag("popover_action_files").performScrollTo().performClick()
+        assertTrue(filesClicked)
+        composeRule.onNodeWithTag("composer_plus_toggle").performClick()
+        composeRule.onNodeWithTag("popover_action_agents").performScrollTo().performClick()
+        assertTrue(agentsClicked)
+        composeRule.onNodeWithTag("composer_plus_toggle").performClick()
+        composeRule.onNodeWithTag("popover_action_memory").performScrollTo().performClick()
+        assertTrue(memoryClicked)
+
+        // State 4: Open Fullscreen Live Voice Overlay & close it
+        composeRule.onNodeWithTag("live_voice_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(startedLive)
+        composeRule.onNodeWithTag("live_voice_overlay").assertIsDisplayed()
+        composeRule.onNodeWithText("ATHENS LIVE VOICE").assertIsDisplayed()
+        composeRule.onNodeWithTag("close_live_voice_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue(stoppedLive)
+        composeRule.onNodeWithTag("live_voice_overlay").assertDoesNotExist()
+    }
+
+    @Test
+    fun unifiedChat_state5_drawerShowsRecentSevenSettingsRowsAndFooterStatus() {
+        var newChatClicked = false
+        var settingsOpened = false
         val sampleMessages = listOf(
             ChatMessageEntity(
                 id = 1L,
                 role = "user",
-                content = "เช็กสถานะเครื่อง",
+                content = "Local AI Setup",
                 engineSource = "USER",
                 latencyMs = 0L
             ),
             ChatMessageEntity(
                 id = 2L,
                 role = "model",
-                content = "ระบบเสถียรดีครับนายท่าน",
+                content = "พร้อมใช้งานครับนายท่าน",
                 engineSource = "LOCAL_LITERT",
-                latencyMs = 310L
+                latencyMs = 280L
             )
         )
 
@@ -135,47 +286,42 @@ class UnifiedChatUiTest {
                     streamState = ChatStreamUiState.Idle,
                     voiceState = VoiceCortexState(),
                     liveSessionState = GeminiLiveSessionState(),
-                    sensorySnapshot = SensoryCortexSnapshot(),
-                    feedback = null,
-                    omniState = OmniSuiteState(),
-                    showTerminalConsole = false,
-                    isShizukuConnected = true,
-                    onSendPrompt = { sentPrompt = it },
+                    settings = SovereignSettings(routingPolicy = RoutingPolicy.LOCAL_ONLY),
+                    readinessLabel = "Local Ready",
+                    onSendPrompt = {},
                     onStopGeneration = {},
-                    onToggleLiveVoice = {},
-                    onStopVoice = {},
-                    onClearHistory = {},
-                    onDismissError = {},
-                    onClearVisualAttachment = {},
-                    onDismissFeedback = {},
-                    onOpenSettings = { openedSettings = true },
-                    onTriggerCameraCapture = {},
-                    onTriggerScreenCapture = {},
-                    onTriggerLanScan = {},
-                    onOpenTerminalConsole = {},
-                    onCloseTerminalConsole = {},
-                    onExecuteShell = {},
-                    onExecuteWithEscalation = {},
-                    onOpenAuditLogs = {}
+                    onClearHistory = { newChatClicked = true },
+                    onOpenSettings = { settingsOpened = true }
                 )
             }
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("voice_mic_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("chat_prompt_input").performTextInput("สแกนโหนดทั้งหมด")
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("send_prompt_button").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        assertEquals("สแกนโหนดทั้งหมด", sentPrompt)
-
-        // Open the slide-over navigation drawer and tap Settings.
-        composeRule.onNodeWithTag("tactical_deck_button").performClick()
+        composeRule.onNodeWithTag("top_menu_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("athens_navigation_drawer").assertIsDisplayed()
-        composeRule.onNodeWithTag("drawer_action_settings").performClick()
+        composeRule.onNodeWithTag("drawer_action_new_chat").assertIsDisplayed()
+        composeRule.onNodeWithTag("drawer_recent_item_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("drawer_setting_ai_engine").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("drawer_setting_local_models").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("drawer_setting_agent_routing").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("drawer_setting_memory_vault").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("drawer_setting_voice_audio").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("drawer_setting_appearance").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("drawer_setting_privacy_security").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("drawer_footer_status").assertIsDisplayed()
+        composeRule.onNodeWithText("Founder").assertIsDisplayed()
+        composeRule.onNodeWithText("Local Ready").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("drawer_action_new_chat").performClick()
         composeRule.waitForIdle()
-        assertTrue(openedSettings)
+        assertTrue(newChatClicked)
+
+        composeRule.onNodeWithTag("top_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("drawer_setting_ai_engine").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(settingsOpened)
     }
 
     @Test

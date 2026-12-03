@@ -223,6 +223,30 @@ class AthensRepository(
         sensoryCortexManager?.clearPendingAttachment()
     }
 
+    suspend fun attachVisualBitmap(
+        bitmap: android.graphics.Bitmap,
+        sourceType: String,
+        label: String
+    ): com.example.core.vision.VisualContextAttachment? {
+        return sensoryCortexManager?.attachCapturedBitmap(
+            bitmap = bitmap,
+            sourceType = sourceType,
+            label = label
+        )
+    }
+
+    suspend fun ingestAttachedDocument(
+        fileName: String,
+        previewContent: String
+    ): MemoryIngestResult = totalRecallMemoryManager.saveManualOrSystemMemory(
+        title = "File: $fileName",
+        content = previewContent,
+        sourceType = "FILE",
+        sourceAppLabel = "Document Picker",
+        tags = "file,attachment,context",
+        importance = 3
+    )
+
     suspend fun importLocalModel(uri: Uri, expectedSha256: String, backend: String) =
         ammsModelManager.importModelFromUri(uri, expectedSha256, backend)
 

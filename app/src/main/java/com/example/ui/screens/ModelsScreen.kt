@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Delete
@@ -49,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -82,6 +84,7 @@ import com.example.data.local.ProtocolEntity
 import com.example.data.local.SovereignSettings
 import com.example.ui.AmmsFeedback
 import com.example.ui.ConnectionTestState
+import com.example.ui.ModelsSection
 import com.example.ui.components.HolographicCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.CrimsonAlert
@@ -170,6 +173,7 @@ fun ModelsScreen(
     onInstallPlugin: (String, String, String, String) -> Unit = { _, _, _, _ -> },
     onTogglePlugin: (String, Boolean) -> Unit = { _, _ -> },
     onRemovePlugin: (String) -> Unit = {},
+    initialSection: ModelsSection = ModelsSection.OVERVIEW,
     modifier: Modifier = Modifier
 ) {
     var apiKeyInput by rememberSaveable(settings.customGeminiApiKey) {
@@ -178,6 +182,7 @@ fun ModelsScreen(
     var showApiKey by rememberSaveable { mutableStateOf(false) }
     var expectedShaInput by rememberSaveable { mutableStateOf("") }
     var showCustomDownloadDialog by rememberSaveable { mutableStateOf(false) }
+    val listState = rememberLazyListState()
 
     val openDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -187,18 +192,43 @@ fun ModelsScreen(
         }
     }
 
+    LaunchedEffect(initialSection, models.size, ammsFeedback != null) {
+        val targetKey = when (initialSection) {
+            ModelsSection.OVERVIEW -> null
+            ModelsSection.AMMS_MODELS -> "section_amms_models"
+            ModelsSection.ROUTING -> "section_routing"
+            ModelsSection.VOICE_AUDIO -> "section_voice_audio"
+            ModelsSection.MEMORY_VAULT -> "section_memory_vault"
+            ModelsSection.AGENTS_PLUGINS -> "section_protocols"
+        }
+        if (targetKey != null) {
+            val baseOffset = if (ammsFeedback != null) 1 else 0
+            val index = when (targetKey) {
+                "section_amms_models" -> 2 + baseOffset
+                "section_routing" -> 3 + baseOffset + models.size
+                "section_voice_audio" -> 4 + baseOffset + models.size
+                "section_memory_vault" -> 5 + baseOffset + models.size
+                "section_protocols" -> 6 + baseOffset + models.size
+                else -> 0
+            }
+            listState.scrollToItem(index.coerceAtLeast(0))
+        }
+    }
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 760.dp),
+                .widthIn(max = 760.dp)
+                .testTag("models_screen_list"),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item {
+            item(key = "section_accessibility") {
                 HolographicCard(modifier = Modifier.fillMaxWidth()) {
                     Text("CROSS-APP AUTOMATION • ACCESSIBILITY", style = MaterialTheme.typography.titleSmall, color = SovereignAmber)
                     Spacer(modifier = Modifier.height(8.dp))
@@ -223,7 +253,7 @@ fun ModelsScreen(
                 }
             }
             if (ammsFeedback != null) {
-                item {
+                item(key = "section_amms_feedback") {
                     val color = if (ammsFeedback.isError) CrimsonAlert else EmeraldNominal
                     Surface(
                         shape = MaterialTheme.shapes.medium,
@@ -250,7 +280,7 @@ fun ModelsScreen(
                 }
             }
 
-            item {
+            item(key = "section_cloud_gemini") {
                 HolographicCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -414,7 +444,7 @@ fun ModelsScreen(
                 }
             }
 
-            item {
+            item(key = "section_amms_models") {
                 HolographicCard(
                     modifier = Modifier.fillMaxWidth(),
                     isHighlighted = localEngineState.isLoaded
@@ -628,7 +658,7 @@ fun ModelsScreen(
                 )
             }
 
-            item {
+            item(key = "section_routing") {
                 HybridRouterSettingsCard(
                     settings = settings,
                     telemetryOnline = telemetryOnline,
@@ -638,7 +668,7 @@ fun ModelsScreen(
                 )
             }
 
-            item {
+            item(key = "section_voice_audio") {
                 AmbientVoiceControlCard(
                     settings = settings,
                     voiceState = voiceState,
@@ -657,7 +687,7 @@ fun ModelsScreen(
                 )
             }
 
-            item {
+            item(key = "section_memory_vault") {
                 TotalRecallMemoryCard(
                     hasListenerPermission = permissionSnapshot.hasNotificationListener,
                     memoryCount = memoryCount,
@@ -667,7 +697,7 @@ fun ModelsScreen(
                 )
             }
 
-            item {
+            item(key = "section_protocols") {
                 ProtocolAndBridgeStudioCard(
                     protocols = protocols,
                     activeProtocolId = activeProtocolId,
@@ -682,7 +712,7 @@ fun ModelsScreen(
                 )
             }
 
-            item {
+            item(key = "section_autonomous") {
                 AutonomousSandboxStudioCard(
                     autonomousState = autonomousState,
                     onRunAutonomousGoal = onRunAutonomousGoal,
@@ -692,7 +722,7 @@ fun ModelsScreen(
                 )
             }
 
-            item {
+            item(key = "section_omni_eye") {
                 OmniEyeStudioCard(
                     omniState = omniState,
                     onFetchGlobalWeather = onFetchGlobalWeather,
@@ -707,7 +737,7 @@ fun ModelsScreen(
                 )
             }
 
-            item {
+            item(key = "section_self_evolution") {
                 SelfEvolutionCard(
                     settings = settings,
                     evolutionState = evolutionState,
@@ -718,7 +748,7 @@ fun ModelsScreen(
                 )
             }
 
-            item {
+            item(key = "section_universal_plugins") {
                 UniversalPluginHubCard(
                     pluginState = pluginState,
                     onInstallPlugin = onInstallPlugin,

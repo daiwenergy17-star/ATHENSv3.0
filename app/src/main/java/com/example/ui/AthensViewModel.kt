@@ -67,6 +67,22 @@ enum class AthensScreenDestination {
     ADVANCED_MODELS
 }
 
+enum class ModelsSection {
+    OVERVIEW,
+    AMMS_MODELS,
+    ROUTING,
+    VOICE_AUDIO,
+    MEMORY_VAULT,
+    AGENTS_PLUGINS
+}
+
+data class AttachedFileContext(
+    val fileName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val summaryContext: String
+)
+
 sealed interface AthensUiEvent {
     data object LaunchCameraCapture : AthensUiEvent
     data object LaunchScreenCapture : AthensUiEvent
@@ -234,6 +250,12 @@ class AthensViewModel(
     private val _currentDestination = MutableStateFlow(AthensScreenDestination.UNIFIED_CHAT)
     val currentDestination: StateFlow<AthensScreenDestination> = _currentDestination.asStateFlow()
 
+    private val _selectedModelsSection = MutableStateFlow(ModelsSection.OVERVIEW)
+    val selectedModelsSection: StateFlow<ModelsSection> = _selectedModelsSection.asStateFlow()
+
+    private val _pendingFileAttachment = MutableStateFlow<AttachedFileContext?>(null)
+    val pendingFileAttachment: StateFlow<AttachedFileContext?> = _pendingFileAttachment.asStateFlow()
+
     private val _showTerminalConsole = MutableStateFlow(false)
     val showTerminalConsole: StateFlow<Boolean> = _showTerminalConsole.asStateFlow()
 
@@ -292,6 +314,16 @@ class AthensViewModel(
 
     fun setRoutingPolicy(policy: RoutingPolicy) {
         viewModelScope.launch(Dispatchers.IO) { repository.setRoutingPolicy(policy) }
+    }
+
+    fun toggleQuickRoutingMode(): RoutingPolicy {
+        val next = if (settings.value.routingPolicy == RoutingPolicy.LOCAL_ONLY) {
+            RoutingPolicy.AUTO
+        } else {
+            RoutingPolicy.LOCAL_ONLY
+        }
+        viewModelScope.launch(Dispatchers.IO) { repository.setRoutingPolicy(next) }
+        return next
     }
 
     fun setGeminiModelId(modelId: String) {
@@ -373,8 +405,19 @@ class AthensViewModel(
     }
 
     fun openAdvancedModels() {
+        openAdvancedModels(ModelsSection.OVERVIEW)
+    }
+
+    fun openAdvancedModels(section: ModelsSection) {
+        _selectedModelsSection.value = section
         _currentDestination.value = AthensScreenDestination.ADVANCED_MODELS
     }
+
+    fun openAgents() = openAdvancedModels(ModelsSection.AGENTS_PLUGINS)
+
+    fun openMemoryVault() = openAdvancedModels(ModelsSection.MEMORY_VAULT)
+
+    fun openVoiceSettings() = openAdvancedModels(ModelsSection.VOICE_AUDIO)
 
     fun navigateBackToChat() {
         _currentDestination.value = AthensScreenDestination.UNIFIED_CHAT
@@ -423,6 +466,23 @@ class AthensViewModel(
         AthensAmbientService.sendAction(context.applicationContext, action)
     }
 
+    fun startLiveSession(context: Context) {
+        val status = liveSessionState.value.status
+        if (status == GeminiLiveConnectionStatus.Disconnected ||
+            status == GeminiLiveConnectionStatus.Error
+        ) {
+            AthensAmbientService.sendAction(context.applicationContext, AthensAmbientService.ACTION_LIVE_START)
+        }
+    }
+
+    fun stopLiveSession(context: Context) {
+        val status = liveSessionState.value.status
+        if (status != GeminiLiveConnectionStatus.Disconnected) {
+            AthensAmbientService.sendAction(context.applicationContext, AthensAmbientService.ACTION_LIVE_STOP)
+        }
+        voiceCortexCoordinator.stopAllVoiceActivity()
+    }
+
     fun testGeminiConnection() {
         viewModelScope.launch(Dispatchers.IO) {
             _connectionTestState.value = ConnectionTestState.Testing
@@ -445,6 +505,14 @@ class AthensViewModel(
             current is ChatStreamUiState.Streaming
         if (alreadyBusy) return
 
+        val attachedFile = _pendingFileAttachment.value
+        val effectivePrompt = if (attachedFile != null) {
+            _pendingFileAttachment.value = null
+            "$trimmed\n\n[Attached File: ${attachedFile.fileName} (${attachedFile.mimeType})]\n${attachedFile.summaryContext}"
+        } else {
+            trimmed
+        }
+
         voiceCortexCoordinator.stopSpeakingOnly()
         _chatStreamState.value = ChatStreamUiState.Routing("กำลังคิดและวิเคราะห์...", badge = "ATHENS THINKING")
         activeGenerationJob = viewModelScope.launch(Dispatchers.IO) {
@@ -453,7 +521,7 @@ class AthensViewModel(
             var resolvedEngine = ResolvedEngine.CLOUD_GEMINI
 
             try {
-                repository.sendUserMessageAndStream(trimmed).collect { event ->
+                repository.sendUserMessageAndStream(effectivePrompt).collect { event ->
                     when (event) {
                         is RouterStreamEvent.RouteSelected -> {
                             resolvedEngine = event.engine
@@ -619,6 +687,108 @@ class AthensViewModel(
 
     fun clearPendingVisualAttachment() {
         repository.clearPendingVisualAttachment()
+    }
+
+    fun clearPendingFileAttachment() {
+        _pendingFileAttachment.value = null
+    }
+
+    fun attachGalleryImage(context: Context, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = context.applicationContext
+            runCatching {
+                val resolver = appCtx.contentResolver
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                resolver.openInputStream(uri)?.use { stream ->
+                    android.graphics.BitmapFactory.decodeStream(stream, null, bounds)
+                }
+                var sampleSize = 1
+                val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                while (maxDim / sampleSize > 1280) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                val bitmap = resolver.openInputStream(uri)?.use { stream ->
+                    android.graphics.BitmapFactory.decodeStream(stream, null, decodeOpts)
+                } ?: error("ไม่สามารถอ่านไฟล์ภาพที่เลือกได้")
+                val label = resolveUriDisplayName(appCtx, uri) ?: "Gallery Image"
+                try {
+                    repository.attachVisualBitmap(bitmap, sourceType = "GALLERY", label = label)
+                } finally {
+                    bitmap.recycle()
+                }
+                _ammsFeedback.value = AmmsFeedback("แนบภาพ $label พร้อมส่งวิเคราะห์แล้วครับนายท่าน", false)
+            }.onFailure { err ->
+                _ammsFeedback.value = AmmsFeedback("แนบภาพไม่สำเร็จ: ${err.localizedMessage ?: "Unknown error"}", true)
+            }
+        }
+    }
+
+    fun attachDocumentFile(context: Context, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = context.applicationContext
+            runCatching {
+                val resolver = appCtx.contentResolver
+                val name = resolveUriDisplayName(appCtx, uri) ?: "document"
+                val mime = resolver.getType(uri) ?: "application/octet-stream"
+                var sizeBytes = 0L
+                resolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                        if (idx >= 0 && !cursor.isNull(idx)) sizeBytes = cursor.getLong(idx)
+                    }
+                }
+                val isTextLike = mime.startsWith("text/") ||
+                    mime.contains("json") ||
+                    mime.contains("xml") ||
+                    mime.contains("yaml") ||
+                    name.endsWith(".txt", true) ||
+                    name.endsWith(".md", true) ||
+                    name.endsWith(".kt", true) ||
+                    name.endsWith(".py", true) ||
+                    name.endsWith(".json", true) ||
+                    name.endsWith(".csv", true) ||
+                    name.endsWith(".log", true)
+
+                val preview = if (isTextLike) {
+                    resolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+                        val buf = CharArray(3200)
+                        val count = reader.read(buf)
+                        if (count > 0) String(buf, 0, count) else "(empty file)"
+                    } ?: "(unreadable)"
+                } else {
+                    "Binary file ($mime, $sizeBytes bytes)"
+                }
+                _pendingFileAttachment.value = AttachedFileContext(
+                    fileName = name,
+                    mimeType = mime,
+                    sizeBytes = sizeBytes,
+                    summaryContext = preview
+                )
+                repository.ingestAttachedDocument(name, preview.take(400))
+                _ammsFeedback.value = AmmsFeedback("แนบไฟล์ $name เข้าบริบทแล้วครับนายท่าน", false)
+            }.onFailure { err ->
+                _ammsFeedback.value = AmmsFeedback("อ่านไฟล์ไม่สำเร็จ: ${err.localizedMessage ?: "Unknown error"}", true)
+            }
+        }
+    }
+
+    private fun resolveUriDisplayName(context: Context, uri: Uri): String? {
+        runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0 && !cursor.isNull(idx)) return cursor.getString(idx)
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')
     }
 
     fun runProtocol(idOrName: String) {

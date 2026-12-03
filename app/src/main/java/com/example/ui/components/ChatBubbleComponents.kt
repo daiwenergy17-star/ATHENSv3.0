@@ -62,9 +62,9 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import java.util.Locale
 
-val AthensChampagneGold = Color(0xFFE6C687)
+val AthensChampagneGold = Color(0xFFD8B992)
 val TacticalCyan = Color(0xFF00E5FF)
-val UserBubbleGlass = Color(0xFF2C3038).copy(alpha = 0.50f)
+val UserBubbleGlass = Color(0xFF171411).copy(alpha = 0.92f)
 
 @Composable
 fun UserMessageItem(
@@ -80,6 +80,7 @@ fun UserMessageItem(
     ) {
         Surface(
             color = UserBubbleGlass,
+            border = BorderStroke(0.8.dp, AthensChampagneGold.copy(alpha = 0.22f)),
             shape = RoundedCornerShape(
                 topStart = 20.dp,
                 topEnd = 6.dp,
@@ -101,7 +102,7 @@ fun UserMessageItem(
                         fontSize = 13.5.sp,
                         lineHeight = 20.sp
                     ),
-                    color = Color(0xFFF5F6F8),
+                    color = Color(0xFFEDE0CE),
                     maxLines = if (isLongMessage && !isExpanded) 4 else Int.MAX_VALUE,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -251,7 +252,7 @@ fun AthensMessageItem(
                 fontSize = 13.5.sp,
                 lineHeight = 20.5.sp
             ),
-            textColor = Color(0xFFF3F4F6)
+            textColor = Color(0xFFEDE0CE)
         )
     }
 }

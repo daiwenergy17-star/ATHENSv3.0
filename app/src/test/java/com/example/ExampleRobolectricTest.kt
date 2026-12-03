@@ -728,16 +728,20 @@ class ExampleRobolectricTest {
     fun `unified chat drawer navigates settings, advanced models, audit logs, and terminal sheet`() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("unified_chat_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_menu_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_sentinel_button").assertIsDisplayed()
         composeRule.onNodeWithTag("athens_monogram_background").assertIsDisplayed()
-        composeRule.onNodeWithTag("tactical_deck_button").assertIsDisplayed()
         composeRule.onNodeWithTag("chat_prompt_input").assertIsDisplayed()
-        composeRule.onNodeWithTag("voice_mic_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("composer_plus_toggle").assertIsDisplayed()
+        composeRule.onNodeWithTag("mode_switch_chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("dictation_mic_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("live_voice_button").assertIsDisplayed()
 
-        // Open the current ModalNavigationDrawer -> Settings -> Advanced Models -> Back.
-        composeRule.onNodeWithTag("tactical_deck_button").performClick()
+        // Open Obsidian Gold Drawer -> AI Engine (PureSettingsScreen) -> Local Models (AMMS) -> Back.
+        composeRule.onNodeWithTag("top_menu_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("athens_navigation_drawer").assertIsDisplayed()
-        composeRule.onNodeWithTag("drawer_action_settings").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("drawer_setting_ai_engine").performScrollTo().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("pure_settings_screen").assertIsDisplayed()
@@ -755,19 +759,15 @@ class ExampleRobolectricTest {
         settingsList.performScrollToNode(hasTestTag("setting_local_models"))
         composeRule.onNodeWithTag("setting_local_models").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("test_gemini_connection_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("models_screen_list").performScrollToNode(hasTestTag("test_gemini_connection_button"))
+        composeRule.onNodeWithTag("test_gemini_connection_button").assertIsDisplayed()
         composeRule.onNodeWithTag("models_back_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("pure_settings_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_back_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("unified_chat_screen").assertIsDisplayed()
 
-        // Audit is a drawer action, not a Tactical Deck bottom-sheet action.
-        composeRule.onNodeWithTag("tactical_deck_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("athens_navigation_drawer").assertIsDisplayed()
-        composeRule.onNodeWithTag("drawer_action_audit").performScrollTo().assertIsDisplayed().performClick()
+        // Navigate to Audit Logs from Settings -> Back to Chat.
+        settingsList.performScrollToNode(hasTestTag("setting_audit_logs"))
+        composeRule.onNodeWithTag("setting_audit_logs").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("audit_filter_all").assertIsDisplayed()
         composeRule.onNodeWithTag("audit_filter_protocol").performScrollTo().assertIsDisplayed()
@@ -778,11 +778,14 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("unified_chat_screen").assertIsDisplayed()
 
-        // Open the drawer's terminal action and verify the terminal sheet.
-        composeRule.onNodeWithTag("tactical_deck_button").performClick()
+        // Open Terminal Console via Drawer -> Settings -> UID 2000 Privileged Console.
+        composeRule.onNodeWithTag("top_menu_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("athens_navigation_drawer").assertIsDisplayed()
-        composeRule.onNodeWithTag("drawer_action_terminal").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("drawer_setting_privacy_security").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("pure_settings_list").performScrollToNode(hasTestTag("setting_terminal_console"))
+        composeRule.onNodeWithTag("setting_terminal_console").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("terminal_command_input").assertIsDisplayed()
         composeRule.onNodeWithTag("terminal_run_shell_button").assertIsDisplayed()

@@ -122,6 +122,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val currentDestination by viewModel.currentDestination.collectAsStateWithLifecycle()
+    val selectedModelsSection by viewModel.selectedModelsSection.collectAsStateWithLifecycle()
     val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
@@ -198,7 +199,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
             viewModel.toggleVoiceInput()
         }
         if (granted && pendingLiveSessionStart) {
-            viewModel.toggleLiveSession(context)
+            viewModel.startLiveSession(context)
         }
         pendingMicStartVoice = false
         pendingLiveSessionStart = false
@@ -280,11 +281,20 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
         }
     }
 
-    fun triggerLiveSessionWithPermission() {
+    fun startLiveSessionWithPermission() {
         if (permissionSnapshot.hasRecordAudio) {
-            viewModel.toggleLiveSession(context)
+            viewModel.startLiveSession(context)
         } else {
             pendingLiveSessionStart = true
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    fun triggerDictationWithPermission() {
+        if (permissionSnapshot.hasRecordAudio) {
+            viewModel.toggleVoiceInput()
+        } else {
+            pendingMicStartVoice = true
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
@@ -321,7 +331,10 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                 AthensScreenDestination.UNIFIED_CHAT -> {
                     UnifiedAthensChatScreen(
                         viewModel = viewModel,
-                        onToggleLiveVoice = ::triggerLiveSessionWithPermission
+                        onStartLiveVoice = ::startLiveSessionWithPermission,
+                        onStopLiveVoice = { viewModel.stopLiveSession(context) },
+                        onToggleDictation = ::triggerDictationWithPermission,
+                        onToggleFloatingHud = ::toggleFloatingHudAction
                     )
                 }
 
@@ -338,8 +351,14 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                         onToggleHandsFreeBargeIn = viewModel::setHandsFreeBargeIn,
                         onToggleAmbientLoop = ::toggleAmbientServiceAction,
                         onToggleProactiveWorker = viewModel::setProactiveAlertsEnabled,
-                        onOpenAdvancedModels = viewModel::openAdvancedModels,
+                        onOpenAdvancedModels = { section -> viewModel.openAdvancedModels(section) },
                         onToggleFloatingHud = ::setFloatingHudAction,
+                        onSelectRoutingPolicy = viewModel::setRoutingPolicy,
+                        onOpenAuditLogs = viewModel::openAuditLogs,
+                        onOpenTerminalConsole = {
+                            viewModel.openTerminalConsole()
+                            viewModel.navigateBackToChat()
+                        },
                         activeLocalModelName = models.firstOrNull { it.isActive }?.name ?: "Not loaded",
                         permissionsSummary = if (
                             permissionSnapshot.hasRecordAudio &&
@@ -522,6 +541,7 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                             onInstallPlugin = viewModel::installUniversalPlugin,
                             onTogglePlugin = viewModel::toggleUniversalPlugin,
                             onRemovePlugin = viewModel::removeUniversalPlugin,
+                            initialSection = selectedModelsSection,
                             modifier = Modifier.weight(1f)
                         )
                     }
