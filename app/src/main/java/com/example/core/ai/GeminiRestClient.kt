@@ -1,6 +1,7 @@
 package com.example.core.ai
 
 import android.util.Log
+import com.example.core.network.AthensBoundedDns
 import com.example.core.persona.AthensPersona
 import com.example.core.tools.SovereignToolRegistry
 import com.example.core.tools.ToolExecutionEvent
@@ -59,6 +60,7 @@ class GeminiRestClient(
 
     private val client by lazy {
         OkHttpClient.Builder()
+            .dns(AthensBoundedDns)
             .connectTimeout(3, TimeUnit.SECONDS)
             .readTimeout(3, TimeUnit.SECONDS)
             .writeTimeout(3, TimeUnit.SECONDS)
