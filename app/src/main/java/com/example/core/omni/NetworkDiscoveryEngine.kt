@@ -153,7 +153,7 @@ class NetworkDiscoveryEngine(
         val start = SystemClock.elapsedRealtime()
         val cleanHost = host.trim()
         val cleanProto = protocol.trim().uppercase().ifBlank { "TCP" }
-        val effectiveTimeout = timeoutMs.coerceIn(300L, 15_000L)
+        val effectiveTimeout = timeoutMs.coerceIn(250L, 3_000L)
 
         if (cleanHost.isBlank() || port !in 1..65535) {
             val dur = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
