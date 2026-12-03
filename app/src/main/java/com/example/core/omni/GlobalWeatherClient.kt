@@ -283,7 +283,7 @@ class GlobalWeatherClient(
     }
 
     companion object {
-        const val DEFAULT_TIMEOUT_MS = 10_000L
+        const val DEFAULT_TIMEOUT_MS = 3_000L
         private const val DEFAULT_TILE_ZOOM = 6
         const val DEFAULT_GEOCODING_URL = "https://geocoding-api.open-meteo.com"
         const val DEFAULT_FORECAST_URL = "https://api.open-meteo.com"
