@@ -6,6 +6,7 @@ import android.net.nsd.NsdServiceInfo
 import android.os.SystemClock
 import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
+import com.example.core.network.AthensBoundedDns
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -25,6 +26,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
+import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
@@ -232,8 +234,10 @@ class NetworkDiscoveryEngine(
     ): RawSocketResult {
         val socket = Socket()
         return try {
+            val address = AthensBoundedDns.lookup(host).firstOrNull()
+                ?: throw UnknownHostException("No address resolved for $host")
             socket.soTimeout = timeoutMs
-            socket.connect(InetSocketAddress(host, port), timeoutMs)
+            socket.connect(InetSocketAddress(address, port), timeoutMs)
             val output = socket.getOutputStream()
             if (bytesOut.isNotEmpty()) {
                 output.write(bytesOut)
@@ -274,7 +278,8 @@ class NetworkDiscoveryEngine(
         val socket = DatagramSocket()
         return try {
             socket.soTimeout = timeoutMs
-            val addr = InetAddress.getByName(host)
+            val addr = AthensBoundedDns.lookup(host).firstOrNull()
+                ?: throw UnknownHostException("No address resolved for $host")
             val packet = DatagramPacket(bytesOut, bytesOut.size, addr, port)
             socket.send(packet)
             val reply = if (readResponse) {
@@ -315,12 +320,15 @@ class NetworkDiscoveryEngine(
         ports: List<Int>,
         connectTimeoutMs: Int
     ): DiscoveredLanHost? {
+        val address = runCatching {
+            AthensBoundedDns.lookup(candidate.ip).firstOrNull()
+        }.getOrNull() ?: return null
         val openPorts = mutableListOf<Int>()
         val services = candidate.services.toMutableSet()
         for (port in ports) {
             val socket = Socket()
             val connected = try {
-                socket.connect(InetSocketAddress(candidate.ip, port), connectTimeoutMs)
+                socket.connect(InetSocketAddress(address, port), connectTimeoutMs)
                 true
             } catch (_: Throwable) {
                 false
