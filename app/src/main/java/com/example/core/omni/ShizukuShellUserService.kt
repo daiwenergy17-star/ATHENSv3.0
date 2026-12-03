@@ -15,13 +15,13 @@ class ShizukuShellUserService : IShizukuShellService.Stub() {
         var process: Process? = null
         val output = ByteArrayOutputStream()
         val reader = try {
-            process = ProcessBuilder("sh", "-c", command)
+            val started = ProcessBuilder("sh", "-c", command)
                 .redirectErrorStream(true)
                 .start()
-            val child = process
+            process = started
             Thread({
                 runCatching {
-                    child.inputStream.use { input ->
+                    started.inputStream.use { input ->
                         val buffer = ByteArray(1024)
                         while (true) {
                             val count = input.read(buffer)
