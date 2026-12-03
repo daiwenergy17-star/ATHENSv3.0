@@ -291,19 +291,19 @@ class AthensViewModel(
     }
 
     fun setRoutingPolicy(policy: RoutingPolicy) {
-        viewModelScope.launch { repository.setRoutingPolicy(policy) }
+        viewModelScope.launch(Dispatchers.IO) { repository.setRoutingPolicy(policy) }
     }
 
     fun setGeminiModelId(modelId: String) {
-        viewModelScope.launch { repository.setGeminiModelId(modelId) }
+        viewModelScope.launch(Dispatchers.IO) { repository.setGeminiModelId(modelId) }
     }
 
     fun setLiveModelId(modelId: String) {
-        viewModelScope.launch { repository.setLiveModelId(modelId) }
+        viewModelScope.launch(Dispatchers.IO) { repository.setLiveModelId(modelId) }
     }
 
     fun saveCustomGeminiApiKey(apiKey: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.setCustomGeminiApiKey(apiKey)
             _ammsFeedback.value = if (apiKey.trim().isBlank()) {
                 AmmsFeedback("ล้าง Custom API Key แล้ว (กลับไปใช้ค่าจาก Secrets Panel หากมี)", false)
@@ -314,35 +314,35 @@ class AthensViewModel(
     }
 
     fun setPreferredBackend(backend: String) {
-        viewModelScope.launch { repository.setPreferredBackend(backend) }
+        viewModelScope.launch(Dispatchers.IO) { repository.setPreferredBackend(backend) }
     }
 
     fun setWitLevel(level: BritishWitLevel) {
-        viewModelScope.launch { repository.setWitLevel(level) }
+        viewModelScope.launch(Dispatchers.IO) { repository.setWitLevel(level) }
     }
 
     fun setVoiceAutoSpeak(enabled: Boolean) {
-        viewModelScope.launch { repository.setVoiceAutoSpeak(enabled) }
+        viewModelScope.launch(Dispatchers.IO) { repository.setVoiceAutoSpeak(enabled) }
     }
 
     fun setHandsFreeBargeIn(enabled: Boolean) {
-        viewModelScope.launch { repository.setHandsFreeBargeIn(enabled) }
+        viewModelScope.launch(Dispatchers.IO) { repository.setHandsFreeBargeIn(enabled) }
     }
 
     fun setFloatingHudEnabled(enabled: Boolean) {
-        viewModelScope.launch { repository.setFloatingHudEnabled(enabled) }
+        viewModelScope.launch(Dispatchers.IO) { repository.setFloatingHudEnabled(enabled) }
     }
 
     fun setVoiceLanguageTag(tag: String) {
-        viewModelScope.launch { repository.setVoiceLanguageTag(tag) }
+        viewModelScope.launch(Dispatchers.IO) { repository.setVoiceLanguageTag(tag) }
     }
 
     fun setProactiveAlertsEnabled(enabled: Boolean) {
-        viewModelScope.launch { repository.setProactiveAlertsEnabled(enabled) }
+        viewModelScope.launch(Dispatchers.IO) { repository.setProactiveAlertsEnabled(enabled) }
     }
 
     fun setSovereignOverrideEnabled(enabled: Boolean) {
-        viewModelScope.launch { repository.setSovereignOverrideEnabled(enabled) }
+        viewModelScope.launch(Dispatchers.IO) { repository.setSovereignOverrideEnabled(enabled) }
     }
 
     fun refreshShizukuStatus() {
@@ -424,7 +424,7 @@ class AthensViewModel(
     }
 
     fun testGeminiConnection() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _connectionTestState.value = ConnectionTestState.Testing
             val result = repository.testGeminiConnection()
             _connectionTestState.value = result.fold(
@@ -447,7 +447,7 @@ class AthensViewModel(
 
         voiceCortexCoordinator.stopSpeakingOnly()
         _chatStreamState.value = ChatStreamUiState.Routing("กำลังคิดและวิเคราะห์...", badge = "ATHENS THINKING")
-        activeGenerationJob = viewModelScope.launch {
+        activeGenerationJob = viewModelScope.launch(Dispatchers.IO) {
             val toolsUsed = mutableListOf<ToolExecutionEvent>()
             val accumulatedText = StringBuilder()
             var resolvedEngine = ResolvedEngine.CLOUD_GEMINI
@@ -535,11 +535,11 @@ class AthensViewModel(
     }
 
     fun clearChatHistory() {
-        viewModelScope.launch { repository.clearChatHistory() }
+        viewModelScope.launch(Dispatchers.IO) { repository.clearChatHistory() }
     }
 
     fun importLocalModel(uri: Uri, expectedSha256: String, backend: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _ammsFeedback.value = AmmsFeedback("กำลังคัดลอกโมเดลเข้าโฟลเดอร์ models และคำนวณ SHA-256...", false)
             val result = repository.importLocalModel(uri, expectedSha256, backend)
             _ammsFeedback.value = result.fold(
@@ -560,7 +560,7 @@ class AthensViewModel(
         backend: String
     ) {
         activeDownloadJob?.cancel()
-        activeDownloadJob = viewModelScope.launch {
+        activeDownloadJob = viewModelScope.launch(Dispatchers.IO) {
             val result = repository.downloadModel(modelId, customName, url, expectedSha256, backend)
             _ammsFeedback.value = result.fold(
                 onSuccess = { AmmsFeedback("ดาวน์โหลดและตรวจสอบ SHA-256 ของ ${it.name} เสร็จสมบูรณ์", false) },
@@ -575,7 +575,7 @@ class AthensViewModel(
     }
 
     fun loadModel(modelId: String, backendOverride: String? = null) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val result = repository.loadModel(modelId, backendOverride)
             _ammsFeedback.value = result.fold(
                 onSuccess = { AmmsFeedback("โหลดโมเดลพร้อมใช้งาน: $it", false) },
@@ -585,14 +585,14 @@ class AthensViewModel(
     }
 
     fun unloadModel() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.unloadModel()
             _ammsFeedback.value = AmmsFeedback("ปลดปล่อยหน่วยความจำ Local Engine แล้วครับนายท่าน", false)
         }
     }
 
     fun deleteLocalModel(modelId: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.deleteLocalModel(modelId)
             _ammsFeedback.value = AmmsFeedback("ลบไฟล์โมเดลเรียบร้อยแล้ว", false)
         }
@@ -607,11 +607,11 @@ class AthensViewModel(
     }
 
     fun clearAuditLogs() {
-        viewModelScope.launch { repository.clearAuditLogs() }
+        viewModelScope.launch(Dispatchers.IO) { repository.clearAuditLogs() }
     }
 
     fun clearMemories() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.clearAllMemories()
             _ammsFeedback.value = AmmsFeedback("ล้างข้อมูล Total Recall Memory แล้วครับนายท่าน", false)
         }
@@ -623,7 +623,7 @@ class AthensViewModel(
 
     fun runProtocol(idOrName: String) {
         if (activeProtocolId.value != null) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _protocolFeedback.value = "กำลังรันโปรโตคอล $idOrName..."
             val result = repository.runProtocol(idOrName)
             result.fold(
@@ -655,7 +655,7 @@ class AthensViewModel(
     ) {
         val cleanName = name.trim()
         if (cleanName.isBlank() || steps.isEmpty()) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val slug = cleanName.lowercase(java.util.Locale.US)
                 .replace(Regex("[^a-z0-9]+"), "_")
                 .trim('_')
@@ -682,28 +682,28 @@ class AthensViewModel(
     }
 
     fun deleteProtocol(id: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.deleteProtocol(id)
             _ammsFeedback.value = AmmsFeedback("ลบโปรโตคอลเรียบร้อยแล้วครับ", false)
         }
     }
 
     fun saveWebhookBridgeConfig(baseUrl: String, bearerToken: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.setWebhookBridgeConfig(baseUrl, bearerToken)
             _ammsFeedback.value = AmmsFeedback("บันทึกการตั้งค่า HTTP/Webhook Bridge แล้วครับนายท่าน", false)
         }
     }
 
     fun saveSshBridgeConfig(host: String, port: Int, username: String, password: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.setSshBridgeConfig(host, port, username, password)
             _ammsFeedback.value = AmmsFeedback("บันทึกการตั้งค่า Termux/SSH Bridge แล้วครับนายท่าน", false)
         }
     }
 
     fun testWebhookBridge(url: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _ammsFeedback.value = AmmsFeedback("กำลังทดสอบ HTTP/Webhook Bridge...", false)
             val res = repository.testWebhookBridge(url = url, method = "GET")
             _ammsFeedback.value = if (res.success) {
@@ -715,7 +715,7 @@ class AthensViewModel(
     }
 
     fun testSshBridge(command: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _ammsFeedback.value = AmmsFeedback("กำลังทดสอบเชื่อมต่อ Termux/SSH...", false)
             val res = repository.testSshBridge(command.ifBlank { "uname -a" })
             _ammsFeedback.value = if (res.success) {
@@ -729,7 +729,7 @@ class AthensViewModel(
     fun runAutonomousGoal(goal: String, timeoutMs: Long = 60_000L) {
         val cleanGoal = goal.trim()
         if (cleanGoal.isEmpty()) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _ammsFeedback.value = AmmsFeedback("ATHENS กำลังวางแผนและดำเนินภารกิจอัตโนมัติ: $cleanGoal", false)
             val result = repository.runAutonomousGoal(goal = cleanGoal, timeoutMs = timeoutMs)
             _ammsFeedback.value = result.fold(
@@ -748,7 +748,7 @@ class AthensViewModel(
     fun enqueueAutonomousGoal(goal: String, timeoutMs: Long = 45_000L) {
         val cleanGoal = goal.trim()
         if (cleanGoal.isEmpty()) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val result = repository.enqueueAutonomousGoal(goal = cleanGoal, timeoutMs = timeoutMs)
             _ammsFeedback.value = result.fold(
                 onSuccess = { taskId ->
@@ -776,7 +776,7 @@ class AthensViewModel(
     ) {
         val cleanScript = script.trim()
         if (cleanScript.isEmpty()) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val res = repository.runSandboxScript(
                 script = cleanScript,
                 language = language,
@@ -792,7 +792,7 @@ class AthensViewModel(
 
     fun fetchGlobalWeather(location: String) {
         val clean = location.trim().ifBlank { "Bangkok" }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val r = repository.fetchGlobalWeather(clean)
             _ammsFeedback.value = if (r.success) {
                 AmmsFeedback(
@@ -807,7 +807,7 @@ class AthensViewModel(
 
     fun fetchSatelliteLayer(location: String, attachToVision: Boolean = true) {
         val clean = location.trim().ifBlank { "Bangkok" }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val r = repository.fetchSatelliteLayer(clean, "radar_cloud", attachToVision)
             _ammsFeedback.value = if (r.success) {
                 val visionTag = if (r.attachedToVision) " • แนบเข้า Vision แล้ว" else ""
@@ -822,7 +822,7 @@ class AthensViewModel(
     }
 
     fun addRemoteCamera(name: String, url: String, locationTag: String = "") {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.addRemoteCamera(name, url, locationTag).fold(
                 onSuccess = { cam ->
                     _ammsFeedback.value = AmmsFeedback("เพิ่มกล้อง '${cam.name}' (${cam.kind.displayLabel}) แล้วครับนายท่าน", false)
@@ -835,7 +835,7 @@ class AthensViewModel(
     }
 
     fun removeRemoteCamera(idOrName: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             if (repository.removeRemoteCamera(idOrName)) {
                 _ammsFeedback.value = AmmsFeedback("ลบโหนดกล้องเรียบร้อยแล้วครับ", false)
             }
@@ -845,7 +845,7 @@ class AthensViewModel(
     fun captureRemoteCamera(cameraIdOrUrl: String, attachToVision: Boolean = true) {
         val target = cameraIdOrUrl.trim()
         if (target.isEmpty()) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val res = repository.captureRemoteCamera(target, attachToVision)
             _ammsFeedback.value = if (res.success) {
                 val visMsg = if (res.attachedToVision) " • ส่งเฟรมเข้า Vision เรียบร้อย" else ""
@@ -857,7 +857,7 @@ class AthensViewModel(
     }
 
     fun scanLocalNetwork(target: String = "") {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val report = repository.scanLocalNetwork(target)
             _ammsFeedback.value = if (report.success) {
                 AmmsFeedback("สแกน ${report.hostsScannedCount} โฮสต์ พบ ${report.hosts.size} อุปกรณ์ที่ตอบสนองครับนายท่าน", false)
@@ -870,7 +870,7 @@ class AthensViewModel(
     fun executeSystemShell(command: String, mode: String = "AUTO") {
         val clean = command.trim()
         if (clean.isEmpty()) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val res = repository.executeSystemShell(clean, mode)
             _ammsFeedback.value = if (res.success) {
                 AmmsFeedback("Shell (${res.modeUsed.displayLabel}) OK: ${res.stdout.take(120).ifBlank { "exit=${res.exitCode}" }}", false)
@@ -881,7 +881,7 @@ class AthensViewModel(
     }
 
     fun probeAccessTiers() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val report = repository.probeAccessTiers(verifyRootLive = true)
             val rootTag = if (report.isRootVerified) "Root UID 0 (${report.rootFlavor})" else "Unrooted"
             _ammsFeedback.value = AmmsFeedback(
@@ -899,7 +899,7 @@ class AthensViewModel(
         val cleanAction = targetAction.trim()
         val cleanCmd = commandOrPayload.trim()
         if (cleanAction.isEmpty() && cleanCmd.isEmpty()) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val report = repository.executeWithEscalation(
                 targetAction = cleanAction.ifBlank { cleanCmd.take(40) },
                 commandOrPayload = cleanCmd,
@@ -910,14 +910,14 @@ class AthensViewModel(
     }
 
     fun saveGitHubEvolutionConfig(pat: String, repo: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repository.saveGitHubEvolutionConfig(pat, repo)
             _ammsFeedback.value = AmmsFeedback("บันทึกการตั้งค่า GitHub Self-Evolution แล้วครับนายท่าน", false)
         }
     }
 
     fun testGitHubConnection(repoOverride: String = "", patOverride: String = "") {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val res = repository.testGitHubConnection(repoOverride, patOverride)
             _ammsFeedback.value = if (res.success) {
                 AmmsFeedback("เชื่อมต่อ GitHub (${res.repo}) สำเร็จ • ${res.permissionsSummary}", false)
@@ -928,7 +928,7 @@ class AthensViewModel(
     }
 
     fun checkCiBuildStatus(branch: String = "main") {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val report = repository.checkCiBuildStatus(branch.ifBlank { "main" })
             _ammsFeedback.value = if (report.success) {
                 AmmsFeedback(report.message, report.shouldHealRetry)
@@ -939,7 +939,7 @@ class AthensViewModel(
     }
 
     fun triggerSelfOtaUpdate(artifactUrl: String = "", branch: String = "main") {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val report = repository.triggerSelfOtaUpdate(artifactUrl, branch.ifBlank { "main" })
             _ammsFeedback.value = if (report.success) {
                 AmmsFeedback(report.message, false)
@@ -955,7 +955,7 @@ class AthensViewModel(
         customName: String = "",
         authHeaderJson: String = ""
     ) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val res = repository.installUniversalPlugin(sourceType, endpointOrSpec, customName, authHeaderJson)
             _ammsFeedback.value = if (res.success) {
                 AmmsFeedback(res.message, false)
@@ -966,7 +966,7 @@ class AthensViewModel(
     }
 
     fun toggleUniversalPlugin(pluginId: String, enabled: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             if (repository.toggleUniversalPlugin(pluginId, enabled)) {
                 _ammsFeedback.value = AmmsFeedback(
                     if (enabled) "เปิดใช้งาน Plugin $pluginId แล้วครับ" else "ปิดใช้งาน Plugin $pluginId แล้วครับ",
@@ -977,7 +977,7 @@ class AthensViewModel(
     }
 
     fun removeUniversalPlugin(pluginId: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             if (repository.removeUniversalPlugin(pluginId)) {
                 _ammsFeedback.value = AmmsFeedback("ลบ Plugin $pluginId เรียบร้อยแล้วครับ", false)
             }
@@ -991,7 +991,7 @@ class AthensViewModel(
         executeSandbox: Boolean = false
     ) {
         if (prompt.isBlank()) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             _chatStreamState.value = ChatStreamUiState.Routing(
                 message = "DUAL-BRAIN กำลังส่งต่องาน ($modeRaw)...",
                 badge = "DUAL-BRAIN"
