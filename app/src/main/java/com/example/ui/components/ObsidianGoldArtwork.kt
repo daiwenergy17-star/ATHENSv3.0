@@ -238,8 +238,59 @@ fun AthensWireframeMonogramCanvas(
 }
 
 /**
- * Custom symmetric ATHENS Sentinel / Athena Owl Crest emblem used in the top-right circle button
- * and the Drawer Founder footer (matching the reference video silhouette).
+ * Iconic ATHENS Space Invader emblem used in the top-right 44.dp HUD toggle button
+ * and beside the Founder label in the Navigation Drawer footer.
+ */
+@Composable
+fun AthensInvaderIcon(
+    modifier: Modifier = Modifier.size(22.dp),
+    tint: Color = Color(0xFFD8B992)
+) {
+    Canvas(modifier = modifier) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val stroke = Stroke(
+            width = 1.6.dp.toPx(),
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round
+        )
+
+        // เสาอากาศซ้าย-ขวา
+        drawLine(tint, Offset(7.5f * sx, 5.2f * sy), Offset(9.5f * sx, 8.2f * sy), strokeWidth = stroke.width, cap = StrokeCap.Round)
+        drawLine(tint, Offset(16.5f * sx, 5.2f * sy), Offset(14.5f * sx, 8.2f * sy), strokeWidth = stroke.width, cap = StrokeCap.Round)
+
+        // โครงตัว + แขนข้าง (Space Invader)
+        val body = Path().apply {
+            moveTo(8.2f * sx, 8.2f * sy)
+            lineTo(15.8f * sx, 8.2f * sy)
+            lineTo(17.5f * sx, 10.6f * sy)
+            lineTo(19.6f * sx, 11.4f * sy)
+            lineTo(20.2f * sx, 15.2f * sy)
+            lineTo(18.2f * sx, 15.2f * sy)
+            lineTo(17.6f * sx, 13.0f * sy)
+            lineTo(16.6f * sx, 15.6f * sy)
+            lineTo(7.4f * sx, 15.6f * sy)
+            lineTo(6.4f * sx, 13.0f * sy)
+            lineTo(5.8f * sx, 15.2f * sy)
+            lineTo(3.8f * sx, 15.2f * sy)
+            lineTo(4.4f * sx, 11.4f * sy)
+            lineTo(6.5f * sx, 10.6f * sy)
+            close()
+        }
+        drawPath(body, color = tint, style = stroke)
+
+        // ขาด้านล่าง 2 ข้าง
+        drawLine(tint, Offset(9.2f * sx, 15.8f * sy), Offset(7.8f * sx, 18.4f * sy), strokeWidth = stroke.width, cap = StrokeCap.Round)
+        drawLine(tint, Offset(14.8f * sx, 15.8f * sy), Offset(16.2f * sx, 18.4f * sy), strokeWidth = stroke.width, cap = StrokeCap.Round)
+
+        // ตา 2 ข้าง
+        drawCircle(tint, radius = 1.15f * sx, center = Offset(9.6f * sx, 11.9f * sy), style = stroke)
+        drawCircle(tint, radius = 1.15f * sx, center = Offset(14.4f * sx, 11.9f * sy), style = stroke)
+    }
+}
+
+/**
+ * Custom symmetric ATHENS Sentinel / Athena Owl Crest emblem.
  */
 @Composable
 fun AthensSentinelEmblemCanvas(

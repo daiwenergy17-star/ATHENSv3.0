@@ -93,24 +93,37 @@ class UnifiedChatUiTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("athens_message_item").assertIsDisplayed()
+        composeRule.onNodeWithTag("athens_summary_chip").assertIsDisplayed()
         composeRule.onNodeWithText("ATHENS • GEMINI • 1.4s", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("athens_summary_chip").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("expanded_tools_details").assertIsDisplayed()
     }
 
     @Test
     fun brainDotsThinkingIndicator_showsWhenThinkingTrueAndHidesWhenFalse() {
+        var thinking by mutableStateOf(true)
         composeRule.setContent {
             MaterialTheme {
                 BrainDotsThinkingIndicator(
-                    isThinking = true,
-                    statusSubtitle = "กำลังตรวจสอบเครือข่าย",
+                    isThinking = thinking,
+                    statusSubtitle = "GEMINI ANALYST กำลังตรวจสอบเครือข่าย",
                     onStopGeneration = {}
                 )
             }
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("brain_dots_thinking_indicator").assertIsDisplayed()
-        composeRule.onNodeWithText("ATHENS กำลังประมวลผล").assertIsDisplayed()
         composeRule.onNodeWithTag("brain_dots_loader").assertIsDisplayed()
+        composeRule.onNodeWithTag("brain_thinking_status_text").assertIsDisplayed()
+        composeRule.onNodeWithText("กำลังตรวจสอบเครือข่าย").assertIsDisplayed()
+        composeRule.onNodeWithText("ATHENS กำลังประมวลผล", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("GEMINI ANALYST", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("stop_generation_button").assertDoesNotExist()
+
+        thinking = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("brain_dots_thinking_indicator").assertDoesNotExist()
     }
 
     @Test

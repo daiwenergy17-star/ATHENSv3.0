@@ -48,11 +48,15 @@ import com.example.ui.theme.BorderHologram
 import com.example.ui.theme.DeepNavySurface
 import com.example.ui.theme.EmeraldNominal
 import com.example.ui.theme.HighSurface
-import com.example.ui.theme.HolographicCyan
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.ObsidianVoid
+import com.example.ui.theme.SovereignAmber
 import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
+
+private val MarkdownGoldAccent = Color(0xFFE6C687)
+private val MarkdownBoldEmphasis = Color(0xFFF7EFE2)
+private val MarkdownQuoteText = Color(0xFFA89E92)
 
 private sealed interface MarkdownBlock {
     data class TextSection(val lines: List<String>) : MarkdownBlock
@@ -106,36 +110,36 @@ private fun MarkdownLinesSection(
                     Text(
                         text = parseInlineMarkdown(
                             trimmed.removePrefix("### ").trim(),
-                            textColor = HolographicCyan,
-                            codeColor = HolographicCyan,
+                            textColor = MarkdownGoldAccent,
+                            codeColor = MarkdownGoldAccent,
                             codeBackground = HighSurface
                         ),
                         style = baseStyle.copy(fontSize = 13.5.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold),
-                        color = HolographicCyan
+                        color = MarkdownGoldAccent
                     )
                 }
                 trimmed.startsWith("## ") -> {
                     Text(
                         text = parseInlineMarkdown(
                             trimmed.removePrefix("## ").trim(),
-                            textColor = HolographicCyan,
-                            codeColor = HolographicCyan,
+                            textColor = MarkdownGoldAccent,
+                            codeColor = MarkdownGoldAccent,
                             codeBackground = HighSurface
                         ),
                         style = baseStyle.copy(fontSize = 14.5.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold),
-                        color = HolographicCyan
+                        color = MarkdownGoldAccent
                     )
                 }
                 trimmed.startsWith("# ") -> {
                     Text(
                         text = parseInlineMarkdown(
                             trimmed.removePrefix("# ").trim(),
-                            textColor = HolographicCyan,
-                            codeColor = HolographicCyan,
+                            textColor = MarkdownGoldAccent,
+                            codeColor = MarkdownGoldAccent,
                             codeBackground = HighSurface
                         ),
                         style = baseStyle.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold),
-                        color = HolographicCyan
+                        color = MarkdownGoldAccent
                     )
                 }
                 trimmed.startsWith("> ") -> {
@@ -148,19 +152,19 @@ private fun MarkdownLinesSection(
                     ) {
                         Box(
                             modifier = Modifier
-                                .width(3.dp)
+                                .width(2.5.dp)
                                 .height(18.dp)
-                                .background(HolographicCyan, RoundedCornerShape(2.dp))
+                                .background(SovereignAmber.copy(alpha = 0.75f), RoundedCornerShape(2.dp))
                         )
                         Text(
                             text = parseInlineMarkdown(
                                 trimmed.removePrefix("> ").trim(),
-                                textColor = TextSecondary,
-                                codeColor = HolographicCyan,
+                                textColor = MarkdownQuoteText,
+                                codeColor = MarkdownGoldAccent,
                                 codeBackground = HighSurface
                             ),
                             style = baseStyle.copy(fontStyle = FontStyle.Italic),
-                            color = TextSecondary
+                            color = MarkdownQuoteText
                         )
                     }
                 }
@@ -174,13 +178,13 @@ private fun MarkdownLinesSection(
                         Text(
                             text = "•",
                             style = baseStyle.copy(fontWeight = FontWeight.Bold),
-                            color = HolographicCyan
+                            color = MarkdownGoldAccent
                         )
                         Text(
                             text = parseInlineMarkdown(
                                 content,
                                 textColor = textColor,
-                                codeColor = HolographicCyan,
+                                codeColor = MarkdownGoldAccent,
                                 codeBackground = HighSurface
                             ),
                             style = baseStyle,
@@ -202,15 +206,15 @@ private fun MarkdownLinesSection(
                             text = prefix,
                             style = baseStyle.copy(
                                 fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Bold
                             ),
-                            color = HolographicCyan
+                            color = MarkdownGoldAccent
                         )
                         Text(
                             text = parseInlineMarkdown(
                                 content,
                                 textColor = textColor,
-                                codeColor = HolographicCyan,
+                                codeColor = MarkdownGoldAccent,
                                 codeBackground = HighSurface
                             ),
                             style = baseStyle,
@@ -224,7 +228,7 @@ private fun MarkdownLinesSection(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(1.dp)
-                            .background(BorderHologram)
+                            .background(SovereignAmber.copy(alpha = 0.20f))
                     )
                 }
                 else -> {
@@ -232,7 +236,7 @@ private fun MarkdownLinesSection(
                         text = parseInlineMarkdown(
                             rawLine,
                             textColor = textColor,
-                            codeColor = HolographicCyan,
+                            codeColor = MarkdownGoldAccent,
                             codeBackground = HighSurface
                         ),
                         style = baseStyle,
@@ -262,7 +266,7 @@ private fun CodeBlockCard(
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = ObsidianVoid,
-        border = BorderStroke(1.dp, BorderHologram),
+        border = BorderStroke(0.9.dp, BorderHologram),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column {
@@ -276,8 +280,8 @@ private fun CodeBlockCard(
             ) {
                 Text(
                     text = language.ifBlank { "CODE" }.uppercase(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = HolographicCyan
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MarkdownGoldAccent
                 )
                 IconButton(
                     onClick = {
@@ -394,11 +398,12 @@ internal fun parseInlineMarkdown(
             input.startsWith("**", i) -> {
                 val end = input.indexOf("**", i + 2)
                 if (end != -1) {
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = textColor)) {
+                    val boldColor = if (textColor == MarkdownGoldAccent) textColor else MarkdownBoldEmphasis
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor)) {
                         append(
                             parseInlineMarkdown(
                                 input.substring(i + 2, end),
-                                textColor,
+                                boldColor,
                                 codeColor,
                                 codeBackground
                             )
@@ -413,11 +418,12 @@ internal fun parseInlineMarkdown(
             input.startsWith("__", i) -> {
                 val end = input.indexOf("__", i + 2)
                 if (end != -1) {
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = textColor)) {
+                    val boldColor = if (textColor == MarkdownGoldAccent) textColor else MarkdownBoldEmphasis
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor)) {
                         append(
                             parseInlineMarkdown(
                                 input.substring(i + 2, end),
-                                textColor,
+                                boldColor,
                                 codeColor,
                                 codeBackground
                             )

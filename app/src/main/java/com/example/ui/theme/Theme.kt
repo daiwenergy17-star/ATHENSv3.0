@@ -12,10 +12,10 @@ private val AthensDarkColorScheme = darkColorScheme(
     onPrimary = ObsidianVoid,
     primaryContainer = ColorTokens.AmberContainer,
     onPrimaryContainer = SovereignAmber,
-    secondary = HolographicCyan,
+    secondary = ColorTokens.ChampagneBright,
     onSecondary = ObsidianVoid,
-    secondaryContainer = ColorTokens.CyanContainer,
-    onSecondaryContainer = HolographicCyan,
+    secondaryContainer = ColorTokens.GoldContainer,
+    onSecondaryContainer = ColorTokens.ChampagneBright,
     tertiary = EmeraldNominal,
     onTertiary = ObsidianVoid,
     tertiaryContainer = ColorTokens.EmeraldContainer,
@@ -39,8 +39,8 @@ private val AthensDarkColorScheme = darkColorScheme(
 )
 
 private object ColorTokens {
-    val CyanContainer = androidx.compose.ui.graphics.Color(0xFF18343A)
-    val AzureContainer = androidx.compose.ui.graphics.Color(0xFF22252B)
+    val ChampagneBright = androidx.compose.ui.graphics.Color(0xFFE6C687)
+    val GoldContainer = androidx.compose.ui.graphics.Color(0xFF241D14)
     val AmberContainer = androidx.compose.ui.graphics.Color(0xFF2B2217)
     val EmeraldContainer = androidx.compose.ui.graphics.Color(0xFF142E22)
     val CrimsonContainer = androidx.compose.ui.graphics.Color(0xFF3A2028)

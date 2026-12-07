@@ -5,6 +5,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -96,10 +101,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -108,6 +119,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -126,11 +138,12 @@ import com.example.ui.AthensViewModel
 import com.example.ui.AttachedFileContext
 import com.example.ui.ChatStreamUiState
 import com.example.ui.components.AthensHeroMonogramArtwork
+import com.example.ui.components.AthensInvaderIcon
 import com.example.ui.components.AthensLiveVoiceOverlay
 import com.example.ui.components.AthensMessageItem
-import com.example.ui.components.AthensSentinelEmblemCanvas
 import com.example.ui.components.AthensWireframeMonogramCanvas
 import com.example.ui.components.BrainDotsThinkingIndicator
+import com.example.ui.components.formatConciseThinkingStatus
 import com.example.ui.components.GoldenWaveformBars
 import com.example.ui.components.MarkdownText
 import com.example.ui.components.MemoryVaultIconCanvas
@@ -145,8 +158,8 @@ import com.example.ui.components.ObsidianSurface
 import com.example.ui.components.ObsidianSurfaceElevated
 import com.example.ui.components.ObsidianTextPrimary
 import com.example.ui.components.ObsidianTextSecondary
+import com.example.ui.components.AthensChampagneBright
 import com.example.ui.components.ObsidianToastSurface
-import com.example.ui.components.TacticalCyan
 import com.example.ui.components.UserMessageItem
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.EmeraldNominal
@@ -338,9 +351,9 @@ fun UnifiedAthensChatContent(
 
     val streamingText = (streamState as? ChatStreamUiState.Streaming)?.partialText.orEmpty()
     val statusSubtitle = when (streamState) {
-        is ChatStreamUiState.Routing -> streamState.message
-        is ChatStreamUiState.ExecutingTool -> streamState.friendlyStatus
-        is ChatStreamUiState.Streaming -> "กำลังสรุปผล..."
+        is ChatStreamUiState.Routing -> formatConciseThinkingStatus(streamState.message, fallback = "กำลังคิด...")
+        is ChatStreamUiState.ExecutingTool -> formatConciseThinkingStatus(streamState.friendlyStatus, fallback = "กำลังเรียกเครื่องมือ...")
+        is ChatStreamUiState.Streaming -> "กำลังอ่านข้อมูล..."
         else -> ""
     }
 
@@ -495,9 +508,9 @@ fun UnifiedAthensChatContent(
                                     onToggleFloatingHud()
                                 }
                             ) {
-                                AthensSentinelEmblemCanvas(
+                                AthensInvaderIcon(
                                     tint = if (isHudActive) ObsidianGoldLight else ObsidianGoldPrimary,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                             if (isHudActive) {
@@ -766,23 +779,14 @@ fun UnifiedAthensChatContent(
                     }
                 }
 
-                // State 1 Unified Composer Card (sleek compact proportions matching reference video)
-                val composerBorderBrush = remember {
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            ObsidianGoldPrimary.copy(alpha = 0.36f),
-                            ObsidianGoldPrimary.copy(alpha = 0.20f),
-                            ObsidianGoldPrimary.copy(alpha = 0.32f)
-                        )
-                    )
-                }
-                Surface(
-                    color = ObsidianSurface,
-                    shape = RoundedCornerShape(22.dp),
-                    border = BorderStroke(0.9.dp, composerBorderBrush),
+                // State 1 Unified Composer Card with exclusive dual opposite-corner counterclockwise champagne gold sweep
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .athensComposerGlowBorder(cornerRadius = 24.dp, durationMillis = 4000)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(ObsidianSurface)
                         .testTag("unified_composer_card")
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -1103,7 +1107,7 @@ private fun ObsidianCircleActionButton(
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(42.dp)
+            .size(44.dp)
             .clip(CircleShape)
             .background(ObsidianSurface)
             .border(
@@ -1294,7 +1298,7 @@ private fun ObsidianGoldDrawerContent(
                     isActive = false,
                     strokeDp = 0.9.dp,
                     showRadialGlow = false,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
                 Text(
                     text = "ATHENS",
@@ -1509,9 +1513,9 @@ private fun ObsidianGoldDrawerContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                AthensSentinelEmblemCanvas(
+                AthensInvaderIcon(
                     tint = ObsidianGoldPrimary,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(20.dp)
                 )
                 Text(
                     text = "Founder",
@@ -1635,7 +1639,7 @@ private fun TerminalConsolePanel(
                 )
                 Text(
                     if (isShizukuConnected) "UID 2000 READY" else "AUTO ESCALATION",
-                    color = if (isShizukuConnected) EmeraldNominal else TacticalCyan,
+                    color = if (isShizukuConnected) EmeraldNominal else AthensChampagneBright,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 10.sp
                 )
@@ -1655,7 +1659,7 @@ private fun TerminalConsolePanel(
                 .testTag("terminal_command_input"),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = ObsidianGoldPrimary,
-                unfocusedBorderColor = Color(0xFF2B303D),
+                unfocusedBorderColor = Color(0xFF2E2923),
                 focusedTextColor = ObsidianTextPrimary,
                 unfocusedTextColor = ObsidianTextPrimary
             )
@@ -1681,7 +1685,7 @@ private fun TerminalConsolePanel(
                 onClick = { onExecuteWithEscalation(shellCommand) },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = ObsidianSurfaceElevated,
-                    contentColor = TacticalCyan
+                    contentColor = AthensChampagneBright
                 ),
                 modifier = Modifier
                     .weight(1f)
@@ -1708,8 +1712,8 @@ private fun TerminalConsolePanel(
 
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = Color(0xFF07090C),
-            border = BorderStroke(0.75.dp, Color(0xFF232834)),
+            color = ObsidianSurface,
+            border = BorderStroke(0.75.dp, Color(0xFF2E2923)),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = false)
@@ -1722,11 +1726,84 @@ private fun TerminalConsolePanel(
                     fontSize = 11.sp,
                     lineHeight = 16.sp
                 ),
-                color = TacticalCyan,
+                color = AthensChampagneBright,
                 modifier = Modifier
                     .padding(12.dp)
                     .verticalScroll(rememberScrollState())
             )
         }
+    }
+}
+
+fun Modifier.athensComposerGlowBorder(
+    cornerRadius: Dp = 24.dp,
+    durationMillis: Int = 4000
+): Modifier = composed {
+    val infiniteTransition = rememberInfiniteTransition(label = "AthensComposerGlow")
+    val angle by infiniteTransition.animateFloat(
+        initialValue = 360f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = durationMillis, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "GlowAngle"
+    )
+
+    val baseBorderColor = Color(0xFFD8B992).copy(alpha = 0.22f)
+    val positions = remember {
+        floatArrayOf(
+            0.00f, 0.10f, 0.18f, 0.25f, 0.32f, 0.40f,
+            0.60f, 0.68f, 0.75f, 0.82f, 0.90f, 1.00f
+        )
+    }
+    val glowColorsCore = remember {
+        val clear = Color.Transparent.toArgb()
+        val mid = Color(0xFFE6C687).copy(alpha = 0.40f).toArgb()
+        val peak = Color(0xFFFFF1D6).copy(alpha = 0.88f).toArgb()
+        intArrayOf(clear, clear, mid, peak, mid, clear, clear, mid, peak, mid, clear, clear)
+    }
+    val glowColorsHalo = remember {
+        val clear = Color.Transparent.toArgb()
+        val mid = Color(0xFFD8B992).copy(alpha = 0.10f).toArgb()
+        val peak = Color(0xFFE6C687).copy(alpha = 0.24f).toArgb()
+        intArrayOf(clear, clear, mid, peak, mid, clear, clear, mid, peak, mid, clear, clear)
+    }
+    val matrix = remember { android.graphics.Matrix() }
+
+    drawWithContent {
+        drawContent()
+        val r = cornerRadius.toPx()
+        val cr = CornerRadius(r, r)
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+
+        // เส้นขอบฐานสีทองจางต่อเนื่องรอบกล่อง
+        drawRoundRect(
+            color = baseBorderColor,
+            cornerRadius = cr,
+            style = Stroke(width = 1.dp.toPx())
+        )
+
+        matrix.reset()
+        matrix.setRotate(angle, cx, cy)
+
+        fun rotatedBrush(colors: IntArray): ShaderBrush {
+            val shader = android.graphics.SweepGradient(cx, cy, colors, positions)
+            shader.setLocalMatrix(matrix)
+            return ShaderBrush(shader)
+        }
+
+        // แสงฟุ้งนุ่มชั้นนอก + แกนแสงสีครีมทอง 2 ฝั่งตรงข้าม (180 องศา) วิ่งทวนเข็มนาฬิกา
+        drawRoundRect(
+            brush = rotatedBrush(glowColorsHalo),
+            cornerRadius = cr,
+            style = Stroke(width = 3.5.dp.toPx())
+        )
+        drawRoundRect(
+            brush = rotatedBrush(glowColorsCore),
+            cornerRadius = cr,
+            style = Stroke(width = 1.2.dp.toPx())
+        )
     }
 }

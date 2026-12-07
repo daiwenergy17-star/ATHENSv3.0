@@ -14,7 +14,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.proactive.ProactiveNotificationHelper
+import com.example.core.voice.VoiceCortexState
 import com.example.service.AthensAmbientService
+import com.example.service.FloatingHudRoot
 import com.example.service.ProactiveAlertBanner
 import com.example.ui.theme.AthensTheme
 import kotlinx.coroutines.runBlocking
@@ -44,6 +46,63 @@ class ProactiveHudAndNotificationTest {
         if (app != null) {
             runBlocking { withTimeout(5_000) { app.shutdownForTests() } }
         }
+    }
+
+    @Test
+    fun floatingHudRoot_orbTogglesDirectActionButtonsWithoutBlockingPanel() {
+        var expanded by mutableStateOf(false)
+        var liveToggled = false
+        var cameraLaunched = false
+        var screenCaptured = false
+        var appOpened = false
+        var hudClosed = false
+
+        composeRule.setContent {
+            AthensTheme {
+                FloatingHudRoot(
+                    state = VoiceCortexState(isHudExpanded = expanded),
+                    onToggleExpanded = { expanded = !expanded },
+                    onCollapse = { expanded = false },
+                    onToggleLiveSession = { liveToggled = true },
+                    onLaunchCameraX = { cameraLaunched = true },
+                    onCaptureScreen = { screenCaptured = true },
+                    onOpenApp = { appOpened = true },
+                    onCloseHud = { hudClosed = true }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("hud_orb_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("hud_action_menu").assertDoesNotExist()
+
+        // Tap "A" orb to unfurl direct-action pills
+        composeRule.onNodeWithTag("hud_orb_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("hud_action_menu").assertIsDisplayed()
+        composeRule.onNodeWithTag("hud_live_mode_toggle").assertIsDisplayed().performClick()
+        assertTrue(liveToggled)
+
+        composeRule.onNodeWithTag("hud_camerax_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue(cameraLaunched)
+        composeRule.onNodeWithTag("hud_action_menu").assertDoesNotExist()
+
+        // Re-open and test Screen Reading, Open App, and Close HUD
+        composeRule.onNodeWithTag("hud_orb_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("hud_screen_button").assertIsDisplayed().performClick()
+        assertTrue(screenCaptured)
+
+        composeRule.onNodeWithTag("hud_orb_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("hud_open_app_button").assertIsDisplayed().performClick()
+        assertTrue(appOpened)
+
+        composeRule.onNodeWithTag("hud_orb_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("hud_close_button").assertIsDisplayed().performClick()
+        assertTrue(hudClosed)
     }
 
     @Test

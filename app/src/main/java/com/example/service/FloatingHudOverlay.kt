@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Gravity
@@ -12,49 +13,44 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.annotation.MainThread
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.ScreenshotMonitor
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,15 +59,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -87,34 +88,36 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.R
 import com.example.core.permissions.PermissionHelper
 import com.example.core.vision.SensoryCortexSnapshot
-import com.example.core.voice.VoiceCortexState
-import com.example.core.voice.VoicePhase
 import com.example.core.voice.GeminiLiveConnectionStatus
 import com.example.core.voice.GeminiLiveSessionState
-import com.example.ui.components.MarkdownSanitizer
-import com.example.ui.components.StatusPill
+import com.example.core.voice.VoiceCortexState
+import com.example.core.voice.VoicePhase
+import com.example.ui.components.AthensWireframeMonogramCanvas
 import com.example.ui.theme.AthensTheme
 import com.example.ui.theme.CrimsonAlert
-import com.example.ui.theme.DeepNavySurface
-import com.example.ui.theme.ElectricAzure
 import com.example.ui.theme.EmeraldNominal
-import com.example.ui.theme.HolographicCyan
-import com.example.ui.theme.ObsidianVoid
-import com.example.ui.theme.SovereignAmber
-import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+private val HudObsidianMatte = Color(0xFF0A0908)
+private val HudObsidianChip = Color(0xFF12100E)
+private val HudChampagneGold = Color(0xFFE6C687)
+private val HudChampagneSoft = Color(0xFFD8B992)
+private val HudChampagneBright = Color(0xFFF5DFB5)
+private val HudWarmText = Color(0xFFEDE0CE)
+private val HudMutedText = Color(0xFF9C8F7E)
+
 class FloatingHudOverlay(
     private val context: Context,
     private val voiceStateFlow: StateFlow<VoiceCortexState>,
     private val sensoryStateFlow: StateFlow<SensoryCortexSnapshot> = MutableStateFlow(SensoryCortexSnapshot()),
     private val proactiveAlertFlow: StateFlow<String?> = MutableStateFlow(null),
-    private val onToggleMicOrBargeIn: () -> Unit,
-    private val onStopVoice: () -> Unit,
+    @Suppress("unused")
+    private val onToggleMicOrBargeIn: () -> Unit = {},
+    private val onStopVoice: () -> Unit = {},
     private val onSetExpanded: (Boolean) -> Unit,
     private val onCloseHud: () -> Unit,
     private val onOpenApp: () -> Unit,
@@ -127,6 +130,7 @@ class FloatingHudOverlay(
     private val onDismissProactiveAlert: () -> Unit = {}
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var rootContainer: DraggableOverlayContainer? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
     private var layoutParams: WindowManager.LayoutParams? = null
@@ -137,11 +141,20 @@ class FloatingHudOverlay(
     val isShowing: Boolean
         get() = rootContainer != null
 
-    @MainThread
     fun show(): Boolean {
-        check(Looper.myLooper() == Looper.getMainLooper()) {
-            "FloatingHudOverlay.show() must run on the main thread."
+        if (!PermissionHelper.hasOverlayPermission(context)) {
+            Log.w(TAG, "Cannot show Floating HUD: SYSTEM_ALERT_WINDOW not granted.")
+            return false
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return attachOverlayOnMainThread()
+        }
+        mainHandler.post { attachOverlayOnMainThread() }
+        return true
+    }
+
+    @MainThread
+    private fun attachOverlayOnMainThread(): Boolean {
         if (rootContainer != null) return true
         if (!PermissionHelper.hasOverlayPermission(context)) {
             Log.w(TAG, "Cannot show Floating HUD: SYSTEM_ALERT_WINDOW not granted.")
@@ -201,13 +214,10 @@ class FloatingHudOverlay(
                         onDismissProactiveAlert = onDismissProactiveAlert,
                         liveSessionState = liveSession,
                         liveAmplitude = liveAmplitude,
+                        onToggleExpanded = { onSetExpanded(!voiceState.isHudExpanded) },
+                        onCollapse = { onSetExpanded(false) },
                         onToggleLiveSession = onToggleLiveSession,
-                        onTapOrb = {
-                            onSetExpanded(true)
-                        },
-                        onToggleMicOrBargeIn = onToggleMicOrBargeIn,
                         onStopVoice = onStopVoice,
-                        onMinimize = { onSetExpanded(false) },
                         onCloseHud = onCloseHud,
                         onOpenApp = onOpenApp,
                         onLaunchCameraX = onLaunchCameraX,
@@ -230,7 +240,7 @@ class FloatingHudOverlay(
                 savedY = newY
             }
         ).apply {
-            // WindowRecomposer resolves owners from the attached root view tree.
+            // Bind ViewTree owners on the root WindowManager container before addView.
             setViewTreeLifecycleOwner(owner)
             setViewTreeViewModelStoreOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
@@ -266,6 +276,15 @@ class FloatingHudOverlay(
     }
 
     fun hide() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            detachOverlayOnMainThread()
+        } else {
+            mainHandler.post { detachOverlayOnMainThread() }
+        }
+    }
+
+    @MainThread
+    private fun detachOverlayOnMainThread() {
         val container = rootContainer ?: return
         layoutParams?.let {
             savedX = it.x
@@ -436,145 +455,324 @@ class FloatingHudOverlay(
 }
 
 @Composable
-private fun FloatingHudRoot(
+internal fun FloatingHudRoot(
     state: VoiceCortexState,
-    sensoryState: SensoryCortexSnapshot,
-    proactiveAlert: String?,
+    sensoryState: SensoryCortexSnapshot = SensoryCortexSnapshot(),
+    proactiveAlert: String? = null,
     proactiveAlertRevision: Long = 0L,
     onDismissProactiveAlert: () -> Unit = {},
-    liveSessionState: GeminiLiveSessionState,
-    liveAmplitude: Float,
+    liveSessionState: GeminiLiveSessionState = GeminiLiveSessionState(),
+    liveAmplitude: Float = 0f,
+    onToggleExpanded: () -> Unit,
+    onCollapse: () -> Unit = {},
     onToggleLiveSession: () -> Unit,
-    onTapOrb: () -> Unit,
-    onToggleMicOrBargeIn: () -> Unit,
-    onStopVoice: () -> Unit,
-    onMinimize: () -> Unit,
+    onStopVoice: () -> Unit = {},
     onCloseHud: () -> Unit,
     onOpenApp: () -> Unit,
     onLaunchCameraX: () -> Unit,
     onCaptureScreen: () -> Unit
 ) {
-    val accent = when (liveSessionState.status) {
-        GeminiLiveConnectionStatus.Connecting -> HolographicCyan
-        GeminiLiveConnectionStatus.Listening -> EmeraldNominal
-        GeminiLiveConnectionStatus.Speaking -> SovereignAmber
-        GeminiLiveConnectionStatus.Interrupted -> Color(0xFFFF9B54)
-        GeminiLiveConnectionStatus.Error -> CrimsonAlert
-        GeminiLiveConnectionStatus.Disconnected,
-        GeminiLiveConnectionStatus.Idle -> when (state.phase) {
-            VoicePhase.LISTENING -> EmeraldNominal
-            VoicePhase.THINKING, VoicePhase.RETRYING_CLOUD -> SovereignAmber
-            VoicePhase.SPEAKING -> ElectricAzure
-            VoicePhase.ERROR -> CrimsonAlert
-            VoicePhase.IDLE -> HolographicCyan
-        }
+    val isLiveActive = liveSessionState.status != GeminiLiveConnectionStatus.Disconnected &&
+        liveSessionState.status != GeminiLiveConnectionStatus.Idle
+    val isError = liveSessionState.status == GeminiLiveConnectionStatus.Error ||
+        state.phase == VoicePhase.ERROR
+    val isActive = isLiveActive || (state.phase != VoicePhase.IDLE && state.phase != VoicePhase.ERROR)
+
+    val brightnessTarget = when {
+        isError -> 0.86f
+        liveSessionState.status == GeminiLiveConnectionStatus.Speaking ||
+            state.phase == VoicePhase.SPEAKING -> 1.0f
+        liveSessionState.status == GeminiLiveConnectionStatus.Listening ||
+            state.phase == VoicePhase.LISTENING -> 0.94f
+        liveSessionState.status == GeminiLiveConnectionStatus.Connecting ||
+            state.phase == VoicePhase.THINKING ||
+            state.phase == VoicePhase.RETRYING_CLOUD -> 0.84f
+        state.isHudExpanded -> 0.78f
+        else -> 0.48f
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val orbAccent = when {
+        isError -> CrimsonAlert
+        liveSessionState.status == GeminiLiveConnectionStatus.Speaking ||
+            state.phase == VoicePhase.SPEAKING -> HudChampagneBright
+        liveSessionState.status == GeminiLiveConnectionStatus.Listening ||
+            state.phase == VoicePhase.LISTENING -> HudChampagneGold
+        isActive -> HudChampagneGold
+        else -> HudChampagneSoft
+    }
+
+    val effectiveAmplitude = when (liveSessionState.status) {
+        GeminiLiveConnectionStatus.Listening -> liveAmplitude
+        GeminiLiveConnectionStatus.Speaking -> liveSessionState.outputAmplitude
+        else -> state.rmsNormalized
+    }
+
+    Column(
+        horizontalAlignment = Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         ProactiveAlertBanner(
             alertText = proactiveAlert,
             revision = proactiveAlertRevision,
             onDismiss = onDismissProactiveAlert
         )
-        AnimatedContent(
-        targetState = state.isHudExpanded,
-        label = "hud_expand"
-    ) { expanded ->
-        if (!expanded) {
-            CollapsedHudOrb(
-                phase = state.phase,
-                rmsNormalized = when (liveSessionState.status) {
-                    GeminiLiveConnectionStatus.Listening -> liveAmplitude
-                    GeminiLiveConnectionStatus.Speaking -> liveSessionState.outputAmplitude
-                    else -> state.rmsNormalized
-                },
-                accent = accent,
-                liveStatus = liveSessionState.status,
-                onClick = onTapOrb
-            )
-        } else {
-            ExpandedHudPanel(
-                state = state,
-                sensoryState = sensoryState,
-                accent = accent,
+
+        FloatingAthensOrb(
+            accent = orbAccent,
+            brightnessTarget = brightnessTarget,
+            isActive = isActive,
+            isLiveListening = liveSessionState.status == GeminiLiveConnectionStatus.Listening,
+            isExpanded = state.isHudExpanded,
+            amplitude = effectiveAmplitude,
+            onClick = onToggleExpanded
+        )
+
+        AnimatedVisibility(
+            visible = state.isHudExpanded,
+            enter = fadeIn(tween(150)) + expandVertically(tween(170)),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(140))
+        ) {
+            HudDirectActionRail(
                 liveSessionState = liveSessionState,
+                isVoiceBusy = state.phase != VoicePhase.IDLE && state.phase != VoicePhase.ERROR,
+                isScreenProjectionActive = sensoryState.isScreenProjectionActive,
                 onToggleLiveSession = onToggleLiveSession,
-                onToggleMicOrBargeIn = onToggleMicOrBargeIn,
                 onStopVoice = onStopVoice,
-                onMinimize = onMinimize,
-                onCloseHud = onCloseHud,
-                onOpenApp = onOpenApp,
-                onLaunchCameraX = onLaunchCameraX,
-                onCaptureScreen = onCaptureScreen
+                onLaunchCameraX = {
+                    onCollapse()
+                    onLaunchCameraX()
+                },
+                onCaptureScreen = {
+                    onCollapse()
+                    onCaptureScreen()
+                },
+                onOpenApp = {
+                    onCollapse()
+                    onOpenApp()
+                },
+                onCloseHud = onCloseHud
             )
-        }
         }
     }
 }
 
 @Composable
-private fun CollapsedHudOrb(
-    phase: VoicePhase,
-    rmsNormalized: Float,
+private fun FloatingAthensOrb(
     accent: Color,
-    liveStatus: GeminiLiveConnectionStatus = GeminiLiveConnectionStatus.Disconnected,
+    brightnessTarget: Float,
+    isActive: Boolean,
+    isLiveListening: Boolean,
+    isExpanded: Boolean,
+    amplitude: Float,
     onClick: () -> Unit
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "orb_pulse")
-    val pulse by infiniteTransition.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.07f,
+    val smoothBrightness by animateFloatAsState(
+        targetValue = brightnessTarget,
+        animationSpec = tween(durationMillis = 220),
+        label = "hud_orb_brightness"
+    )
+    val transition = rememberInfiniteTransition(label = "hud_orb_glow")
+    val pulse by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900),
+            animation = tween(
+                durationMillis = if (isActive) 850 else 2800,
+                easing = FastOutSlowInEasing
+            ),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "orb_scale"
+        label = "hud_orb_pulse"
     )
-    val dynamicScale = if (liveStatus == GeminiLiveConnectionStatus.Listening || phase == VoicePhase.LISTENING) {
-        1f + (rmsNormalized * 0.18f)
-    } else if (liveStatus == GeminiLiveConnectionStatus.Speaking || phase != VoicePhase.IDLE) {
-        pulse
-    } else {
-        1f
+
+    val dynamicScale = when {
+        isLiveListening -> 1f + (amplitude.coerceIn(0f, 1f) * 0.10f)
+        isActive -> 1f + (0.045f * pulse)
+        else -> 1f
     }
+    val haloAlpha = (smoothBrightness * (if (isActive) 0.24f + 0.16f * pulse else 0.08f + 0.05f * pulse))
+        .coerceIn(0.04f, 0.46f)
+    val borderAlpha = (smoothBrightness * (if (isActive || isExpanded) 0.92f else 0.72f))
+        .coerceIn(0.32f, 1.0f)
+    val orbCd = stringResource(R.string.cd_hud_orb)
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(56.dp)
+            .size(58.dp)
             .clip(CircleShape)
+            .semantics { contentDescription = orbCd }
             .clickable(onClick = onClick)
+            .testTag("hud_orb_button")
     ) {
         Box(
             modifier = Modifier
-                .size(50.dp)
-                .scale(dynamicScale)
+                .size(56.dp)
+                .graphicsLayer {
+                    scaleX = dynamicScale
+                    scaleY = dynamicScale
+                }
                 .clip(CircleShape)
                 .background(
                     Brush.radialGradient(
-                        colors = listOf(accent.copy(alpha = 0.35f), ObsidianVoid.copy(alpha = 0.92f))
+                        colors = listOf(
+                            accent.copy(alpha = haloAlpha),
+                            HudObsidianMatte.copy(alpha = 0.0f)
+                        )
                     )
                 )
         )
+
         Surface(
             shape = CircleShape,
-            color = DeepNavySurface.copy(alpha = 0.94f),
-            border = BorderStroke(1.6.dp, accent),
-            shadowElevation = 8.dp,
-            modifier = Modifier.size(48.dp)
+            color = HudObsidianMatte.copy(alpha = 0.96f),
+            border = BorderStroke(
+                width = if (isActive || isExpanded) 1.35.dp else 1.0.dp,
+                color = accent.copy(alpha = borderAlpha)
+            ),
+            shadowElevation = if (isActive) 10.dp else 6.dp,
+            modifier = Modifier.size(52.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
-                val icon = when (phase) {
-                    VoicePhase.LISTENING -> Icons.Default.GraphicEq
-                    VoicePhase.SPEAKING -> Icons.Default.RecordVoiceOver
-                    VoicePhase.THINKING, VoicePhase.RETRYING_CLOUD -> Icons.Default.AutoAwesome
-                    else -> Icons.Default.Mic
+                AthensWireframeMonogramCanvas(
+                    isActive = isActive || isExpanded,
+                    strokeDp = 1.05.dp,
+                    showRadialGlow = isActive,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .graphicsLayer {
+                            alpha = (0.55f + 0.45f * smoothBrightness).coerceIn(0.55f, 1f)
+                        }
+                )
+                if (isLiveListening) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 8.dp, end = 8.dp)
+                            .size(6.dp)
+                            .background(EmeraldNominal, CircleShape)
+                    )
                 }
-                Icon(
-                    imageVector = icon,
-                    contentDescription = stringResource(R.string.cd_hud_orb),
-                    tint = accent,
-                    modifier = Modifier.size(22.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HudDirectActionRail(
+    liveSessionState: GeminiLiveSessionState,
+    isVoiceBusy: Boolean,
+    isScreenProjectionActive: Boolean,
+    onToggleLiveSession: () -> Unit,
+    onStopVoice: () -> Unit,
+    onLaunchCameraX: () -> Unit,
+    onCaptureScreen: () -> Unit,
+    onOpenApp: () -> Unit,
+    onCloseHud: () -> Unit
+) {
+    val isLiveActive = liveSessionState.status != GeminiLiveConnectionStatus.Disconnected &&
+        liveSessionState.status != GeminiLiveConnectionStatus.Idle
+    val liveLabel = when (liveSessionState.status) {
+        GeminiLiveConnectionStatus.Connecting -> "Live • Connecting"
+        GeminiLiveConnectionStatus.Listening -> "Live • Listening"
+        GeminiLiveConnectionStatus.Speaking -> "Live • Speaking"
+        GeminiLiveConnectionStatus.Interrupted -> "Live • Active"
+        GeminiLiveConnectionStatus.Error -> "Live • Retry"
+        GeminiLiveConnectionStatus.Disconnected,
+        GeminiLiveConnectionStatus.Idle -> "Live Voice"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xFF11100F).copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, HudChampagneSoft.copy(alpha = 0.45f)),
+        shadowElevation = 10.dp,
+        modifier = Modifier
+            .widthIn(min = 186.dp, max = 216.dp)
+            .testTag("hud_action_menu")
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(end = 6.dp)
+            ) {
+                HudPopoverActionRow(
+                    label = liveLabel,
+                    icon = Icons.Default.GraphicEq,
+                    highlighted = isLiveActive,
+                    accentColor = if (liveSessionState.status == GeminiLiveConnectionStatus.Error) {
+                        CrimsonAlert
+                    } else {
+                        HudChampagneGold
+                    },
+                    testTag = "hud_live_mode_toggle",
+                    onClick = onToggleLiveSession,
+                    modifier = Modifier.weight(1f)
+                )
+                if (isLiveActive || isVoiceBusy) {
+                    HudCompactIconButton(
+                        icon = Icons.Default.Stop,
+                        contentDescription = stringResource(R.string.cd_stop_generation),
+                        tint = CrimsonAlert,
+                        borderColor = CrimsonAlert.copy(alpha = 0.55f),
+                        testTag = "hud_stop_button",
+                        onClick = {
+                            if (isLiveActive) onToggleLiveSession()
+                            if (isVoiceBusy) onStopVoice()
+                        }
+                    )
+                }
+            }
+
+            HudPopoverActionRow(
+                label = "CameraX Vision",
+                icon = Icons.Default.PhotoCamera,
+                highlighted = false,
+                accentColor = HudChampagneGold,
+                testTag = "hud_camerax_button",
+                onClick = onLaunchCameraX
+            )
+
+            HudPopoverActionRow(
+                label = if (isScreenProjectionActive) "Screen Live" else "Read Screen",
+                icon = Icons.Default.ScreenshotMonitor,
+                highlighted = isScreenProjectionActive,
+                accentColor = if (isScreenProjectionActive) EmeraldNominal else HudChampagneGold,
+                testTag = "hud_screen_button",
+                onClick = onCaptureScreen
+            )
+
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .widthIn(min = 156.dp)
+                    .size(width = 160.dp, height = 0.8.dp)
+                    .background(HudChampagneSoft.copy(alpha = 0.16f))
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(end = 6.dp)
+            ) {
+                HudPopoverActionRow(
+                    label = "Open ATHENS",
+                    icon = Icons.AutoMirrored.Filled.OpenInNew,
+                    highlighted = false,
+                    accentColor = HudChampagneSoft,
+                    testTag = "hud_open_app_button",
+                    onClick = onOpenApp,
+                    modifier = Modifier.weight(1f)
+                )
+                HudCompactIconButton(
+                    icon = Icons.Default.Close,
+                    contentDescription = stringResource(R.string.cd_hud_close),
+                    tint = HudMutedText,
+                    borderColor = HudChampagneSoft.copy(alpha = 0.24f),
+                    testTag = "hud_close_button",
+                    onClick = onCloseHud
                 )
             }
         }
@@ -582,296 +780,70 @@ private fun CollapsedHudOrb(
 }
 
 @Composable
-private fun ExpandedHudPanel(
-    state: VoiceCortexState,
-    sensoryState: SensoryCortexSnapshot,
-    accent: Color,
-    onToggleMicOrBargeIn: () -> Unit,
-    onStopVoice: () -> Unit,
-    onMinimize: () -> Unit,
-    onCloseHud: () -> Unit,
-    onOpenApp: () -> Unit,
-    onLaunchCameraX: () -> Unit,
-    onCaptureScreen: () -> Unit,
-    liveSessionState: GeminiLiveSessionState,
-    onToggleLiveSession: () -> Unit
+private fun HudPopoverActionRow(
+    label: String,
+    icon: ImageVector,
+    highlighted: Boolean,
+    accentColor: Color,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val liveAccent = when (liveSessionState.status) {
-        GeminiLiveConnectionStatus.Connecting -> HolographicCyan
-        GeminiLiveConnectionStatus.Listening -> EmeraldNominal
-        GeminiLiveConnectionStatus.Speaking -> SovereignAmber
-        GeminiLiveConnectionStatus.Interrupted -> Color(0xFFFF9B54)
-        GeminiLiveConnectionStatus.Error -> CrimsonAlert
-        GeminiLiveConnectionStatus.Disconnected,
-        GeminiLiveConnectionStatus.Idle -> accent
-    }
-    val livePulseTransition = rememberInfiniteTransition(label = "hud_live_glow")
-    val livePulse by livePulseTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 850),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "hud_live_pulse"
-    )
-    val liveActive = liveSessionState.status != GeminiLiveConnectionStatus.Disconnected &&
-        liveSessionState.status != GeminiLiveConnectionStatus.Idle
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = ObsidianVoid.copy(alpha = 0.92f),
-        border = BorderStroke(
-            if (liveActive) 1.5.dp else 1.2.dp,
-            if (liveActive) liveAccent.copy(alpha = livePulse) else accent
-        ),
-        shadowElevation = 10.dp,
-        modifier = Modifier.widthIn(min = 248.dp, max = 280.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .heightIn(min = 40.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp)
+            .testTag(testTag)
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(
-                        text = "ATHENS",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = HolographicCyan
-                    )
-                    StatusPill(label = state.phase.name, color = accent)
-                }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = accentColor,
+            modifier = Modifier.size(17.dp)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = label,
+            color = if (highlighted) HudChampagneBright else HudWarmText,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 13.sp,
+                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
 
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    IconButton(
-                        onClick = onOpenApp,
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = stringResource(R.string.cd_hud_open_app),
-                            tint = HolographicCyan,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = onMinimize,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CloseFullscreen,
-                            contentDescription = stringResource(R.string.cd_hud_minimize),
-                            tint = TextSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = onCloseHud,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = stringResource(R.string.cd_hud_close),
-                            tint = CrimsonAlert,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text(
-                text = state.activeToolName?.let { "Tool: $it" } ?: state.statusDetail,
-                style = MaterialTheme.typography.labelSmall,
-                color = accent,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (sensoryState.pendingAttachment != null || sensoryState.isScreenProjectionActive) {
-                Text(
-                    text = if (sensoryState.pendingAttachment != null) {
-                        "Sensory: ${sensoryState.pendingAttachment.sourceType} frame attached"
-                    } else {
-                        "Sensory: MediaProjection ready"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SovereignAmber,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            val rawDisplayText = when {
-                state.errorMessage != null -> state.errorMessage
-                state.phase == VoicePhase.LISTENING && state.partialTranscript.isNotBlank() ->
-                    "“${state.partialTranscript}”"
-                state.activeReplyPreview.isNotBlank() -> state.activeReplyPreview
-                state.lastTranscript.isNotBlank() -> "นายท่าน: ${state.lastTranscript}"
-                else -> "พร้อมรับคำสั่งเสียงครับนายท่าน"
-            }
-            val cleanDisplayText = MarkdownSanitizer.stripForDisplay(rawDisplayText)
-                .ifBlank { "พร้อมรับคำสั่งเสียงครับนายท่าน" }
-
-            Spacer(modifier = Modifier.height(6.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 36.dp, max = 92.dp)
-                    .background(DeepNavySurface.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                Text(
-                    text = cleanDisplayText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (state.errorMessage != null) CrimsonAlert else MaterialTheme.colorScheme.onSurface
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            OutlinedButton(
-                onClick = onToggleLiveSession,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                border = BorderStroke(1.dp, liveAccent.copy(alpha = 0.85f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 40.dp)
-                    .testTag("hud_live_mode_toggle")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.GraphicEq,
-                    contentDescription = null,
-                    tint = liveAccent,
-                    modifier = Modifier.size(17.dp)
-                )
-                Spacer(modifier = Modifier.width(7.dp))
-                Text(
-                    text = when (liveSessionState.status) {
-                        GeminiLiveConnectionStatus.Connecting -> "Live Mode • Connecting"
-                        GeminiLiveConnectionStatus.Listening -> "Live Mode • Listening"
-                        GeminiLiveConnectionStatus.Speaking -> "Live Mode • Speaking"
-                        GeminiLiveConnectionStatus.Interrupted -> "Live Mode • Interrupted"
-                        GeminiLiveConnectionStatus.Error -> "Live Mode • Error"
-                        GeminiLiveConnectionStatus.Disconnected,
-                        GeminiLiveConnectionStatus.Idle -> "Start Live Mode"
-                    },
-                    color = liveAccent,
-                    style = MaterialTheme.typography.labelLarge
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val primaryLabel = when (state.phase) {
-                    VoicePhase.LISTENING -> "Listening..."
-                    VoicePhase.SPEAKING, VoicePhase.THINKING, VoicePhase.RETRYING_CLOUD -> "Barge-in"
-                    else -> "Speak"
-                }
-                Button(
-                    onClick = onToggleMicOrBargeIn,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accent,
-                        contentColor = ObsidianVoid
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 42.dp)
-                ) {
-                    Icon(
-                        imageVector = if (state.phase == VoicePhase.LISTENING) Icons.Default.GraphicEq else Icons.Default.Mic,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(primaryLabel, style = MaterialTheme.typography.labelLarge)
-                }
-
-                if (state.phase != VoicePhase.IDLE && state.phase != VoicePhase.ERROR) {
-                    OutlinedButton(
-                        onClick = onStopVoice,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        border = BorderStroke(1.dp, CrimsonAlert),
-                        modifier = Modifier.heightIn(min = 42.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Stop,
-                            contentDescription = stringResource(R.string.cd_stop_generation),
-                            tint = CrimsonAlert,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onLaunchCameraX,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    border = BorderStroke(1.dp, SovereignAmber.copy(alpha = 0.7f)),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 38.dp)
-                        .testTag("hud_camerax_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PhotoCamera,
-                        contentDescription = null,
-                        tint = SovereignAmber,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = "CameraX",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = SovereignAmber,
-                        maxLines = 1
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = onCaptureScreen,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (sensoryState.isScreenProjectionActive) EmeraldNominal else HolographicCyan.copy(alpha = 0.7f)
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 38.dp)
-                        .testTag("hud_screen_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ScreenshotMonitor,
-                        contentDescription = null,
-                        tint = if (sensoryState.isScreenProjectionActive) EmeraldNominal else HolographicCyan,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = if (sensoryState.isScreenProjectionActive) "Screen Live" else "Screen",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (sensoryState.isScreenProjectionActive) EmeraldNominal else HolographicCyan,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
+@Composable
+private fun HudCompactIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    borderColor: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(HudObsidianChip.copy(alpha = 0.94f))
+            .border(0.85.dp, borderColor, CircleShape)
+            .semantics { this.contentDescription = contentDescription }
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(15.dp)
+        )
     }
 }
 
@@ -892,11 +864,12 @@ internal fun ProactiveAlertBanner(
     }
 
     Surface(
-        color = DeepNavySurface,
+        color = HudObsidianMatte.copy(alpha = 0.95f),
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, SovereignAmber.copy(alpha = 0.65f)),
+        border = BorderStroke(0.9.dp, HudChampagneGold.copy(alpha = 0.58f)),
+        shadowElevation = 8.dp,
         modifier = Modifier
-            .widthIn(max = 300.dp)
+            .widthIn(max = 280.dp)
             .testTag("hud_proactive_banner")
     ) {
         Row(
@@ -905,7 +878,7 @@ internal fun ProactiveAlertBanner(
         ) {
             Text(
                 text = alertText,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = HudWarmText,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
@@ -920,7 +893,7 @@ internal fun ProactiveAlertBanner(
                 Icon(
                     imageVector = Icons.Default.Close,
                     contentDescription = "Dismiss proactive alert",
-                    tint = SovereignAmber,
+                    tint = HudChampagneGold,
                     modifier = Modifier.size(16.dp)
                 )
             }

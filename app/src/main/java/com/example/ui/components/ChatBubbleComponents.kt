@@ -2,35 +2,30 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -42,8 +37,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -61,10 +56,39 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
 
 val AthensChampagneGold = Color(0xFFD8B992)
-val TacticalCyan = Color(0xFF00E5FF)
-val UserBubbleGlass = Color(0xFF171411).copy(alpha = 0.92f)
+val AthensChampagneBright = Color(0xFFE6C687)
+val TacticalCyan = AthensChampagneBright // Alias preserved for backwards-compatibility without any cyan/blue
+val UserBubbleGlass = Color(0xFF141210).copy(alpha = 0.94f)
+private val ChatWarmText = Color(0xFFEDE0CE)
+private val ChatWarmMuted = Color(0xFF9C8F7E)
+private val ChatObsidianChip = Color(0xFF0E0D0C)
+private val ChatBoldWhite = Color(0xFFF7EFE2)
+
+// Normalized (x, y, phaseOffset) coordinates forming a symmetric two-hemisphere brain silhouette.
+private val BrainSilhouetteDots: List<Triple<Float, Float, Float>> = listOf(
+    // Left hemisphere outer contour
+    Triple(0.39f, 0.16f, 0.00f),
+    Triple(0.22f, 0.25f, 0.08f),
+    Triple(0.14f, 0.44f, 0.16f),
+    Triple(0.17f, 0.66f, 0.24f),
+    Triple(0.29f, 0.82f, 0.32f),
+    Triple(0.42f, 0.74f, 0.40f),
+    // Left hemisphere inner cortical node
+    Triple(0.34f, 0.46f, 0.48f),
+    // Right hemisphere outer contour (mirror)
+    Triple(0.61f, 0.16f, 0.50f),
+    Triple(0.78f, 0.25f, 0.58f),
+    Triple(0.86f, 0.44f, 0.66f),
+    Triple(0.83f, 0.66f, 0.74f),
+    Triple(0.71f, 0.82f, 0.82f),
+    Triple(0.58f, 0.74f, 0.90f),
+    // Right hemisphere inner cortical node
+    Triple(0.66f, 0.46f, 0.96f)
+)
 
 @Composable
 fun UserMessageItem(
@@ -80,7 +104,7 @@ fun UserMessageItem(
     ) {
         Surface(
             color = UserBubbleGlass,
-            border = BorderStroke(0.8.dp, AthensChampagneGold.copy(alpha = 0.22f)),
+            border = BorderStroke(0.8.dp, AthensChampagneGold.copy(alpha = 0.24f)),
             shape = RoundedCornerShape(
                 topStart = 20.dp,
                 topEnd = 6.dp,
@@ -102,7 +126,7 @@ fun UserMessageItem(
                         fontSize = 13.5.sp,
                         lineHeight = 20.sp
                     ),
-                    color = Color(0xFFEDE0CE),
+                    color = ChatWarmText,
                     maxLines = if (isLongMessage && !isExpanded) 4 else Int.MAX_VALUE,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -111,9 +135,9 @@ fun UserMessageItem(
                         text = if (isExpanded) "ย่อข้อความ" else "ดูเพิ่มเติม",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Bold
                         ),
-                        color = AthensChampagneGold,
+                        color = AthensChampagneBright,
                         modifier = Modifier
                             .align(Alignment.End)
                             .clickable { isExpanded = !isExpanded }
@@ -159,71 +183,84 @@ fun AthensMessageItem(
             .background(Color.Transparent)
             .padding(vertical = 4.dp)
             .testTag("athens_message_item"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
+        // Compact Obsidian Matte + Champagne Gold summary chip shown once processing completes
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = ChatObsidianChip,
+            border = BorderStroke(0.75.dp, AthensChampagneGold.copy(alpha = 0.28f)),
             modifier = Modifier
-                .fillMaxWidth()
                 .then(
                     if (parsedTools.isNotEmpty()) {
                         Modifier.clickable { showTools = !showTools }
                     } else {
                         Modifier
                     }
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                )
+                .testTag("athens_summary_chip")
         ) {
-            Text(
-                text = buildAnnotatedString {
-                    withStyle(SpanStyle(color = AthensChampagneGold, fontWeight = FontWeight.Bold)) {
-                        append("ATHENS")
-                    }
-                    withStyle(SpanStyle(color = Color(0xFF6B7280))) {
-                        append(" • ")
-                    }
-                    withStyle(SpanStyle(color = TacticalCyan, fontWeight = FontWeight.SemiBold)) {
-                        append(tierLabel)
-                    }
-                    withStyle(SpanStyle(color = Color(0xFF6B7280))) {
-                        append(" • ")
-                    }
-                    withStyle(SpanStyle(color = AthensChampagneGold.copy(alpha = 0.85f))) {
-                        append(durationLabel)
-                    }
-                },
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.sp,
-                    fontFamily = JetBrainsMonoFontFamily,
-                    letterSpacing = 0.6.sp
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            if (parsedTools.isNotEmpty()) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .background(AthensChampagneBright, CircleShape)
+                )
                 Text(
-                    text = "• ${parsedTools.size}t",
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(color = AthensChampagneBright, fontWeight = FontWeight.Bold)) {
+                            append("ATHENS")
+                        }
+                        withStyle(SpanStyle(color = ChatWarmMuted)) {
+                            append(" • ")
+                        }
+                        withStyle(SpanStyle(color = ChatBoldWhite, fontWeight = FontWeight.Bold)) {
+                            append(tierLabel)
+                        }
+                        withStyle(SpanStyle(color = ChatWarmMuted)) {
+                            append(" • ")
+                        }
+                        withStyle(SpanStyle(color = AthensChampagneGold.copy(alpha = 0.9f))) {
+                            append(durationLabel)
+                        }
+                    },
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
-                        fontFamily = JetBrainsMonoFontFamily
+                        fontSize = 10.5.sp,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        letterSpacing = 0.5.sp
                     ),
-                    color = TacticalCyan.copy(alpha = 0.8f)
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Icon(
-                    imageVector = if (showTools) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = stringResource(R.string.cd_toggle_tool_details),
-                    tint = AthensChampagneGold.copy(alpha = 0.8f),
-                    modifier = Modifier.size(14.dp)
-                )
+                if (parsedTools.isNotEmpty()) {
+                    Text(
+                        text = "• ${parsedTools.size}t",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = AthensChampagneBright.copy(alpha = 0.9f)
+                    )
+                    Icon(
+                        imageVector = if (showTools) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = stringResource(R.string.cd_toggle_tool_details),
+                        tint = AthensChampagneGold,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
         }
 
         AnimatedVisibility(visible = showTools && parsedTools.isNotEmpty()) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = Color(0xFF0F1117),
-                border = BorderStroke(0.6.dp, Color(0xFF262B36)),
+                color = ChatObsidianChip,
+                border = BorderStroke(0.7.dp, AthensChampagneGold.copy(alpha = 0.24f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("expanded_tools_details")
@@ -252,111 +289,98 @@ fun AthensMessageItem(
                 fontSize = 13.5.sp,
                 lineHeight = 20.5.sp
             ),
-            textColor = Color(0xFFEDE0CE)
+            textColor = ChatWarmText
         )
     }
+}
+
+private val VerboseEnginePrefixRegex = Regex(
+    "(?i)\\b(?:GEMINI\\s+ANALYST|QWEN\\s+CODER|DUAL[-\\s]?BRAIN|ATHENS\\s+THINKING)\\b"
+)
+private val MultiWhitespaceRegex = Regex("\\s{2,}")
+
+fun formatConciseThinkingStatus(raw: String, fallback: String = "กำลังคิด..."): String {
+    val cleaned = raw
+        .replace(VerboseEnginePrefixRegex, "")
+        .replace("ATHENS กำลังประมวลผล", "")
+        .replace("กำลังส่งงานให้", "")
+        .replace(MultiWhitespaceRegex, " ")
+        .trim()
+        .trimStart('•', '-', ':', '—')
+        .trim()
+    return cleaned.ifBlank { fallback }
 }
 
 @Composable
 fun BrainDotsThinkingIndicator(
     isThinking: Boolean,
     statusSubtitle: String = "",
+    @Suppress("UNUSED_PARAMETER")
     onStopGeneration: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (!isThinking) return
 
     val infiniteTransition = rememberInfiniteTransition(label = "athens_brain_dots")
-    val staggerDelays = remember { listOf(0, 150, 300) }
-    val dotOffsets = staggerDelays.map { delayMs ->
-        infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = -6f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 600, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-                initialStartOffset = StartOffset(delayMs)
-            ),
-            label = "dot_offset_$delayMs"
-        )
-    }
-    val dotAlphas = staggerDelays.map { delayMs ->
-        infiniteTransition.animateFloat(
-            initialValue = 0.35f,
-            targetValue = 1.0f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 600, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-                initialStartOffset = StartOffset(delayMs)
-            ),
-            label = "dot_alpha_$delayMs"
-        )
-    }
+    val wavePhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "brain_wave_phase"
+    )
     val cd = stringResource(R.string.cd_brain_thinking)
+    val stepLabel = remember(statusSubtitle) {
+        formatConciseThinkingStatus(statusSubtitle, fallback = "กำลังคิด...")
+    }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp)
+            .background(Color.Transparent)
+            .padding(vertical = 4.dp)
             .semantics { contentDescription = cd }
             .testTag("brain_dots_thinking_indicator"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = "ATHENS กำลังประมวลผล",
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Medium
-            ),
-            color = AthensChampagneGold
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.testTag("brain_dots_loader")
+        // Tiny Champagne Gold (#E6C687) dots tracing a 18.dp two-hemisphere brain silhouette
+        Canvas(
+            modifier = Modifier
+                .size(18.dp)
+                .testTag("brain_dots_loader")
         ) {
-            dotOffsets.forEachIndexed { idx, offsetState ->
-                val alphaState = dotAlphas[idx]
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .graphicsLayer {
-                            translationY = offsetState.value
-                            alpha = alphaState.value
-                        }
-                        .background(TacticalCyan, CircleShape)
+            val w = size.width
+            val h = size.height
+            val baseRadius = (size.minDimension * 0.056f).coerceAtLeast(1.0f)
+            val pulseSpan = size.minDimension * 0.036f
+
+            for ((nx, ny, offset) in BrainSilhouetteDots) {
+                val delta = (wavePhase - offset + 1f) % 1f
+                val intensity = ((cos(delta * 2.0 * PI) + 1.0) * 0.5).toFloat()
+                val alpha = 0.25f + 0.75f * intensity
+                val radius = baseRadius + pulseSpan * intensity
+                drawCircle(
+                    color = AthensChampagneBright.copy(alpha = alpha),
+                    radius = radius,
+                    center = Offset(w * nx, h * ny)
                 )
             }
         }
-        if (statusSubtitle.isNotBlank()) {
-            Spacer(modifier = Modifier.width(2.dp))
-            Text(
-                text = statusSubtitle,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                color = Color(0xFF9CA3AF),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-        } else {
-            Spacer(modifier = Modifier.weight(1f))
-        }
-        if (onStopGeneration != null) {
-            IconButton(
-                onClick = onStopGeneration,
-                modifier = Modifier
-                    .size(28.dp)
-                    .testTag("stop_generation_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = stringResource(R.string.cd_stop_generation),
-                    tint = Color(0xFFFF5A79),
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-        }
+
+        Text(
+            text = stepLabel,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = AthensChampagneBright,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("brain_thinking_status_text")
+        )
     }
 }
 
