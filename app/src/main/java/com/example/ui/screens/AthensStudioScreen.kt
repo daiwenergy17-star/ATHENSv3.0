@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -74,12 +75,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -91,9 +95,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.core.studio.StudioWebGenerator
 import com.example.core.voice.VoicePhase
 import com.example.ui.AthensViewModel
 import com.example.ui.StudioUiState
@@ -252,11 +258,23 @@ fun AthensStudioContent(
     onDismissFeedback: () -> Unit = {},
     initialViewMode: StudioViewMode = StudioViewMode.PREVIEW
 ) {
-    BackHandler(onBack = onBack)
-
     var viewMode by rememberSaveable { mutableStateOf(initialViewMode) }
     var exportMenuExpanded by remember { mutableStateOf(false) }
     var attachMenuExpanded by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    fun handleNavigateBack() {
+        exportMenuExpanded = false
+        attachMenuExpanded = false
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        onBack()
+    }
+
+    BackHandler(enabled = true) {
+        handleNavigateBack()
+    }
 
     Column(
         modifier = Modifier
@@ -271,13 +289,14 @@ fun AthensStudioContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .zIndex(2f)
                 .background(StudioPureBlack)
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             IconButton(
-                onClick = onBack,
+                onClick = ::handleNavigateBack,
                 modifier = Modifier
                     .size(48.dp)
                     .testTag("studio_back_button")
@@ -479,6 +498,8 @@ fun AthensStudioContent(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .clipToBounds()
+                .zIndex(0f)
         ) {
             if (state.htmlCode.isBlank()) {
                 StudioEmptyWorkspace(
@@ -1009,8 +1030,15 @@ private fun StudioLiveWebPreview(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val sanitizedHtml = remember(htmlCode) {
+        StudioWebGenerator.extractCleanHtml(htmlCode).ifBlank { htmlCode }
+    }
     val webView = remember(context) {
         WebView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
             setBackgroundColor(AndroidColor.BLACK)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -1033,6 +1061,7 @@ private fun StudioLiveWebPreview(
                 webView.stopLoading()
                 webView.loadUrl("about:blank")
                 webView.clearHistory()
+                (webView.parent as? ViewGroup)?.removeView(webView)
                 webView.removeAllViews()
                 webView.destroy()
             }
@@ -1042,11 +1071,11 @@ private fun StudioLiveWebPreview(
     AndroidView(
         factory = { webView },
         update = { view ->
-            if (lastLoadedHtml != htmlCode) {
-                lastLoadedHtml = htmlCode
+            if (lastLoadedHtml != sanitizedHtml) {
+                lastLoadedHtml = sanitizedHtml
                 view.loadDataWithBaseURL(
                     "https://athens.local/",
-                    htmlCode,
+                    sanitizedHtml,
                     "text/html",
                     "UTF-8",
                     null

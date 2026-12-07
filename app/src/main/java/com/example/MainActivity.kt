@@ -88,13 +88,15 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-    private val openStudioTrigger = MutableStateFlow(0L)
+    private val _openStudioPending = MutableStateFlow(false)
+    private val openStudioPending: StateFlow<Boolean> = _openStudioPending.asStateFlow()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (intent?.getBooleanExtra(EXTRA_OPEN_STUDIO, false) == true) {
-            openStudioTrigger.value = openStudioTrigger.value + 1L
+            intent.removeExtra(EXTRA_OPEN_STUDIO)
+            _openStudioPending.value = true
         }
         ShizukuUid2000Bridge.init(applicationContext)
         runCatching {
@@ -112,7 +114,8 @@ class MainActivity : ComponentActivity() {
                 )
                 AthensCommandShell(
                     viewModel = viewModel,
-                    openStudioTrigger = openStudioTrigger.asStateFlow()
+                    openStudioPending = openStudioPending,
+                    onConsumeOpenStudio = { _openStudioPending.value = false }
                 )
             }
         }
@@ -122,7 +125,8 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra(EXTRA_OPEN_STUDIO, false)) {
-            openStudioTrigger.value = openStudioTrigger.value + 1L
+            intent.removeExtra(EXTRA_OPEN_STUDIO)
+            _openStudioPending.value = true
         }
     }
 
@@ -143,7 +147,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AthensCommandShell(
     viewModel: AthensViewModel,
-    openStudioTrigger: StateFlow<Long> = remember { MutableStateFlow(0L) }
+    openStudioPending: StateFlow<Boolean> = remember { MutableStateFlow(false) },
+    onConsumeOpenStudio: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -326,9 +331,10 @@ fun AthensCommandShell(
         }
     }
 
-    LaunchedEffect(openStudioTrigger) {
-        openStudioTrigger.collect { seq ->
-            if (seq > 0L) {
+    LaunchedEffect(openStudioPending) {
+        openStudioPending.collect { pending ->
+            if (pending) {
+                onConsumeOpenStudio()
                 viewModel.openStudio()
             }
         }
@@ -370,29 +376,31 @@ fun AthensCommandShell(
         modifier = Modifier.fillMaxSize(),
         color = Color(0xFF000000)
     ) {
-        Crossfade(
-            targetState = currentDestination,
-            animationSpec = tween(durationMillis = 180),
-            label = "athens_screen_crossfade"
-        ) { destination ->
-            when (destination) {
-                AthensScreenDestination.UNIFIED_CHAT -> {
-                    UnifiedAthensChatScreen(
-                        viewModel = viewModel,
-                        onStartLiveVoice = ::startLiveSessionWithPermission,
-                        onStopLiveVoice = { viewModel.stopLiveSession(context) },
-                        onToggleDictation = ::triggerDictationWithPermission,
-                        onToggleFloatingHud = ::toggleFloatingHudAction
-                    )
-                }
-
-                AthensScreenDestination.ATHENS_STUDIO -> {
-                    AthensStudioScreen(
-                        viewModel = viewModel,
-                        onToggleDictation = ::triggerDictationWithPermission,
-                        onBack = viewModel::navigateBackToChat
-                    )
-                }
+        if (currentDestination == AthensScreenDestination.ATHENS_STUDIO) {
+            // Render Studio outside Crossfade so its native WebView is immediately torn down
+            // when navigating back to chat without ghost overlays or touch interception.
+            AthensStudioScreen(
+                viewModel = viewModel,
+                onToggleDictation = ::triggerDictationWithPermission,
+                onBack = viewModel::navigateBackToChat
+            )
+        } else {
+            Crossfade(
+                targetState = currentDestination,
+                animationSpec = tween(durationMillis = 180),
+                label = "athens_screen_crossfade"
+            ) { destination ->
+                when (destination) {
+                    AthensScreenDestination.UNIFIED_CHAT,
+                    AthensScreenDestination.ATHENS_STUDIO -> {
+                        UnifiedAthensChatScreen(
+                            viewModel = viewModel,
+                            onStartLiveVoice = ::startLiveSessionWithPermission,
+                            onStopLiveVoice = { viewModel.stopLiveSession(context) },
+                            onToggleDictation = ::triggerDictationWithPermission,
+                            onToggleFloatingHud = ::toggleFloatingHudAction
+                        )
+                    }
 
                 AthensScreenDestination.PURE_SETTINGS -> {
                     PureSettingsScreen(
@@ -603,6 +611,7 @@ fun AthensCommandShell(
                     }
                 }
             }
+        }
         }
     }
 }

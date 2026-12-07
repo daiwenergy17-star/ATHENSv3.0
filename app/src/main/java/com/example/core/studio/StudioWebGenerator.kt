@@ -319,11 +319,15 @@ class StudioWebGenerator(
         previousHistory: List<String> = emptyList()
     ): StudioProjectSnapshot = withContext(Dispatchers.IO) {
         val safeId = sanitizeProjectId(projectId)
+        val cleanHtml = extractCleanHtml(htmlCode).ifBlank { htmlCode.trim() }
         val projectDir = File(storageRootDir, safeId).apply { mkdirs() }
         val indexFile = File(projectDir, INDEX_FILE_NAME)
-        indexFile.writeText(htmlCode, StandardCharsets.UTF_8)
+        indexFile.writeText(cleanHtml, StandardCharsets.UTF_8)
 
-        val trimmedHistory = previousHistory.takeLast(MAX_HISTORY_DEPTH)
+        val trimmedHistory = previousHistory
+            .map { old -> extractCleanHtml(old).ifBlank { old.trim() } }
+            .filter { it.isNotBlank() }
+            .takeLast(MAX_HISTORY_DEPTH)
         val historyDir = File(projectDir, HISTORY_DIR_NAME).apply { mkdirs() }
         historyDir.listFiles()?.forEach { it.delete() }
         trimmedHistory.forEachIndexed { idx, oldHtml ->
@@ -333,7 +337,7 @@ class StudioWebGenerator(
 
         StudioProjectSnapshot(
             projectId = safeId,
-            htmlCode = htmlCode,
+            htmlCode = cleanHtml,
             versionHistory = trimmedHistory,
             versionNumber = trimmedHistory.size + 1,
             savedFile = indexFile
@@ -347,8 +351,12 @@ class StudioWebGenerator(
             val indexFile = File(projectDir, INDEX_FILE_NAME)
             if (!indexFile.exists()) return@withContext null
 
-            val html = runCatching { indexFile.readText(StandardCharsets.UTF_8) }.getOrDefault("")
+            val rawHtml = runCatching { indexFile.readText(StandardCharsets.UTF_8) }.getOrDefault("")
+            val html = extractCleanHtml(rawHtml)
             if (html.isBlank()) return@withContext null
+            if (html != rawHtml) {
+                runCatching { indexFile.writeText(html, StandardCharsets.UTF_8) }
+            }
 
             val historyDir = File(projectDir, HISTORY_DIR_NAME)
             val history = historyDir.listFiles()
@@ -356,6 +364,7 @@ class StudioWebGenerator(
                 ?.sortedBy { it.name }
                 ?.mapNotNull { file ->
                     runCatching { file.readText(StandardCharsets.UTF_8) }.getOrNull()
+                        ?.let { extractCleanHtml(it) }
                         ?.takeIf { it.isNotBlank() }
                 }
                 .orEmpty()
@@ -492,12 +501,34 @@ class StudioWebGenerator(
         const val STUDIO_MAX_IMAGE_PX = 1024
         const val STUDIO_JPEG_QUALITY = 78
 
-        private val HTML_FENCE_REGEX = Regex(
-            pattern = "```(?:html|HTML|htm)?\\s*\\n?([\\s\\S]*?)```",
+        private val FENCE_OPEN_LINE_REGEX = Regex(
+            pattern = "^\\s*`{3,}\\s*([a-zA-Z0-9_-]*)\\s*$"
+        )
+        private val FENCE_CLOSE_LINE_REGEX = Regex(
+            pattern = "^\\s*`{3,}\\s*$"
+        )
+        private val INLINE_FENCE_REGEX = Regex(
+            pattern = "```(?:html|htm)?\\s*([\\s\\S]*?)```",
             option = RegexOption.IGNORE_CASE
         )
-        private val FULL_DOC_REGEX = Regex(
-            pattern = "(<!DOCTYPE\\s+html[\\s\\S]*?</html>|<html[\\s\\S]*?</html>)",
+        private val STANDALONE_FENCE_LINE_REGEX = Regex(
+            pattern = "(?m)^\\s*`{3,}(?:\\s*(?:html|htm))?\\s*$",
+            option = RegexOption.IGNORE_CASE
+        )
+        private val DOCTYPE_OR_HTML_START_REGEX = Regex(
+            pattern = "<!DOCTYPE\\s+html\\b|<html\\b",
+            option = RegexOption.IGNORE_CASE
+        )
+        private val HTML_CLOSE_TAG_REGEX = Regex(
+            pattern = "</html\\s*>",
+            option = RegexOption.IGNORE_CASE
+        )
+        private val FRAGMENT_START_TAG_REGEX = Regex(
+            pattern = "<(?:head|body|style|div|main|section|header|footer|nav|article|aside|form|table|svg|canvas|button|input|h[1-6]|p|ul|ol|span|script|meta|title|link)\\b[^>]*>",
+            option = RegexOption.IGNORE_CASE
+        )
+        private val ANY_CLOSING_OR_VOID_TAG_REGEX = Regex(
+            pattern = "</[a-zA-Z][a-zA-Z0-9-]*\\s*>|<[a-zA-Z][a-zA-Z0-9-]*(?:\\s[^>]*)?/\\s*>|<(?:img|input|br|hr|meta|link|source|area|base|col|embed|param|track|wbr)\\b[^>]*>",
             option = RegexOption.IGNORE_CASE
         )
 
@@ -505,7 +536,7 @@ class StudioWebGenerator(
 You are ATHENS Studio, an elite Vision-to-Live-Web frontend architect.
 Generate a 100% self-contained single-file HTML5 application.
 Strict constraints:
-- Output ONLY clean HTML5 inside a single ```html ... ``` fenced code block.
+- Output ONLY clean HTML5 inside a single ```html ... ``` fenced code block with NO intro or outro prose.
 - Inline ALL CSS inside <style> and ALL JavaScript inside <script> (Vanilla JS only).
 - NEVER rely on external CDN links, external JS/CSS frameworks, Google Fonts links, or remote image URLs that may fail offline. Use inline SVG, CSS art/gradients, or HTML5 Canvas for graphics.
 - Include <meta name="viewport" content="width=device-width, initial-scale=1.0"> and craft responsive mobile-first layouts.
@@ -543,62 +574,159 @@ Strict constraints:
             return Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
         }
 
+        private data class FencedBlock(val language: String, val content: String)
+
+        private fun parseLineAnchoredFences(text: String): List<FencedBlock> {
+            val blocks = mutableListOf<FencedBlock>()
+            val lines = text.split('\n')
+            var inFence = false
+            var currentLang = ""
+            val currentContent = StringBuilder()
+
+            for (line in lines) {
+                if (!inFence) {
+                    val openMatch = FENCE_OPEN_LINE_REGEX.matchEntire(line)
+                    if (openMatch != null) {
+                        inFence = true
+                        currentLang = openMatch.groupValues[1].trim().lowercase(Locale.US)
+                        currentContent.setLength(0)
+                    }
+                } else {
+                    if (FENCE_CLOSE_LINE_REGEX.matches(line)) {
+                        blocks += FencedBlock(currentLang, currentContent.toString().trim())
+                        inFence = false
+                        currentLang = ""
+                        currentContent.setLength(0)
+                    } else {
+                        if (currentContent.isNotEmpty()) currentContent.append('\n')
+                        currentContent.append(line)
+                    }
+                }
+            }
+            // Handle unclosed trailing fence (e.g. truncated at token limit)
+            if (inFence && currentContent.isNotBlank()) {
+                blocks += FencedBlock(currentLang, currentContent.toString().trim())
+            }
+            return blocks
+        }
+
+        private fun looksLikeHtml(text: String): Boolean {
+            return DOCTYPE_OR_HTML_START_REGEX.containsMatchIn(text) ||
+                FRAGMENT_START_TAG_REGEX.containsMatchIn(text)
+        }
+
         /**
-         * Extracts clean standalone HTML5 from LLM responses containing Markdown code fences or prose.
+         * Extracts strictly clean standalone HTML5 from LLM responses, stripping ALL intro/outro prose
+         * and ALL Markdown code fences (```html, ```htm, ```), including unclosed or inline fences.
          */
         fun extractCleanHtml(rawResponse: String): String {
-            val normalized = rawResponse.replace("\r\n", "\n").trim()
+            val normalized = rawResponse
+                .removePrefix("\uFEFF")
+                .replace("\r\n", "\n")
+                .replace('\r', '\n')
+                .trim()
             if (normalized.isEmpty()) return ""
 
-            // 1) Prefer fenced ```html ... ``` blocks
-            val fencedBlocks = HTML_FENCE_REGEX.findAll(normalized)
-                .map { it.groupValues[1].trim() }
-                .filter { it.isNotBlank() }
-                .toList()
-            val bestFenced = fencedBlocks.firstOrNull {
-                it.contains("<html", ignoreCase = true) ||
-                    it.contains("<!doctype", ignoreCase = true) ||
-                    it.contains("<body", ignoreCase = true) ||
-                    it.contains("<div", ignoreCase = true)
-            } ?: fencedBlocks.firstOrNull()
+            // 1) Prefer line-anchored fenced code blocks (immune to backticks inside JS strings and unclosed fences)
+            val fencedBlocks = parseLineAnchoredFences(normalized)
+                .filter { it.content.isNotBlank() }
 
-            val candidate = (bestFenced ?: normalized).trim()
+            val bestLineFenced = fencedBlocks
+                .filter { (it.language == "html" || it.language == "htm") && looksLikeHtml(it.content) }
+                .maxByOrNull { it.content.length }
+                ?: fencedBlocks
+                    .filter { looksLikeHtml(it.content) }
+                    .maxByOrNull { it.content.length }
 
-            // 2) Extract complete <!DOCTYPE html>...</html> or <html>...</html> document if wrapped in prose
-            val fullDocMatch = FULL_DOC_REGEX.find(candidate)
-            if (fullDocMatch != null) {
-                return fullDocMatch.groupValues[1].trim()
+            // Fallback to inline fences if model placed ```html...``` on the same line as prose
+            val inlineFenced = if (bestLineFenced == null) {
+                INLINE_FENCE_REGEX.findAll(normalized)
+                    .map { it.groupValues[1].trim() }
+                    .filter { it.isNotBlank() && looksLikeHtml(it) }
+                    .maxByOrNull { it.length }
+            } else {
+                null
             }
 
-            // 3) If fenced/raw fragment contains HTML tags without <html> shell, wrap in responsive HTML5 shell
-            if (candidate.contains("<") && candidate.contains(">")) {
-                val strippedFence = candidate
-                    .removePrefix("```html")
-                    .removePrefix("```HTML")
-                    .removePrefix("```")
-                    .removeSuffix("```")
-                    .trim()
-                if (strippedFence.startsWith("<!DOCTYPE", ignoreCase = true) ||
-                    strippedFence.startsWith("<html", ignoreCase = true)
-                ) {
-                    return strippedFence
+            val working = (bestLineFenced?.content ?: inlineFenced ?: normalized)
+                .replace(STANDALONE_FENCE_LINE_REGEX, "")
+                .trim()
+
+            // 2) Full HTML document: strictly slice from <!DOCTYPE html or <html to the last </html>
+            val docStart = DOCTYPE_OR_HTML_START_REGEX.find(working)
+            if (docStart != null) {
+                val fromStart = working.substring(docStart.range.first)
+                val lastHtmlClose = HTML_CLOSE_TAG_REGEX.findAll(fromStart).lastOrNull()
+                if (lastHtmlClose != null) {
+                    return fromStart.substring(0, lastHtmlClose.range.last + 1).trim()
                 }
-                return """
-                    <!DOCTYPE html>
-                    <html lang="th">
-                    <head>
-                    <meta charset="UTF-8">
-                    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                    <style>body{margin:0;background:#000;color:#EDE0CE;font-family:system-ui,sans-serif;}</style>
-                    </head>
-                    <body>
-                    $strippedFence
-                    </body>
-                    </html>
-                """.trimIndent()
+                // Truncated HTML document missing </html>: trim trailing prose after last valid tag & close tags
+                val lastTag = ANY_CLOSING_OR_VOID_TAG_REGEX.findAll(fromStart).lastOrNull()
+                val bodyPart = if (lastTag != null) {
+                    fromStart.substring(0, lastTag.range.last + 1).trim()
+                } else {
+                    fromStart.substringBeforeLast("```").trim()
+                }
+                if (bodyPart.isBlank()) return ""
+                val needsBodyClose = bodyPart.contains("<body", ignoreCase = true) &&
+                    !bodyPart.contains("</body>", ignoreCase = true)
+                return buildString {
+                    append(bodyPart)
+                    if (needsBodyClose) append("\n</body>")
+                    append("\n</html>")
+                }
             }
 
-            return ""
+            // 3) Partial HTML fragment (<head>, <body>, <style>, <div>, <main>, etc.):
+            //    strictly discard all prose before first HTML tag AND all prose after last closing/void tag.
+            val fragmentStart = FRAGMENT_START_TAG_REGEX.find(working) ?: return ""
+            val fromFragmentStart = working.substring(fragmentStart.range.first)
+            val lastTag = ANY_CLOSING_OR_VOID_TAG_REGEX.findAll(fromFragmentStart).lastOrNull()
+                ?: return ""
+            val cleanFragment = fromFragmentStart
+                .substring(0, lastTag.range.last + 1)
+                .replace(STANDALONE_FENCE_LINE_REGEX, "")
+                .trim()
+            if (cleanFragment.isBlank()) return ""
+
+            val hasHead = cleanFragment.contains("<head", ignoreCase = true)
+            val hasBody = cleanFragment.contains("<body", ignoreCase = true)
+
+            return when {
+                hasHead && hasBody -> {
+                    "<!DOCTYPE html>\n<html lang=\"th\">\n$cleanFragment\n</html>"
+                }
+                hasBody -> {
+                    buildString {
+                        appendLine("<!DOCTYPE html>")
+                        appendLine("<html lang=\"th\">")
+                        appendLine("<head>")
+                        appendLine("<meta charset=\"UTF-8\">")
+                        appendLine("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">")
+                        appendLine("</head>")
+                        appendLine(cleanFragment)
+                        append("</html>")
+                    }
+                }
+                hasHead -> {
+                    "<!DOCTYPE html>\n<html lang=\"th\">\n$cleanFragment\n<body></body>\n</html>"
+                }
+                else -> {
+                    buildString {
+                        appendLine("<!DOCTYPE html>")
+                        appendLine("<html lang=\"th\">")
+                        appendLine("<head>")
+                        appendLine("<meta charset=\"UTF-8\">")
+                        appendLine("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">")
+                        appendLine("<style>body{margin:0;background:#000;color:#EDE0CE;font-family:system-ui,sans-serif;}</style>")
+                        appendLine("</head>")
+                        appendLine("<body>")
+                        appendLine(cleanFragment)
+                        appendLine("</body>")
+                        append("</html>")
+                    }
+                }
+            }
         }
     }
 }

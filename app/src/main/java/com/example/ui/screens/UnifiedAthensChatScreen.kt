@@ -410,8 +410,10 @@ fun UnifiedAthensChatContent(
                             onClearHistory()
                         },
                         onOpenStudio = {
-                            drawerScope.launch { drawerState.close() }
-                            onOpenStudio()
+                            drawerScope.launch {
+                                drawerState.snapTo(DrawerValue.Closed)
+                                onOpenStudio()
+                            }
                         },
                         onSelectRecent = { selected ->
                             drawerScope.launch {

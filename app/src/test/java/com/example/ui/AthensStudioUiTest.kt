@@ -210,4 +210,66 @@ class AthensStudioUiTest {
         composeRule.waitForIdle()
         assertTrue(studioOpened)
     }
+
+    @Test
+    fun studioBackButton_closesPopulatedWebViewAndReturnsToChatCleanly() {
+        var currentDestination by mutableStateOf(AthensScreenDestination.UNIFIED_CHAT)
+        val populatedStudioState = StudioUiState(
+            htmlCode = "<!DOCTYPE html><html><body><h1>Live Preview</h1></body></html>",
+            versionNumber = 1,
+            lastSummaryChip = "สร้างจาก Prompt • v1 (1.0s)"
+        )
+
+        composeRule.setContent {
+            AthensTheme {
+                if (currentDestination == AthensScreenDestination.ATHENS_STUDIO) {
+                    AthensStudioContent(
+                        state = populatedStudioState,
+                        promptText = "",
+                        onPromptChange = {},
+                        onSubmitPrompt = {},
+                        onBack = { currentDestination = AthensScreenDestination.UNIFIED_CHAT },
+                        onScanCamera = {},
+                        onScanScreen = {},
+                        onPickFromGalleryEmpty = {},
+                        onAttachFromGallery = {},
+                        onUndo = {},
+                        onShareHtml = {},
+                        onRunOnTermux = {},
+                        onCopyAllCode = {}
+                    )
+                } else {
+                    UnifiedAthensChatContent(
+                        messages = emptyList(),
+                        streamState = ChatStreamUiState.Idle,
+                        voiceState = VoiceCortexState(),
+                        liveSessionState = GeminiLiveSessionState(),
+                        onSendPrompt = {},
+                        onStopGeneration = {},
+                        onOpenStudio = { currentDestination = AthensScreenDestination.ATHENS_STUDIO }
+                    )
+                }
+            }
+        }
+
+        // 1) Open Drawer and launch ATHENS Studio
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("unified_chat_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("top_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("drawer_action_athens_studio").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // 2) Verify Studio & WebView preview are displayed
+        assertEquals(AthensScreenDestination.ATHENS_STUDIO, currentDestination)
+        composeRule.onNodeWithTag("athens_studio_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("studio_webview_preview").assertIsDisplayed()
+
+        // 3) Tap top-left Back button (<-) and verify Studio is unmounted & Chat is cleanly back
+        composeRule.onNodeWithTag("studio_back_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(AthensScreenDestination.UNIFIED_CHAT, currentDestination)
+        composeRule.onNodeWithTag("athens_studio_screen").assertDoesNotExist()
+        composeRule.onNodeWithTag("unified_chat_screen").assertIsDisplayed()
+    }
 }

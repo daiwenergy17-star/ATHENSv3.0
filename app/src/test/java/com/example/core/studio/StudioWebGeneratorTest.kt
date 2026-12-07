@@ -55,6 +55,97 @@ class StudioWebGeneratorTest {
         assertTrue(wrapped.contains("<main><h2>Widget</h2></main>"))
 
         assertEquals("", StudioWebGenerator.extractCleanHtml("plain text without html"))
+        assertEquals("", StudioWebGenerator.extractCleanHtml("compare a < b and c > d"))
+    }
+
+    @Test
+    fun extractCleanHtml_stripsIntroProseUnclosedFenceHtmFenceAndFragmentOutro() {
+        // 1) Thai intro + ```htm + complete HTML + ``` + Thai outro
+        val htmFenced = """
+            รับทราบครับนายท่าน นี่คือหน้าเว็บที่สร้างให้ครับ:
+            ```htm
+            <!DOCTYPE html>
+            <html><body><main>HTM App</main></body></html>
+            ```
+            หากต้องการปรับสีแจ้งได้ทันทีครับ
+        """.trimIndent()
+        val extractedHtm = StudioWebGenerator.extractCleanHtml(htmFenced)
+        assertEquals("<!DOCTYPE html>\n<html><body><main>HTM App</main></body></html>", extractedHtm)
+        assertFalse(extractedHtm.contains("```"))
+        assertFalse(extractedHtm.contains("รับทราบครับนายท่าน"))
+        assertFalse(extractedHtm.contains("หากต้องการปรับสี"))
+
+        // 2) Thai intro + unclosed ```html fence (truncated without closing ``` or </html>)
+        val unclosedTruncated = """
+            แน่นอนครับนายท่าน กำลังสร้างหน้า Dashboard ให้ครับ:
+            ```html
+            <!DOCTYPE html>
+            <html lang="th">
+            <body><div id="app"><h1>ATHENS</h1></div>
+        """.trimIndent()
+        val extractedUnclosed = StudioWebGenerator.extractCleanHtml(unclosedTruncated)
+        assertTrue(extractedUnclosed.startsWith("<!DOCTYPE html>"))
+        assertTrue(extractedUnclosed.endsWith("</html>"))
+        assertTrue(extractedUnclosed.contains("<h1>ATHENS</h1>"))
+        assertFalse(extractedUnclosed.contains("```"))
+        assertFalse(extractedUnclosed.contains("แน่นอนครับนายท่าน"))
+
+        // 3) Prose before and after raw HTML fragment (<style> + <div> + <script>) with no <html> shell
+        val proseAroundFragment = """
+            นี่คือโค้ดส่วนหน้าเว็บครับนายท่าน:
+            <style>.card{color:#E6C687;}</style>
+            <div class="card">Obsidian Gold</div>
+            <script>console.log('ready');</script>
+            สามารถนำไปทดสอบบน WebView ได้ทันทีครับ
+        """.trimIndent()
+        val extractedFragment = StudioWebGenerator.extractCleanHtml(proseAroundFragment)
+        assertTrue(extractedFragment.startsWith("<!DOCTYPE html>"))
+        assertTrue(extractedFragment.endsWith("</html>"))
+        assertTrue(extractedFragment.contains("<style>.card{color:#E6C687;}</style>"))
+        assertTrue(extractedFragment.contains("<div class=\"card\">Obsidian Gold</div>"))
+        assertFalse(extractedFragment.contains("นี่คือโค้ดส่วนหน้าเว็บ"))
+        assertFalse(extractedFragment.contains("สามารถนำไปทดสอบ"))
+        assertFalse(extractedFragment.contains("```"))
+
+        // 4) <body> fragment without <html> must not double-wrap <body>
+        val bodyOnly = "Intro text\n<body><h1>Clean Body</h1></body>\nOutro text"
+        val extractedBody = StudioWebGenerator.extractCleanHtml(bodyOnly)
+        assertTrue(extractedBody.startsWith("<!DOCTYPE html>"))
+        assertTrue(extractedBody.contains("<body><h1>Clean Body</h1></body>"))
+        assertEquals(1, Regex("<body\\b", RegexOption.IGNORE_CASE).findAll(extractedBody).count())
+        assertFalse(extractedBody.contains("Intro text"))
+        assertFalse(extractedBody.contains("Outro text"))
+    }
+
+    @Test
+    fun saveAndLoadProject_sanitizesPollutedHtmlWithIntroAndCodeFences() = runBlocking {
+        val rootDir = tempFolder.newFolder("athens_studio_sanitize")
+        val generator = StudioWebGenerator(storageRootDir = rootDir)
+
+        // Save raw response containing intro prose and ```html fences directly
+        val dirtyHtml = """
+            สวัสดีครับนายท่าน นี่คือหน้าเว็บครับ:
+            ```html
+            <!DOCTYPE html>
+            <html><body><h1>Clean Saved</h1></body></html>
+            ```
+            เรียบร้อยครับ
+        """.trimIndent()
+
+        val saved = generator.saveProjectVersion(projectId = "sanitize_test", htmlCode = dirtyHtml)
+        assertTrue(saved.htmlCode.startsWith("<!DOCTYPE html>"))
+        assertFalse(saved.htmlCode.contains("```"))
+        assertFalse(saved.htmlCode.contains("สวัสดีครับนายท่าน"))
+        val diskText = saved.savedFile.readText()
+        assertFalse(diskText.contains("```"))
+        assertFalse(diskText.contains("สวัสดีครับนายท่าน"))
+
+        // Simulate a legacy dirty file already existing on disk and verify loadProject cleans it
+        saved.savedFile.writeText(dirtyHtml)
+        val loaded = generator.loadProject("sanitize_test")
+        assertNotNull(loaded)
+        assertEquals("<!DOCTYPE html>\n<html><body><h1>Clean Saved</h1></body></html>", loaded!!.htmlCode)
+        assertFalse(saved.savedFile.readText().contains("```"))
     }
 
     @Test
