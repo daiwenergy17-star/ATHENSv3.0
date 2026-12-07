@@ -291,9 +291,7 @@ class SelfOtaInstaller(
             ) { "OTA artifact URL must use HTTP or HTTPS" }
             val host = parsed.host?.lowercase(Locale.US).orEmpty()
             require(host.isNotBlank()) { "OTA artifact URL must contain a valid host" }
-            val mayAttachPat = pat.isNotBlank() &&
-                parsed.scheme.equals("https", ignoreCase = true) &&
-                host in GITHUB_PAT_ALLOWED_HOSTS
+            val mayAttachPat = shouldAttachGitHubPat(url, pat)
 
             val reqBuilder = Request.Builder()
                 .url(url)
@@ -304,11 +302,7 @@ class SelfOtaInstaller(
             }
             // Never follow redirects on an authenticated request. This also prevents
             // Authorization from being forwarded if a redirect changes the host.
-            val noRedirectClient = okHttpClient.newBuilder()
-                .followRedirects(false)
-                .followSslRedirects(false)
-                .build()
-            noRedirectClient.newCall(reqBuilder.get().build()).execute().use { resp ->
+            redirectSafeClient(okHttpClient).newCall(reqBuilder.get().build()).execute().use { resp ->
                 if (resp.isRedirect) {
                     error("OTA artifact redirects are blocked to prevent credential disclosure")
                 }
@@ -356,6 +350,19 @@ class SelfOtaInstaller(
             "github.com",
             "uploads.github.com"
         )
+
+        internal fun shouldAttachGitHubPat(url: String, pat: String): Boolean = runCatching {
+            val parsed = java.net.URI(url)
+            pat.isNotBlank() &&
+                parsed.scheme.equals("https", ignoreCase = true) &&
+                parsed.host?.lowercase(Locale.US) in GITHUB_PAT_ALLOWED_HOSTS
+        }.getOrDefault(false)
+
+        internal fun redirectSafeClient(client: OkHttpClient): OkHttpClient =
+            client.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
 
         fun extractAndValidateApk(downloadedFile: File, outputDir: File): Result<File> =
             runCatching {
