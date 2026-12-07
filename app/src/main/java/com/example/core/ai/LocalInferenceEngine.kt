@@ -15,6 +15,7 @@ import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.Session
 import com.google.ai.edge.litertlm.SessionConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -83,6 +84,8 @@ class LocalInferenceEngine(
     internal fun toolRegistryRef(): SovereignToolRegistry = toolRegistry
     private val mutex = Mutex()
     private var engine: Engine? = null
+    private val sessionTracker = ActiveEngineSessionTracker()
+    private var engineMutationInProgress = false
 
     private val _state = MutableStateFlow(LocalEngineState())
     val state: StateFlow<LocalEngineState> = _state.asStateFlow()
@@ -93,97 +96,143 @@ class LocalInferenceEngine(
         modelPath: String,
         backendName: String
     ): Result<String> = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            val file = File(modelPath)
-            if (!file.exists() || !file.isFile || file.length() == 0L) {
-                return@withContext Result.failure(
-                    IllegalStateException("ไม่พบไฟล์โมเดลที่ $modelPath ครับนายท่าน")
-                )
-            }
-
-            val guard = resourceGuard.evaluateModelLoad(file.length())
-            if (!guard.canLoadModel) {
-                return@withContext Result.failure(IllegalStateException(guard.message))
-            }
-
-            _state.value = _state.value.copy(isInitializing = true)
-            var lastFailure: Throwable? = null
-            val requestedBackend = backendName.uppercase()
-            val candidates = backendCandidates(requestedBackend)
-            try {
-                runCatching { engine?.close() }
-                engine = null
-                for (candidateBackend in candidates) {
-                    var candidateEngine: Engine? = null
-                    try {
-                        val backend = if (candidateBackend == "GPU") Backend.GPU() else Backend.CPU()
-                        candidateEngine = Engine(
-                            EngineConfig(modelPath = file.absolutePath, backend = backend)
-                        )
-                        candidateEngine.initialize()
-                        engine = candidateEngine
-                        val didFallback = candidateBackend != requestedBackend && requestedBackend != "CPU"
-                        _state.value = LocalEngineState(
-                            isLoaded = true,
-                            activeModelId = modelId,
-                            activeModelName = modelName,
-                            backend = if (didFallback) "CPU (GPU fallback)" else candidateBackend,
-                            isInitializing = false
-                        )
-                        return@withContext Result.success(
-                            if (didFallback) "GPU/OpenCL unavailable; model loaded on CPU automatically. " + guard.message
-                            else guard.message
-                        )
-                    } catch (e: CancellationException) {
-                        runCatching { candidateEngine?.close() }
-                        throw e
-                    } catch (t: Throwable) {
-                        runCatching { candidateEngine?.close() }
-                        lastFailure = t
-                        if (candidateBackend == "CPU") throw t
-                        Log.w(TAG, "LiteRT-LM $candidateBackend backend unavailable; trying CPU fallback", t)
-                    }
-                }
-                throw lastFailure ?: IllegalStateException("No LiteRT-LM backend available")
-            } catch (e: CancellationException) {
-                engine = null
-                _state.value = LocalEngineState()
-                throw e
-            } catch (t: Throwable) {
-                Log.e(TAG, "Failed to initialize LiteRT-LM engine", t)
-                engine = null
-                _state.value = LocalEngineState()
-                Result.failure(
-                    IllegalStateException(
-                        t.localizedMessage ?: "ไม่สามารถโหลดโมเดล LiteRT-LM เข้า RAM ได้ (${t::class.java.simpleName})",
-                        t
+        val drainSignal = mutex.withLock {
+            engineMutationInProgress = true
+            sessionTracker.drainSignalIfActive()
+        }
+        try {
+            drainSignal?.await()
+            mutex.withLock {
+                val file = File(modelPath)
+                if (!file.exists() || !file.isFile || file.length() == 0L) {
+                    return@withContext Result.failure(
+                        IllegalStateException("ไม่พบไฟล์โมเดลที่ $modelPath ครับนายท่าน")
                     )
-                )
+                }
+
+                val guard = resourceGuard.evaluateModelLoad(file.length())
+                if (!guard.canLoadModel) {
+                    return@withContext Result.failure(IllegalStateException(guard.message))
+                }
+
+                _state.value = _state.value.copy(isInitializing = true)
+                var lastFailure: Throwable? = null
+                val requestedBackend = backendName.uppercase(Locale.US)
+                val candidates = backendCandidates(requestedBackend)
+                try {
+                    runCatching { engine?.close() }
+                    engine = null
+                    pendingUnload = false
+                    for (candidateBackend in candidates) {
+                        var candidateEngine: Engine? = null
+                        try {
+                            val backend = if (candidateBackend == "GPU") Backend.GPU() else Backend.CPU()
+                            candidateEngine = Engine(
+                                EngineConfig(modelPath = file.absolutePath, backend = backend)
+                            )
+                            candidateEngine.initialize()
+                            engine = candidateEngine
+                            val didFallback = didFallbackForBackend(
+                                requestedBackend = requestedBackend,
+                                loadedBackend = candidateBackend,
+                                candidates = candidates
+                            )
+                            _state.value = LocalEngineState(
+                                isLoaded = true,
+                                activeModelId = modelId,
+                                activeModelName = modelName,
+                                backend = if (didFallback) "CPU (GPU fallback)" else candidateBackend,
+                                isInitializing = false
+                            )
+                            return@withContext Result.success(
+                                if (didFallback) "GPU/OpenCL unavailable; model loaded on CPU automatically. " + guard.message
+                                else guard.message
+                            )
+                        } catch (e: CancellationException) {
+                            runCatching { candidateEngine?.close() }
+                            throw e
+                        } catch (t: Throwable) {
+                            runCatching { candidateEngine?.close() }
+                            lastFailure = t
+                            if (candidateBackend == "CPU") throw t
+                            Log.w(TAG, "LiteRT-LM $candidateBackend backend unavailable; trying CPU fallback", t)
+                        }
+                    }
+                    throw lastFailure ?: IllegalStateException("No LiteRT-LM backend available")
+                } catch (e: CancellationException) {
+                    engine = null
+                    _state.value = LocalEngineState()
+                    throw e
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Failed to initialize LiteRT-LM engine", t)
+                    engine = null
+                    _state.value = LocalEngineState()
+                    Result.failure(
+                        IllegalStateException(
+                            t.localizedMessage ?: "ไม่สามารถโหลดโมเดล LiteRT-LM เข้า RAM ได้ (${t::class.java.simpleName})",
+                            t
+                        )
+                    )
+                }
+            }
+        } finally {
+            mutex.withLock {
+                engineMutationInProgress = false
+                if (sessionTracker.unloadPending && !sessionTracker.hasActiveSessions) {
+                    closeEngineLocked()
+                }
             }
         }
     }
 
     suspend fun unload(): Unit = withContext(Dispatchers.IO) {
         mutex.withLock {
-            runCatching { engine?.close() }
-            engine = null
-            _state.value = LocalEngineState()
-            runCatching { System.gc() }
+            if (sessionTracker.hasActiveSessions) {
+                sessionTracker.requestUnload()
+                Log.i(TAG, "Deferring LiteRT-LM unload until ${sessionTracker.activeSessionCount} active session(s) finish")
+                return@withContext
+            }
+            closeEngineLocked()
         }
     }
 
     suspend fun unloadIfLowMemory(reason: String = "ResourceGuard RAM low"): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val active = engine
-            if (active == null && !_state.value.isLoaded) {
+            if (engine == null && !_state.value.isLoaded) {
                 return@withContext false
             }
-            Log.w(TAG, "Releasing LiteRT-LM RAM immediately: $reason")
-            runCatching { active?.close() }
-            engine = null
-            _state.value = LocalEngineState()
-            runCatching { System.gc() }
+            if (sessionTracker.hasActiveSessions) {
+                sessionTracker.requestUnload()
+                Log.w(TAG, "Deferring LiteRT-LM unload until active sessions finish: $reason")
+                return@withContext true
+            }
+            Log.w(TAG, "Releasing LiteRT-LM RAM: $reason")
+            closeEngineLocked()
             true
+        }
+    }
+
+    private fun closeEngineLocked() {
+        runCatching { engine?.close() }
+        engine = null
+        sessionTracker.clearPendingUnload()
+        _state.value = LocalEngineState()
+        runCatching { System.gc() }
+    }
+
+    private suspend fun acquireEngineSession(): Engine? = mutex.withLock {
+        if (engineMutationInProgress) return@withLock null
+        val active = engine ?: return@withLock null
+        if (!sessionTracker.acquire()) return@withLock null
+        active
+    }
+
+    private suspend fun releaseEngineSession() {
+        mutex.withLock {
+            val shouldClose = sessionTracker.release()
+            if (shouldClose && !engineMutationInProgress) {
+                closeEngineLocked()
+            }
         }
     }
 
@@ -201,14 +250,15 @@ class LocalInferenceEngine(
             return@callbackFlow
         }
 
-        val activeEngine = engine
-        if (fastPathMatches.isEmpty() && activeEngine == null) {
-            close(IllegalStateException("ยังไม่มีโมเดล Local LiteRT-LM ที่โหลดอยู่ครับนายท่าน"))
-            return@callbackFlow
-        }
-
         val job = launch(Dispatchers.IO) {
+            var sessionLeaseAcquired = false
             try {
+                val activeEngine = if (fastPathMatches.isEmpty()) acquireEngineSession() else null
+                if (fastPathMatches.isEmpty() && activeEngine == null) {
+                    close(IllegalStateException("ยังไม่มีโมเดล Local LiteRT-LM ที่โหลดอยู่ หรือกำลังรอคืนหน่วยความจำครับนายท่าน"))
+                    return@launch
+                }
+                sessionLeaseAcquired = activeEngine != null
                 streamPromptWithRunnerInternal(
                     prompt = prompt,
                     witLevel = witLevel,
@@ -230,6 +280,8 @@ class LocalInferenceEngine(
             } catch (t: Throwable) {
                 Log.e(TAG, "LiteRT-LM Session inference error", t)
                 close(t)
+            } finally {
+                if (sessionLeaseAcquired) releaseEngineSession()
             }
         }
 
@@ -543,6 +595,14 @@ class LocalInferenceEngine(
     }
 
     companion object {
+        internal fun didFallbackForBackend(
+            requestedBackend: String,
+            loadedBackend: String,
+            candidates: List<String>
+        ): Boolean = loadedBackend == "CPU" &&
+            requestedBackend.uppercase(Locale.US) != "CPU" &&
+            candidates.firstOrNull() == "GPU"
+
         internal fun backendCandidates(preferred: String): List<String> = when (preferred.uppercase()) {
             "CPU" -> listOf("CPU")
             "AUTO", "GPU" -> listOf("GPU", "CPU")
@@ -596,6 +656,48 @@ class LocalInferenceEngine(
             "User:"
         )
         private const val TAG = "LocalInferenceEngine"
+    }
+}
+
+/**
+ * State machine for engine leases. Callers serialize mutations with LocalInferenceEngine.mutex.
+ * A requested unload is deferred until the final active stream releases its lease.
+ */
+internal class ActiveEngineSessionTracker {
+    private var activeSessions = 0
+    private var deferredUnload = false
+    private var drained = CompletableDeferred<Unit>().apply { complete(Unit) }
+
+    val activeSessionCount: Int get() = activeSessions
+    val hasActiveSessions: Boolean get() = activeSessions > 0
+    val unloadPending: Boolean get() = deferredUnload
+
+    fun acquire(): Boolean {
+        if (deferredUnload) return false
+        if (activeSessions == 0) drained = CompletableDeferred()
+        activeSessions += 1
+        return true
+    }
+
+    fun requestUnload() {
+        deferredUnload = true
+    }
+
+    fun drainSignalIfActive(): kotlinx.coroutines.Deferred<Unit>? =
+        drained.takeIf { activeSessions > 0 }
+
+    /** Returns true when the caller must close the engine after this release. */
+    fun release(): Boolean {
+        if (activeSessions > 0) activeSessions -= 1
+        if (activeSessions != 0) return false
+        drained.complete(Unit)
+        if (!deferredUnload) return false
+        deferredUnload = false
+        return true
+    }
+
+    fun clearPendingUnload() {
+        deferredUnload = false
     }
 }
 
