@@ -3008,6 +3008,8 @@ class SovereignToolRegistry(
         return buildJsonObject {
             put("success", r.success)
             put("methodUsed", r.methodUsed.name)
+            put("status", r.status.name)
+            put("installed", r.status == com.example.core.evolution.OtaInstallStatus.INSTALLED)
             put("artifactUrl", r.artifactUrl)
             put("extractedApkPath", r.extractedApkPath)
             put("apkSizeBytes", r.apkSizeBytes)
