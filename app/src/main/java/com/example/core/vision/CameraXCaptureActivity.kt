@@ -67,7 +67,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.AthensApplication
+import com.example.MainActivity
 import com.example.core.permissions.PermissionHelper
+import com.example.core.studio.StudioCaptureBus
+import com.example.core.studio.StudioIncomingCapture
+import com.example.core.studio.StudioWebGenerator
 import com.example.ui.theme.AthensTheme
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.DeepNavySurface
@@ -85,15 +89,17 @@ class CameraXCaptureActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val autoAnalyze = intent?.getBooleanExtra(EXTRA_AUTO_ANALYZE, true) ?: true
+        val targetStudio = intent?.getBooleanExtra(EXTRA_TARGET_STUDIO, false) ?: false
         val app = application as AthensApplication
 
         setContent {
             AthensTheme {
                 CameraXViewfinderScreen(
                     autoAnalyzeDefault = autoAnalyze,
+                    targetStudio = targetStudio,
                     onCaptured = { bitmap, prompt, shouldAnalyzeNow ->
                         val container = app.container
-                        lifecycleScopeLaunch(container, bitmap, prompt, shouldAnalyzeNow)
+                        lifecycleScopeLaunch(container, bitmap, prompt, shouldAnalyzeNow, targetStudio)
                     },
                     onClose = { finish() }
                 )
@@ -105,10 +111,41 @@ class CameraXCaptureActivity : ComponentActivity() {
         container: com.example.AthensServiceContainer,
         bitmap: Bitmap,
         prompt: String,
-        shouldAnalyzeNow: Boolean
+        shouldAnalyzeNow: Boolean,
+        targetStudio: Boolean
     ) {
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
         scope.launch {
+            if (targetStudio) {
+                val encoded = try {
+                    StudioWebGenerator.encodeBitmapForStudio(bitmap)
+                } finally {
+                    if (!bitmap.isRecycled) {
+                        bitmap.recycle()
+                    }
+                }
+                StudioCaptureBus.emitCapture(
+                    StudioIncomingCapture(
+                        sourceType = "CAMERA",
+                        imageBase64 = encoded,
+                        mimeType = "image/jpeg",
+                        prompt = prompt.trim()
+                    )
+                )
+                withContext(Dispatchers.Main) {
+                    val studioIntent = Intent(this@CameraXCaptureActivity, MainActivity::class.java).apply {
+                        putExtra(MainActivity.EXTRA_OPEN_STUDIO, true)
+                        addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        )
+                    }
+                    startActivity(studioIntent)
+                    finish()
+                }
+                return@launch
+            }
             container.sensoryCortexManager.attachCapturedBitmap(
                 bitmap = bitmap,
                 sourceType = "CAMERA",
@@ -127,11 +164,18 @@ class CameraXCaptureActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_AUTO_ANALYZE = "extra_auto_analyze"
+        const val EXTRA_TARGET_STUDIO = "extra_target_studio"
         const val DEFAULT_CAMERA_PROMPT = "ช่วยวิเคราะห์สิ่งที่กล้องมองเห็นตอนนี้ และบันทึกสาระสำคัญลง Total Recall Memory ให้ด้วยครับ"
+        const val DEFAULT_STUDIO_CAMERA_PROMPT = "แปลงภาพที่ถ่ายให้เป็นหน้าเว็บ HTML5 ที่โต้ตอบได้จริง สวยงาม และรองรับจอมือถือ"
 
-        fun createIntent(context: Context, autoAnalyze: Boolean = true): Intent {
+        fun createIntent(
+            context: Context,
+            autoAnalyze: Boolean = true,
+            targetStudio: Boolean = false
+        ): Intent {
             return Intent(context, CameraXCaptureActivity::class.java).apply {
                 putExtra(EXTRA_AUTO_ANALYZE, autoAnalyze)
+                putExtra(EXTRA_TARGET_STUDIO, targetStudio)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         }
@@ -141,6 +185,7 @@ class CameraXCaptureActivity : ComponentActivity() {
 @Composable
 private fun CameraXViewfinderScreen(
     autoAnalyzeDefault: Boolean,
+    targetStudio: Boolean,
     onCaptured: (Bitmap, String, Boolean) -> Unit,
     onClose: () -> Unit
 ) {
@@ -150,7 +195,12 @@ private fun CameraXViewfinderScreen(
 
     var hasCameraPerm by remember { mutableStateOf(PermissionHelper.hasCameraPermission(context)) }
     var useFrontCamera by remember { mutableStateOf(false) }
-    var promptText by remember { mutableStateOf(CameraXCaptureActivity.DEFAULT_CAMERA_PROMPT) }
+    var promptText by remember {
+        mutableStateOf(
+            if (targetStudio) CameraXCaptureActivity.DEFAULT_STUDIO_CAMERA_PROMPT
+            else CameraXCaptureActivity.DEFAULT_CAMERA_PROMPT
+        )
+    }
     var isCapturing by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -192,7 +242,7 @@ private fun CameraXViewfinderScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "ATHENS • CAMERAX CORTEX",
+                    text = if (targetStudio) "ATHENS STUDIO • CAMERAX" else "ATHENS • CAMERAX CORTEX",
                     style = MaterialTheme.typography.titleMedium,
                     color = SovereignAmber
                 )
@@ -339,10 +389,17 @@ private fun CameraXViewfinderScreen(
                 ) {
                     Icon(Icons.Default.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (isCapturing) "Capturing..." else if (autoAnalyzeDefault) "Capture & Analyze" else "Attach to Chat")
+                    Text(
+                        when {
+                            isCapturing -> "Capturing..."
+                            targetStudio -> "Scan to Studio"
+                            autoAnalyzeDefault -> "Capture & Analyze"
+                            else -> "Attach to Chat"
+                        }
+                    )
                 }
 
-                if (autoAnalyzeDefault) {
+                if (autoAnalyzeDefault && !targetStudio) {
                     OutlinedButton(
                         enabled = hasCameraPerm && !isCapturing,
                         onClick = {

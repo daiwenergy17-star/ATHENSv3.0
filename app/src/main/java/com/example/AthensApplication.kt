@@ -27,6 +27,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
+import com.example.core.studio.StudioWebGenerator
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.telemetry.ResourceGuard
 import com.example.core.tools.SovereignToolRegistry
@@ -335,6 +336,16 @@ class AthensServiceContainer(application: Application) {
         )
     }
 
+    val studioWebGenerator: StudioWebGenerator by lazy {
+        StudioWebGenerator(
+            context = application,
+            preferences = preferences,
+            geminiRestClient = geminiRestClient,
+            termuxSshBridge = termuxSshBridge,
+            auditLogDao = database.auditLogDao()
+        )
+    }
+
     val repository: AthensRepository by lazy {
         AthensRepository(
             database = database,
@@ -362,7 +373,8 @@ class AthensServiceContainer(application: Application) {
             ciBuildMonitor = ciBuildMonitor,
             selfOtaInstaller = selfOtaInstaller,
             universalPluginManager = universalPluginManager,
-            dualBrainOrchestrator = dualBrainOrchestrator
+            dualBrainOrchestrator = dualBrainOrchestrator,
+            studioWebGenerator = studioWebGenerator
         )
     }
 

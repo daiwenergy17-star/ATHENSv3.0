@@ -23,6 +23,9 @@ import com.example.R
 import com.example.core.permissions.PermissionHelper
 import com.example.core.persona.AthensPersona
 import com.example.core.proactive.ProactiveAlertBus
+import com.example.core.studio.StudioCaptureBus
+import com.example.core.studio.StudioIncomingCapture
+import com.example.core.studio.StudioWebGenerator
 import com.example.service.FloatingHudOverlay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -112,7 +115,15 @@ class AthensAmbientService : Service() {
             onCaptureScreen = {
                 handleScreenCaptureRequest(
                     autoAnalyze = true,
-                    prompt = ScreenCaptureConsentActivity.DEFAULT_SCREEN_PROMPT
+                    prompt = ScreenCaptureConsentActivity.DEFAULT_SCREEN_PROMPT,
+                    targetStudio = false
+                )
+            },
+            onCloneToStudio = {
+                handleScreenCaptureRequest(
+                    autoAnalyze = false,
+                    prompt = "",
+                    targetStudio = true
                 )
             }
         )
@@ -173,9 +184,14 @@ class AthensAmbientService : Service() {
             }
             ACTION_CAPTURE_SCREEN -> {
                 val autoAnalyze = intent.getBooleanExtra(EXTRA_AUTO_ANALYZE, true)
+                val targetStudio = intent.getBooleanExtra(EXTRA_TARGET_STUDIO, false)
                 val prompt = intent.getStringExtra(EXTRA_PROMPT)
-                    ?: ScreenCaptureConsentActivity.DEFAULT_SCREEN_PROMPT
-                handleScreenCaptureRequest(autoAnalyze = autoAnalyze, prompt = prompt)
+                    ?: if (targetStudio) "" else ScreenCaptureConsentActivity.DEFAULT_SCREEN_PROMPT
+                handleScreenCaptureRequest(
+                    autoAnalyze = autoAnalyze,
+                    prompt = prompt,
+                    targetStudio = targetStudio
+                )
             }
             ACTION_ATTACH_MEDIA_PROJECTION -> {
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
@@ -185,15 +201,17 @@ class AthensAmbientService : Service() {
                     Intent::class.java
                 )
                 val autoAnalyze = intent.getBooleanExtra(EXTRA_AUTO_ANALYZE, true)
+                val targetStudio = intent.getBooleanExtra(EXTRA_TARGET_STUDIO, false)
                 val prompt = intent.getStringExtra(EXTRA_PROMPT)
-                    ?: ScreenCaptureConsentActivity.DEFAULT_SCREEN_PROMPT
+                    ?: if (targetStudio) "" else ScreenCaptureConsentActivity.DEFAULT_SCREEN_PROMPT
                 if (resultCode == Activity.RESULT_OK && projectionData != null) {
                     val attached = screenCaptureController.attachProjection(resultCode, projectionData)
                     if (attached) {
                         captureAndAnalyzeScreenFrame(
                             initialDelayMs = 200L,
                             autoAnalyze = autoAnalyze,
-                            prompt = prompt
+                            prompt = prompt,
+                            targetStudio = targetStudio
                         )
                     } else {
                         mediaProjectionFgsRequested = false
@@ -234,12 +252,17 @@ class AthensAmbientService : Service() {
         startActivity(CameraXCaptureActivity.createIntent(this, autoAnalyze = autoAnalyze))
     }
 
-    private fun handleScreenCaptureRequest(autoAnalyze: Boolean, prompt: String) {
+    private fun handleScreenCaptureRequest(
+        autoAnalyze: Boolean,
+        prompt: String,
+        targetStudio: Boolean = false
+    ) {
         if (screenCaptureController.isActive) {
             captureAndAnalyzeScreenFrame(
                 initialDelayMs = 80L,
                 autoAnalyze = autoAnalyze,
-                prompt = prompt
+                prompt = prompt,
+                targetStudio = targetStudio
             )
         } else {
             if (hudOverlay?.isShowing == true) {
@@ -249,7 +272,8 @@ class AthensAmbientService : Service() {
                 ScreenCaptureConsentActivity.createIntent(
                     context = this,
                     autoAnalyze = autoAnalyze,
-                    prompt = prompt
+                    prompt = prompt,
+                    targetStudio = targetStudio
                 )
             )
         }
@@ -258,7 +282,8 @@ class AthensAmbientService : Service() {
     private fun captureAndAnalyzeScreenFrame(
         initialDelayMs: Long,
         autoAnalyze: Boolean,
-        prompt: String
+        prompt: String,
+        targetStudio: Boolean = false
     ) {
         serviceScope.launch {
             val wasHudVisible = hudOverlay?.isShowing == true
@@ -273,6 +298,35 @@ class AthensAmbientService : Service() {
                 hudOverlay?.show()
             }
             if (bitmap != null) {
+                if (targetStudio) {
+                    val encoded = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        try {
+                            StudioWebGenerator.encodeBitmapForStudio(bitmap)
+                        } finally {
+                            if (!bitmap.isRecycled) {
+                                bitmap.recycle()
+                            }
+                        }
+                    }
+                    StudioCaptureBus.emitCapture(
+                        StudioIncomingCapture(
+                            sourceType = "SCREEN",
+                            imageBase64 = encoded,
+                            mimeType = "image/jpeg",
+                            prompt = prompt.trim()
+                        )
+                    )
+                    val openStudioIntent = Intent(this@AthensAmbientService, MainActivity::class.java).apply {
+                        putExtra(MainActivity.EXTRA_OPEN_STUDIO, true)
+                        addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        )
+                    }
+                    startActivity(openStudioIntent)
+                    return@launch
+                }
                 try {
                     sensoryCortexManager.attachCapturedBitmap(
                         bitmap = bitmap,
@@ -577,6 +631,7 @@ class AthensAmbientService : Service() {
         const val EXTRA_PROJECTION_DATA = "extra_projection_data"
         const val EXTRA_AUTO_ANALYZE = "extra_auto_analyze"
         const val EXTRA_PROMPT = "extra_prompt"
+        const val EXTRA_TARGET_STUDIO = "extra_target_studio"
 
         fun startAmbient(context: Context, showHud: Boolean = false) {
             val intent = Intent(context, AthensAmbientService::class.java).apply {
@@ -606,14 +661,25 @@ class AthensAmbientService : Service() {
         fun captureScreenOrRequestConsent(
             context: Context,
             autoAnalyze: Boolean = true,
-            prompt: String = ScreenCaptureConsentActivity.DEFAULT_SCREEN_PROMPT
+            prompt: String = ScreenCaptureConsentActivity.DEFAULT_SCREEN_PROMPT,
+            targetStudio: Boolean = false
         ) {
             val intent = Intent(context, AthensAmbientService::class.java).apply {
                 action = ACTION_CAPTURE_SCREEN
                 putExtra(EXTRA_AUTO_ANALYZE, autoAnalyze)
                 putExtra(EXTRA_PROMPT, prompt)
+                putExtra(EXTRA_TARGET_STUDIO, targetStudio)
             }
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun captureScreenForStudio(context: Context, prompt: String = "") {
+            captureScreenOrRequestConsent(
+                context = context,
+                autoAnalyze = false,
+                prompt = prompt,
+                targetStudio = true
+            )
         }
 
         fun attachMediaProjection(
@@ -621,7 +687,8 @@ class AthensAmbientService : Service() {
             resultCode: Int,
             projectionData: Intent,
             autoAnalyze: Boolean = true,
-            prompt: String = ScreenCaptureConsentActivity.DEFAULT_SCREEN_PROMPT
+            prompt: String = ScreenCaptureConsentActivity.DEFAULT_SCREEN_PROMPT,
+            targetStudio: Boolean = false
         ) {
             val intent = Intent(context, AthensAmbientService::class.java).apply {
                 action = ACTION_ATTACH_MEDIA_PROJECTION
@@ -629,6 +696,7 @@ class AthensAmbientService : Service() {
                 putExtra(EXTRA_PROJECTION_DATA, projectionData)
                 putExtra(EXTRA_AUTO_ANALYZE, autoAnalyze)
                 putExtra(EXTRA_PROMPT, prompt)
+                putExtra(EXTRA_TARGET_STUDIO, targetStudio)
             }
             ContextCompat.startForegroundService(context, intent)
         }

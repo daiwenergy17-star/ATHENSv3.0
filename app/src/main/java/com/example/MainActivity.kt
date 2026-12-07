@@ -56,12 +56,16 @@ import com.example.ui.AthensScreenDestination
 import com.example.ui.AthensUiEvent
 import com.example.ui.AthensViewModel
 import com.example.ui.components.AthensChampagneGold
+import com.example.ui.screens.AthensStudioScreen
 import com.example.ui.screens.AuditLogScreen
 import com.example.ui.screens.ModelsScreen
 import com.example.ui.screens.PureSettingsScreen
 import com.example.ui.screens.UnifiedAthensChatScreen
 import com.example.ui.theme.AthensTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
@@ -84,9 +88,14 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    private val openStudioTrigger = MutableStateFlow(0L)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (intent?.getBooleanExtra(EXTRA_OPEN_STUDIO, false) == true) {
+            openStudioTrigger.value = openStudioTrigger.value + 1L
+        }
         ShizukuUid2000Bridge.init(applicationContext)
         runCatching {
             Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
@@ -101,8 +110,19 @@ class MainActivity : ComponentActivity() {
                         voiceCortexCoordinator = app.container.voiceCortexCoordinator
                     )
                 )
-                AthensCommandShell(viewModel = viewModel)
+                AthensCommandShell(
+                    viewModel = viewModel,
+                    openStudioTrigger = openStudioTrigger.asStateFlow()
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_STUDIO, false)) {
+            openStudioTrigger.value = openStudioTrigger.value + 1L
         }
     }
 
@@ -113,11 +133,18 @@ class MainActivity : ComponentActivity() {
         }
         super.onDestroy()
     }
+
+    companion object {
+        const val EXTRA_OPEN_STUDIO = "extra_open_studio"
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AthensCommandShell(viewModel: AthensViewModel) {
+fun AthensCommandShell(
+    viewModel: AthensViewModel,
+    openStudioTrigger: StateFlow<Long> = remember { MutableStateFlow(0L) }
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -299,6 +326,14 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
         }
     }
 
+    LaunchedEffect(openStudioTrigger) {
+        openStudioTrigger.collect { seq ->
+            if (seq > 0L) {
+                viewModel.openStudio()
+            }
+        }
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.uiEvents.collect { event ->
             when (event) {
@@ -313,6 +348,19 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                         context = context,
                         autoAnalyze = true
                     )
+                }
+                AthensUiEvent.LaunchStudioCameraCapture -> {
+                    context.startActivity(
+                        CameraXCaptureActivity.createIntent(
+                            context = context,
+                            autoAnalyze = false,
+                            targetStudio = true
+                        )
+                    )
+                }
+                AthensUiEvent.LaunchStudioScreenCapture -> {
+                    requestNotificationIfNeeded()
+                    AthensAmbientService.captureScreenForStudio(context = context)
                 }
             }
         }
@@ -335,6 +383,14 @@ fun AthensCommandShell(viewModel: AthensViewModel) {
                         onStopLiveVoice = { viewModel.stopLiveSession(context) },
                         onToggleDictation = ::triggerDictationWithPermission,
                         onToggleFloatingHud = ::toggleFloatingHudAction
+                    )
+                }
+
+                AthensScreenDestination.ATHENS_STUDIO -> {
+                    AthensStudioScreen(
+                        viewModel = viewModel,
+                        onToggleDictation = ::triggerDictationWithPermission,
+                        onBack = viewModel::navigateBackToChat
                     )
                 }
 

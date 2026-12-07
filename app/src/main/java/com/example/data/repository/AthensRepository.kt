@@ -58,10 +58,15 @@ import com.example.core.plugins.UniversalPluginManager
 import com.example.core.plugins.UniversalPluginState
 import com.example.core.protocol.ProtocolEngine
 import com.example.core.protocol.ProtocolExecutionReport
+import com.example.core.studio.StudioGenerationResult
+import com.example.core.studio.StudioProjectSnapshot
+import com.example.core.studio.StudioWebGenerator
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.telemetry.DeviceTelemetrySnapshot
 import com.example.core.vision.SensoryCortexManager
 import com.example.core.vision.SensoryCortexSnapshot
+import com.example.core.vision.VisualContextAttachment
+import java.io.File
 import com.example.data.local.AthensDatabase
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.BritishWitLevel
@@ -103,7 +108,8 @@ class AthensRepository(
     private val ciBuildMonitor: CiBuildMonitor? = null,
     private val selfOtaInstaller: SelfOtaInstaller? = null,
     private val universalPluginManager: UniversalPluginManager? = null,
-    private val dualBrainOrchestrator: DualBrainOrchestrator? = null
+    private val dualBrainOrchestrator: DualBrainOrchestrator? = null,
+    private val studioWebGenerator: StudioWebGenerator? = null
 ) {
     val settingsFlow: Flow<SovereignSettings> = preferences.settingsFlow
     val chatMessagesFlow: Flow<List<ChatMessageEntity>> = database.chatDao().observeMessages()
@@ -657,6 +663,84 @@ class AthensRepository(
             executeSandbox = executeSandbox
         )
     }
+
+    suspend fun loadStudioProject(
+        projectId: String = StudioWebGenerator.DEFAULT_PROJECT_ID
+    ): StudioProjectSnapshot? = studioWebGenerator?.loadProject(projectId)
+
+    suspend fun generateStudioWeb(
+        projectId: String = StudioWebGenerator.DEFAULT_PROJECT_ID,
+        userPrompt: String = "",
+        visualAttachment: VisualContextAttachment? = null,
+        existingHistory: List<String> = emptyList(),
+        previousHtml: String = "",
+        onStatusStep: (String) -> Unit = {}
+    ): StudioGenerationResult {
+        val generator = studioWebGenerator
+            ?: return StudioGenerationResult(
+                success = false,
+                errorMessage = "ATHENS Studio Engine ยังไม่พร้อมใช้งานครับนายท่าน"
+            )
+        return generator.generateFromVisionOrPrompt(
+            projectId = projectId,
+            userPrompt = userPrompt,
+            visualAttachment = visualAttachment,
+            existingHistory = existingHistory,
+            previousHtml = previousHtml,
+            onStatusStep = onStatusStep
+        )
+    }
+
+    suspend fun refineStudioWeb(
+        projectId: String = StudioWebGenerator.DEFAULT_PROJECT_ID,
+        currentHtml: String,
+        refineInstruction: String,
+        existingHistory: List<String> = emptyList(),
+        visualAttachment: VisualContextAttachment? = null,
+        onStatusStep: (String) -> Unit = {}
+    ): StudioGenerationResult {
+        val generator = studioWebGenerator
+            ?: return StudioGenerationResult(
+                success = false,
+                errorMessage = "ATHENS Studio Engine ยังไม่พร้อมใช้งานครับนายท่าน"
+            )
+        return generator.refineWebProject(
+            projectId = projectId,
+            currentHtml = currentHtml,
+            refineInstruction = refineInstruction,
+            existingHistory = existingHistory,
+            visualAttachment = visualAttachment,
+            onStatusStep = onStatusStep
+        )
+    }
+
+    suspend fun undoStudioVersion(
+        projectId: String = StudioWebGenerator.DEFAULT_PROJECT_ID
+    ): StudioProjectSnapshot? = studioWebGenerator?.undoVersion(projectId)
+
+    suspend fun syncStudioToTermux(
+        projectId: String = StudioWebGenerator.DEFAULT_PROJECT_ID,
+        htmlCode: String
+    ): SshExecutionResult {
+        val generator = studioWebGenerator
+            ?: return SshExecutionResult(
+                success = false,
+                host = "",
+                port = 0,
+                username = "",
+                command = "sync_studio",
+                exitStatus = -1,
+                stdout = "",
+                stderr = "",
+                durationMs = 1L,
+                errorMessage = "ATHENS Studio Engine ยังไม่พร้อมใช้งานครับนายท่าน"
+            )
+        return generator.syncProjectToTermux(projectId = projectId, htmlCode = htmlCode)
+    }
+
+    fun studioProjectIndexFile(
+        projectId: String = StudioWebGenerator.DEFAULT_PROJECT_ID
+    ): File? = studioWebGenerator?.projectIndexFile(projectId)
 
     suspend fun clearAuditLogs() = database.auditLogDao().clearLogs()
 }

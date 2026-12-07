@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.ScreenshotMonitor
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Web
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -123,6 +124,7 @@ class FloatingHudOverlay(
     private val onOpenApp: () -> Unit,
     private val onLaunchCameraX: () -> Unit = {},
     private val onCaptureScreen: () -> Unit = {},
+    private val onCloneToStudio: () -> Unit = {},
     private val liveSessionFlow: StateFlow<GeminiLiveSessionState> = AthensAmbientService.liveSessionState,
     private val liveAmplitudeFlow: StateFlow<Float> = AthensAmbientService.liveMicAmplitude,
     private val onToggleLiveSession: () -> Unit = {},
@@ -221,7 +223,8 @@ class FloatingHudOverlay(
                         onCloseHud = onCloseHud,
                         onOpenApp = onOpenApp,
                         onLaunchCameraX = onLaunchCameraX,
-                        onCaptureScreen = onCaptureScreen
+                        onCaptureScreen = onCaptureScreen,
+                        onCloneToStudio = onCloneToStudio
                     )
                 }
             }
@@ -470,7 +473,8 @@ internal fun FloatingHudRoot(
     onCloseHud: () -> Unit,
     onOpenApp: () -> Unit,
     onLaunchCameraX: () -> Unit,
-    onCaptureScreen: () -> Unit
+    onCaptureScreen: () -> Unit,
+    onCloneToStudio: () -> Unit = {}
 ) {
     val isLiveActive = liveSessionState.status != GeminiLiveConnectionStatus.Disconnected &&
         liveSessionState.status != GeminiLiveConnectionStatus.Idle
@@ -545,6 +549,10 @@ internal fun FloatingHudRoot(
                 onCaptureScreen = {
                     onCollapse()
                     onCaptureScreen()
+                },
+                onCloneToStudio = {
+                    onCollapse()
+                    onCloneToStudio()
                 },
                 onOpenApp = {
                     onCollapse()
@@ -667,6 +675,7 @@ private fun HudDirectActionRail(
     onStopVoice: () -> Unit,
     onLaunchCameraX: () -> Unit,
     onCaptureScreen: () -> Unit,
+    onCloneToStudio: () -> Unit,
     onOpenApp: () -> Unit,
     onCloseHud: () -> Unit
 ) {
@@ -743,6 +752,15 @@ private fun HudDirectActionRail(
                 accentColor = if (isScreenProjectionActive) EmeraldNominal else HudChampagneGold,
                 testTag = "hud_screen_button",
                 onClick = onCaptureScreen
+            )
+
+            HudPopoverActionRow(
+                label = "Clone to Studio",
+                icon = Icons.Default.Web,
+                highlighted = false,
+                accentColor = HudChampagneBright,
+                testTag = "hud_clone_studio_button",
+                onClick = onCloneToStudio
             )
 
             Box(

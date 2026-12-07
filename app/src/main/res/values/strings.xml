@@ -32,5 +32,10 @@
     <string name="cd_tactical_deck">Open ATHENS Tactical Deck</string>
     <string name="cd_navigate_back">Back to ATHENS Unified Chat</string>
     <string name="cd_expand_message">Expand or collapse message</string>
+    <string name="cd_studio_undo">Undo to previous web version</string>
+    <string name="cd_studio_export">Export or share generated HTML</string>
+    <string name="cd_studio_attach">Attach or scan new visual source</string>
+    <string name="cd_studio_send">Send web build or refine instruction</string>
+    <string name="cd_studio_copy_all">Copy all generated HTML code</string>
 </resources>
 

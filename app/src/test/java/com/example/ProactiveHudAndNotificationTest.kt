@@ -54,6 +54,7 @@ class ProactiveHudAndNotificationTest {
         var liveToggled = false
         var cameraLaunched = false
         var screenCaptured = false
+        var clonedToStudio = false
         var appOpened = false
         var hudClosed = false
 
@@ -66,6 +67,7 @@ class ProactiveHudAndNotificationTest {
                     onToggleLiveSession = { liveToggled = true },
                     onLaunchCameraX = { cameraLaunched = true },
                     onCaptureScreen = { screenCaptured = true },
+                    onCloneToStudio = { clonedToStudio = true },
                     onOpenApp = { appOpened = true },
                     onCloseHud = { hudClosed = true }
                 )
@@ -88,11 +90,16 @@ class ProactiveHudAndNotificationTest {
         assertTrue(cameraLaunched)
         composeRule.onNodeWithTag("hud_action_menu").assertDoesNotExist()
 
-        // Re-open and test Screen Reading, Open App, and Close HUD
+        // Re-open and test Screen Reading, Clone to Studio, Open App, and Close HUD
         composeRule.onNodeWithTag("hud_orb_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("hud_screen_button").assertIsDisplayed().performClick()
         assertTrue(screenCaptured)
+
+        composeRule.onNodeWithTag("hud_orb_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("hud_clone_studio_button").assertIsDisplayed().performClick()
+        assertTrue(clonedToStudio)
 
         composeRule.onNodeWithTag("hud_orb_button").performClick()
         composeRule.waitForIdle()

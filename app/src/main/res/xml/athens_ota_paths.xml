@@ -6,4 +6,7 @@
     <files-path
         name="athens_ota_files"
         path="athens_ota/" />
+    <files-path
+        name="athens_studio_files"
+        path="athens_studio/" />
 </paths>

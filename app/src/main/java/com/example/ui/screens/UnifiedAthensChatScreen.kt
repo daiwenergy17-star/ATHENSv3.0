@@ -73,6 +73,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.ViewInAr
+import androidx.compose.material.icons.outlined.Web
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
@@ -260,6 +261,7 @@ fun UnifiedAthensChatScreen(
         },
         onOpenVoiceSettings = viewModel::openVoiceSettings,
         onOpenSettings = viewModel::openSettings,
+        onOpenStudio = viewModel::openStudio,
         onCloseTerminalConsole = viewModel::closeTerminalConsole,
         onExecuteShell = { command -> viewModel.executeSystemShell(command, "AUTO") },
         onExecuteWithEscalation = { command ->
@@ -306,6 +308,7 @@ fun UnifiedAthensChatContent(
     onOpenModels: () -> Unit = {},
     onOpenVoiceSettings: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    onOpenStudio: () -> Unit = {},
     onCloseTerminalConsole: () -> Unit = {},
     onExecuteShell: (String) -> Unit = {},
     onExecuteWithEscalation: (String) -> Unit = {},
@@ -405,6 +408,10 @@ fun UnifiedAthensChatContent(
                         onNewChat = {
                             drawerScope.launch { drawerState.close() }
                             onClearHistory()
+                        },
+                        onOpenStudio = {
+                            drawerScope.launch { drawerState.close() }
+                            onOpenStudio()
                         },
                         onSelectRecent = { selected ->
                             drawerScope.launch {
@@ -1263,6 +1270,7 @@ private fun ObsidianGoldDrawerContent(
     readinessLabel: String,
     onCloseDrawer: () -> Unit,
     onNewChat: () -> Unit,
+    onOpenStudio: () -> Unit,
     onSelectRecent: (ChatMessageEntity) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAgents: () -> Unit,
@@ -1351,6 +1359,54 @@ private fun ObsidianGoldDrawerContent(
                     color = ObsidianTextPrimary,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // ATHENS Studio (Vision-to-Live-Web) workspace launcher
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = ObsidianSurface,
+            border = BorderStroke(0.9.dp, ObsidianGoldPrimary.copy(alpha = 0.34f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onOpenStudio)
+                .testTag("drawer_action_athens_studio")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Web,
+                        contentDescription = "ATHENS Studio",
+                        tint = ObsidianGoldPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "ATHENS Studio",
+                        color = ObsidianTextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Text(
+                    text = "LIVE WEB",
+                    color = ObsidianGoldPrimary.copy(alpha = 0.85f),
+                    fontSize = 10.sp,
+                    letterSpacing = 1.1.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
         }

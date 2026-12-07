@@ -23,9 +23,15 @@ import com.example.core.protocol.ProtocolActionType
 import com.example.core.protocol.ProtocolExecutionReport
 import com.example.core.protocol.ProtocolJsonCodec
 import com.example.core.protocol.ProtocolStep
+import android.graphics.BitmapFactory
+import com.example.core.studio.StudioCaptureBus
+import com.example.core.studio.StudioIncomingCapture
+import com.example.core.studio.StudioWebGenerator
 import com.example.core.telemetry.DeviceTelemetrySnapshot
 import com.example.core.tools.ToolExecutionEvent
 import com.example.core.vision.SensoryCortexSnapshot
+import com.example.core.vision.VisualContextAttachment
+import java.io.File
 import com.example.core.voice.VoiceCortexCoordinator
 import com.example.core.voice.VoiceCortexState
 import com.example.core.voice.GeminiLiveConnectionStatus
@@ -62,6 +68,7 @@ import kotlinx.serialization.json.Json
 
 enum class AthensScreenDestination {
     UNIFIED_CHAT,
+    ATHENS_STUDIO,
     PURE_SETTINGS,
     AUDIT_LOGS,
     ADVANCED_MODELS
@@ -83,9 +90,28 @@ data class AttachedFileContext(
     val summaryContext: String
 )
 
+data class StudioUiState(
+    val projectId: String = StudioWebGenerator.DEFAULT_PROJECT_ID,
+    val htmlCode: String = "",
+    val versionHistory: List<String> = emptyList(),
+    val versionNumber: Int = 0,
+    val isGenerating: Boolean = false,
+    val statusStepText: String = "",
+    val lastSummaryChip: String = "",
+    val pendingVisualAttachment: VisualContextAttachment? = null,
+    val pendingAttachmentLabel: String = "",
+    val savedFilePath: String = "",
+    val feedbackMessage: String? = null,
+    val isFeedbackError: Boolean = false
+) {
+    val canUndo: Boolean get() = versionHistory.isNotEmpty() && !isGenerating
+}
+
 sealed interface AthensUiEvent {
     data object LaunchCameraCapture : AthensUiEvent
     data object LaunchScreenCapture : AthensUiEvent
+    data object LaunchStudioCameraCapture : AthensUiEvent
+    data object LaunchStudioScreenCapture : AthensUiEvent
 }
 
 sealed interface ChatStreamUiState {
@@ -166,6 +192,7 @@ class AthensViewModel(
     private var activeGenerationJob: Job? = null
     private var activeDownloadJob: Job? = null
     private var memorySearchJob: Job? = null
+    private var studioGenerationJob: Job? = null
 
     private val _telemetry = MutableStateFlow(
         DeviceTelemetrySnapshot(
@@ -262,6 +289,9 @@ class AthensViewModel(
     private val _isShizukuConnected = MutableStateFlow(false)
     val isShizukuConnected: StateFlow<Boolean> = _isShizukuConnected.asStateFlow()
 
+    private val _studioState = MutableStateFlow(StudioUiState())
+    val studioState: StateFlow<StudioUiState> = _studioState.asStateFlow()
+
     private val _uiEvents = MutableSharedFlow<AthensUiEvent>(extraBufferCapacity = 8)
     val uiEvents: SharedFlow<AthensUiEvent> = _uiEvents.asSharedFlow()
 
@@ -279,6 +309,31 @@ class AthensViewModel(
                     }
                 }
                 delay(4000L)
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.loadStudioProject() }
+                .getOrNull()
+                ?.let { snapshot ->
+                    _studioState.value = _studioState.value.copy(
+                        projectId = snapshot.projectId,
+                        htmlCode = snapshot.htmlCode,
+                        versionHistory = snapshot.versionHistory,
+                        versionNumber = snapshot.versionNumber,
+                        savedFilePath = snapshot.savedFile.absolutePath,
+                        lastSummaryChip = "โหลดโปรเจกต์ v${snapshot.versionNumber}"
+                    )
+                }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            StudioCaptureBus.pendingCapture.collect { pending ->
+                if (pending != null) {
+                    val consumed = StudioCaptureBus.consumeCapture(pending.capturedAtMs)
+                    if (consumed != null) {
+                        _currentDestination.value = AthensScreenDestination.ATHENS_STUDIO
+                        generateStudioFromCapture(consumed)
+                    }
+                }
             }
         }
         refreshShizukuStatus()
@@ -1174,6 +1229,260 @@ class AthensViewModel(
                 latencyMs = report.durationMs
             )
             _chatStreamState.value = ChatStreamUiState.Idle
+        }
+    }
+
+    // ==================== ATHENS STUDIO (VISION-TO-LIVE-WEB) ====================
+
+    fun openStudio() {
+        _currentDestination.value = AthensScreenDestination.ATHENS_STUDIO
+    }
+
+    fun triggerStudioCameraCapture() {
+        _uiEvents.tryEmit(AthensUiEvent.LaunchStudioCameraCapture)
+    }
+
+    fun triggerStudioScreenCapture() {
+        _uiEvents.tryEmit(AthensUiEvent.LaunchStudioScreenCapture)
+    }
+
+    fun clearStudioAttachment() {
+        _studioState.value = _studioState.value.copy(
+            pendingVisualAttachment = null,
+            pendingAttachmentLabel = ""
+        )
+    }
+
+    fun dismissStudioFeedback() {
+        _studioState.value = _studioState.value.copy(feedbackMessage = null)
+    }
+
+    fun showStudioFeedback(message: String, isError: Boolean = false) {
+        _studioState.value = _studioState.value.copy(
+            feedbackMessage = message,
+            isFeedbackError = isError
+        )
+    }
+
+    fun studioProjectFile(): File? {
+        val current = _studioState.value
+        val existingPath = current.savedFilePath
+        if (existingPath.isNotBlank()) {
+            val file = File(existingPath)
+            if (file.exists()) return file
+        }
+        return repository.studioProjectIndexFile(current.projectId)
+    }
+
+    fun importStudioGalleryImage(
+        context: Context,
+        uri: Uri,
+        autoGenerate: Boolean
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream)
+                }
+                if (decoded == null) {
+                    showStudioFeedback("ไม่สามารถอ่านไฟล์รูปภาพที่เลือกได้ครับนายท่าน", isError = true)
+                    return@launch
+                }
+                val encoded = try {
+                    StudioWebGenerator.encodeBitmapForStudio(decoded)
+                } finally {
+                    decoded.recycle()
+                }
+                val attachment = VisualContextAttachment(
+                    sourceType = "GALLERY",
+                    imageBase64 = encoded,
+                    mimeType = "image/jpeg"
+                )
+                if (autoGenerate) {
+                    runStudioGeneration(
+                        userPrompt = "",
+                        visualAttachment = attachment,
+                        isRefine = false,
+                        sourceLabel = "Gallery"
+                    )
+                } else {
+                    _studioState.value = _studioState.value.copy(
+                        pendingVisualAttachment = attachment,
+                        pendingAttachmentLabel = "แนบภาพจากแกลเลอรีแล้ว",
+                        feedbackMessage = null
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                showStudioFeedback(
+                    "นำเข้าภาพไม่สำเร็จ: ${t.localizedMessage ?: "เกิดข้อผิดพลาด"}",
+                    isError = true
+                )
+            }
+        }
+    }
+
+    fun submitStudioPrompt(prompt: String) {
+        val clean = prompt.trim()
+        val current = _studioState.value
+        val attachment = current.pendingVisualAttachment
+        if (clean.isBlank() && attachment == null) return
+
+        val shouldRefine = current.htmlCode.isNotBlank()
+        _studioState.value = current.copy(
+            pendingVisualAttachment = null,
+            pendingAttachmentLabel = "",
+            feedbackMessage = null
+        )
+        runStudioGeneration(
+            userPrompt = clean,
+            visualAttachment = attachment,
+            isRefine = shouldRefine,
+            sourceLabel = if (shouldRefine) "Refine" else if (attachment != null) attachment.sourceType else "Prompt"
+        )
+    }
+
+    private fun generateStudioFromCapture(capture: StudioIncomingCapture) {
+        val attachment = VisualContextAttachment(
+            sourceType = capture.sourceType,
+            imageBase64 = capture.imageBase64,
+            mimeType = capture.mimeType
+        )
+        val sourceLabel = when (capture.sourceType.uppercase()) {
+            "CAMERA" -> "Camera"
+            "SCREEN" -> "Screen"
+            else -> "Vision"
+        }
+        runStudioGeneration(
+            userPrompt = capture.prompt,
+            visualAttachment = attachment,
+            isRefine = false,
+            sourceLabel = sourceLabel
+        )
+    }
+
+    private fun runStudioGeneration(
+        userPrompt: String,
+        visualAttachment: VisualContextAttachment?,
+        isRefine: Boolean,
+        sourceLabel: String
+    ) {
+        studioGenerationJob?.cancel()
+        studioGenerationJob = viewModelScope.launch(Dispatchers.IO) {
+            val snapshot = _studioState.value
+            val initialStep = when {
+                isRefine -> "กำลังปรับแก้หน้าเว็บ..."
+                visualAttachment != null -> "กำลังวิเคราะห์ภาพ..."
+                else -> "กำลังสร้างเว็บ..."
+            }
+            _studioState.value = snapshot.copy(
+                isGenerating = true,
+                statusStepText = initialStep,
+                feedbackMessage = null
+            )
+
+            val result = if (isRefine) {
+                repository.refineStudioWeb(
+                    projectId = snapshot.projectId,
+                    currentHtml = snapshot.htmlCode,
+                    refineInstruction = userPrompt.ifBlank { "ปรับปรุงและอัปเดตหน้าเว็บตามภาพที่แนบให้สวยงามและโต้ตอบได้ดีขึ้น" },
+                    existingHistory = snapshot.versionHistory,
+                    visualAttachment = visualAttachment,
+                    onStatusStep = { step ->
+                        _studioState.value = _studioState.value.copy(statusStepText = step)
+                    }
+                )
+            } else {
+                repository.generateStudioWeb(
+                    projectId = snapshot.projectId,
+                    userPrompt = userPrompt,
+                    visualAttachment = visualAttachment,
+                    existingHistory = snapshot.versionHistory,
+                    previousHtml = snapshot.htmlCode,
+                    onStatusStep = { step ->
+                        _studioState.value = _studioState.value.copy(statusStepText = step)
+                    }
+                )
+            }
+
+            if (result.success && result.project != null) {
+                val proj = result.project
+                val sec = String.format(java.util.Locale.US, "%.1fs", result.durationMs / 1000.0)
+                val summary = if (isRefine) {
+                    "ปรับแก้ v${proj.versionNumber} สำเร็จ ($sec)"
+                } else {
+                    "สร้างจาก $sourceLabel • v${proj.versionNumber} ($sec)"
+                }
+                _studioState.value = _studioState.value.copy(
+                    projectId = proj.projectId,
+                    htmlCode = proj.htmlCode,
+                    versionHistory = proj.versionHistory,
+                    versionNumber = proj.versionNumber,
+                    savedFilePath = proj.savedFile.absolutePath,
+                    isGenerating = false,
+                    statusStepText = "",
+                    lastSummaryChip = summary,
+                    feedbackMessage = null,
+                    isFeedbackError = false
+                )
+            } else {
+                _studioState.value = _studioState.value.copy(
+                    isGenerating = false,
+                    statusStepText = "",
+                    feedbackMessage = result.errorMessage.ifBlank { "สร้างหน้าเว็บไม่สำเร็จครับนายท่าน" },
+                    isFeedbackError = true
+                )
+            }
+        }
+    }
+
+    fun undoStudioVersion() {
+        if (_studioState.value.isGenerating) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val restored = repository.undoStudioVersion(_studioState.value.projectId)
+            if (restored != null) {
+                _studioState.value = _studioState.value.copy(
+                    htmlCode = restored.htmlCode,
+                    versionHistory = restored.versionHistory,
+                    versionNumber = restored.versionNumber,
+                    savedFilePath = restored.savedFile.absolutePath,
+                    lastSummaryChip = "ย้อนกลับเป็น v${restored.versionNumber}",
+                    feedbackMessage = null,
+                    isFeedbackError = false
+                )
+            } else {
+                showStudioFeedback("ไม่มีเวอร์ชันก่อนหน้าให้ย้อนกลับครับนายท่าน", isError = true)
+            }
+        }
+    }
+
+    fun syncStudioToTermux() {
+        val current = _studioState.value
+        if (current.htmlCode.isBlank()) {
+            showStudioFeedback("ยังไม่มีหน้าเว็บให้ซิงก์ไปยัง Termux ครับนายท่าน", isError = true)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _studioState.value = _studioState.value.copy(
+                feedbackMessage = "กำลังซิงก์ไปยัง ~/athens-studio/...",
+                isFeedbackError = false
+            )
+            val result = repository.syncStudioToTermux(
+                projectId = current.projectId,
+                htmlCode = current.htmlCode
+            )
+            if (result.success) {
+                showStudioFeedback(
+                    "ซิงก์ไป ~/athens-studio/${current.projectId}/index.html สำเร็จครับนายท่าน",
+                    isError = false
+                )
+            } else {
+                showStudioFeedback(
+                    "ซิงก์ Termux ไม่สำเร็จ: ${result.errorMessage.ifBlank { result.stderr }}",
+                    isError = true
+                )
+            }
         }
     }
 

@@ -1,0 +1,604 @@
+package com.example.core.studio
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.os.SystemClock
+import android.util.Base64
+import com.example.core.ai.CloudStreamEvent
+import com.example.core.ai.GeminiRestClient
+import com.example.core.bridge.SshExecutionResult
+import com.example.core.bridge.TermuxSshBridge
+import com.example.core.vision.VisualContextAttachment
+import com.example.data.local.AuditLogDao
+import com.example.data.local.AuditLogEntity
+import com.example.data.local.BritishWitLevel
+import com.example.data.local.SovereignPreferences
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.util.Locale
+import kotlin.math.max
+
+data class StudioIncomingCapture(
+    val sourceType: String, // "CAMERA", "SCREEN", "GALLERY"
+    val imageBase64: String,
+    val mimeType: String = "image/jpeg",
+    val prompt: String = "",
+    val capturedAtMs: Long = System.currentTimeMillis()
+)
+
+object StudioCaptureBus {
+    private val _pendingCapture = MutableStateFlow<StudioIncomingCapture?>(null)
+    val pendingCapture: StateFlow<StudioIncomingCapture?> = _pendingCapture.asStateFlow()
+
+    fun emitCapture(capture: StudioIncomingCapture): Boolean {
+        _pendingCapture.value = capture
+        return true
+    }
+
+    fun consumeCapture(expectedCapturedAtMs: Long? = null): StudioIncomingCapture? {
+        val current = _pendingCapture.value ?: return null
+        if (expectedCapturedAtMs != null && current.capturedAtMs != expectedCapturedAtMs) {
+            return null
+        }
+        return if (_pendingCapture.compareAndSet(current, null)) current else null
+    }
+}
+
+data class StudioProjectSnapshot(
+    val projectId: String,
+    val htmlCode: String,
+    val versionHistory: List<String>,
+    val versionNumber: Int,
+    val savedFile: File
+) {
+    val canUndo: Boolean get() = versionHistory.isNotEmpty()
+}
+
+data class StudioGenerationResult(
+    val success: Boolean,
+    val project: StudioProjectSnapshot? = null,
+    val durationMs: Long = 0L,
+    val errorMessage: String = ""
+)
+
+data class StudioGenerationRequest(
+    val apiKey: String,
+    val modelId: String,
+    val userPrompt: String,
+    val systemPrompt: String,
+    val visualAttachment: VisualContextAttachment?
+)
+
+class StudioWebGenerator(
+    private val storageRootDir: File,
+    private val preferences: SovereignPreferences? = null,
+    private val geminiRestClient: GeminiRestClient? = null,
+    private val termuxSshBridge: TermuxSshBridge? = null,
+    private val auditLogDao: AuditLogDao? = null,
+    private val multimodalExecutor: (suspend (StudioGenerationRequest) -> String)? = null
+) {
+    constructor(
+        context: Context,
+        preferences: SovereignPreferences,
+        geminiRestClient: GeminiRestClient,
+        termuxSshBridge: TermuxSshBridge,
+        auditLogDao: AuditLogDao
+    ) : this(
+        storageRootDir = File(context.filesDir, STUDIO_DIR_NAME),
+        preferences = preferences,
+        geminiRestClient = geminiRestClient,
+        termuxSshBridge = termuxSshBridge,
+        auditLogDao = auditLogDao
+    )
+
+    suspend fun generateFromVisionOrPrompt(
+        projectId: String = DEFAULT_PROJECT_ID,
+        userPrompt: String = "",
+        visualAttachment: VisualContextAttachment? = null,
+        existingHistory: List<String> = emptyList(),
+        previousHtml: String = "",
+        onStatusStep: (String) -> Unit = {}
+    ): StudioGenerationResult = withContext(Dispatchers.IO) {
+        val start = SystemClock.elapsedRealtime()
+        val safeId = sanitizeProjectId(projectId)
+        try {
+            val resolvedKey = resolveApiKey()
+            val resolvedModel = resolveModelId()
+            if (multimodalExecutor == null && resolvedKey.isBlank()) {
+                return@withContext StudioGenerationResult(
+                    success = false,
+                    errorMessage = "ไม่พบ Gemini API Key ครับนายท่าน กรุณาตั้งค่า API Key ก่อนใช้งาน ATHENS Studio"
+                )
+            }
+
+            if (visualAttachment != null) {
+                onStatusStep("กำลังวิเคราะห์ภาพ...")
+            } else {
+                onStatusStep("กำลังออกแบบโครงสร้างเว็บ...")
+            }
+
+            val cleanInstruction = userPrompt.trim().ifBlank {
+                if (visualAttachment != null) {
+                    "แปลงภาพนี้ให้เป็นหน้าเว็บ HTML5 ที่ใช้งานและโต้ตอบได้จริง สวยงาม คมชัด และรองรับจอมือถือเต็มรูปแบบ"
+                } else {
+                    "สร้างหน้าเว็บ Dashboard ส่วนตัวสุดหรูสไตล์ Obsidian Gold ที่โต้ตอบได้จริง"
+                }
+            }
+
+            val composedPrompt = buildString {
+                appendLine("TASK: Create a complete, production-quality, single-file HTML5 web application.")
+                if (visualAttachment != null) {
+                    appendLine("SOURCE: Reconstruct and elevate the attached screenshot/sketch into a fully functional, interactive mobile-responsive live web app.")
+                }
+                appendLine("USER REQUEST: $cleanInstruction")
+                appendLine()
+                appendLine("MANDATORY OUTPUT RULES:")
+                appendLine("1. Return ONLY a single complete HTML5 document starting with <!DOCTYPE html> inside ```html ... ```.")
+                appendLine("2. All CSS must be inline inside <style> and all JavaScript must be inline Vanilla JS inside <script>.")
+                appendLine("3. ZERO external CDN links, external fonts, or broken remote image URLs. Use inline SVG/Canvas/CSS.")
+                appendLine("4. Every button, tab, form, toggle, and interactive element MUST actually work with real JavaScript state.")
+                appendLine("5. Responsive mobile viewport (<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">).")
+            }
+
+            onStatusStep("กำลังสร้างเว็บ...")
+            val rawResponse = executeMultimodal(
+                StudioGenerationRequest(
+                    apiKey = resolvedKey,
+                    modelId = resolvedModel,
+                    userPrompt = composedPrompt,
+                    systemPrompt = STUDIO_SYSTEM_PROMPT,
+                    visualAttachment = visualAttachment
+                )
+            )
+            val cleanHtml = extractCleanHtml(rawResponse)
+            if (cleanHtml.isBlank()) {
+                return@withContext StudioGenerationResult(
+                    success = false,
+                    durationMs = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L),
+                    errorMessage = "ไม่สามารถสกัดโค้ด HTML จากผลลัพธ์ได้ครับนายท่าน"
+                )
+            }
+
+            val nextHistory = if (previousHtml.isNotBlank()) {
+                (existingHistory + previousHtml).takeLast(MAX_HISTORY_DEPTH)
+            } else {
+                existingHistory
+            }
+            val saved = saveProjectVersion(
+                projectId = safeId,
+                htmlCode = cleanHtml,
+                previousHistory = nextHistory
+            )
+            val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+            recordAudit(
+                actionName = "studio_generate",
+                input = cleanInstruction.take(160),
+                output = "Generated v${saved.versionNumber} (${cleanHtml.length} chars) -> ${saved.savedFile.name}",
+                success = true,
+                durationMs = duration
+            )
+            StudioGenerationResult(
+                success = true,
+                project = saved,
+                durationMs = duration
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+            val errMsg = t.localizedMessage ?: "สร้างหน้าเว็บไม่สำเร็จ"
+            recordAudit(
+                actionName = "studio_generate",
+                input = userPrompt.take(160),
+                output = errMsg,
+                success = false,
+                durationMs = duration
+            )
+            StudioGenerationResult(
+                success = false,
+                durationMs = duration,
+                errorMessage = errMsg
+            )
+        }
+    }
+
+    suspend fun refineWebProject(
+        projectId: String = DEFAULT_PROJECT_ID,
+        currentHtml: String,
+        refineInstruction: String,
+        existingHistory: List<String> = emptyList(),
+        visualAttachment: VisualContextAttachment? = null,
+        onStatusStep: (String) -> Unit = {}
+    ): StudioGenerationResult = withContext(Dispatchers.IO) {
+        if (currentHtml.isBlank()) {
+            return@withContext generateFromVisionOrPrompt(
+                projectId = projectId,
+                userPrompt = refineInstruction,
+                visualAttachment = visualAttachment,
+                existingHistory = existingHistory,
+                onStatusStep = onStatusStep
+            )
+        }
+
+        val start = SystemClock.elapsedRealtime()
+        val safeId = sanitizeProjectId(projectId)
+        try {
+            val resolvedKey = resolveApiKey()
+            val resolvedModel = resolveModelId()
+            if (multimodalExecutor == null && resolvedKey.isBlank()) {
+                return@withContext StudioGenerationResult(
+                    success = false,
+                    errorMessage = "ไม่พบ Gemini API Key ครับนายท่าน กรุณาตั้งค่า API Key ก่อนแก้ไขหน้าเว็บ"
+                )
+            }
+
+            onStatusStep("กำลังปรับแก้หน้าเว็บ...")
+            val prompt = buildString {
+                appendLine("TASK: Iteratively refine the existing single-file HTML5 web app according to the owner's instruction.")
+                appendLine("REFINE INSTRUCTION: ${refineInstruction.trim()}")
+                appendLine()
+                appendLine("RULES:")
+                appendLine("- Preserve all existing working features unless explicitly asked to change or remove them.")
+                appendLine("- Return the COMPLETE updated single-file HTML5 document inside ```html ... ``` (never partial diffs).")
+                appendLine("- Keep 100% inline CSS + Vanilla JS with zero external CDN dependencies and full mobile responsiveness.")
+                appendLine()
+                appendLine("CURRENT HTML:")
+                appendLine("```html")
+                appendLine(currentHtml)
+                appendLine("```")
+            }
+
+            val rawResponse = executeMultimodal(
+                StudioGenerationRequest(
+                    apiKey = resolvedKey,
+                    modelId = resolvedModel,
+                    userPrompt = prompt,
+                    systemPrompt = STUDIO_SYSTEM_PROMPT,
+                    visualAttachment = visualAttachment
+                )
+            )
+            val updatedHtml = extractCleanHtml(rawResponse)
+            if (updatedHtml.isBlank()) {
+                return@withContext StudioGenerationResult(
+                    success = false,
+                    durationMs = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L),
+                    errorMessage = "ไม่พบโค้ด HTML ที่สมบูรณ์จากการปรับแก้ครับนายท่าน"
+                )
+            }
+
+            val nextHistory = (existingHistory + currentHtml).takeLast(MAX_HISTORY_DEPTH)
+            val saved = saveProjectVersion(
+                projectId = safeId,
+                htmlCode = updatedHtml,
+                previousHistory = nextHistory
+            )
+            val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+            recordAudit(
+                actionName = "studio_refine",
+                input = refineInstruction.take(160),
+                output = "Refined to v${saved.versionNumber} (${updatedHtml.length} chars)",
+                success = true,
+                durationMs = duration
+            )
+            StudioGenerationResult(
+                success = true,
+                project = saved,
+                durationMs = duration
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+            val errMsg = t.localizedMessage ?: "ปรับแก้หน้าเว็บไม่สำเร็จ"
+            recordAudit(
+                actionName = "studio_refine",
+                input = refineInstruction.take(160),
+                output = errMsg,
+                success = false,
+                durationMs = duration
+            )
+            StudioGenerationResult(
+                success = false,
+                durationMs = duration,
+                errorMessage = errMsg
+            )
+        }
+    }
+
+    suspend fun saveProjectVersion(
+        projectId: String = DEFAULT_PROJECT_ID,
+        htmlCode: String,
+        previousHistory: List<String> = emptyList()
+    ): StudioProjectSnapshot = withContext(Dispatchers.IO) {
+        val safeId = sanitizeProjectId(projectId)
+        val projectDir = File(storageRootDir, safeId).apply { mkdirs() }
+        val indexFile = File(projectDir, INDEX_FILE_NAME)
+        indexFile.writeText(htmlCode, StandardCharsets.UTF_8)
+
+        val trimmedHistory = previousHistory.takeLast(MAX_HISTORY_DEPTH)
+        val historyDir = File(projectDir, HISTORY_DIR_NAME).apply { mkdirs() }
+        historyDir.listFiles()?.forEach { it.delete() }
+        trimmedHistory.forEachIndexed { idx, oldHtml ->
+            val name = String.format(Locale.US, "v%03d.html", idx + 1)
+            File(historyDir, name).writeText(oldHtml, StandardCharsets.UTF_8)
+        }
+
+        StudioProjectSnapshot(
+            projectId = safeId,
+            htmlCode = htmlCode,
+            versionHistory = trimmedHistory,
+            versionNumber = trimmedHistory.size + 1,
+            savedFile = indexFile
+        )
+    }
+
+    suspend fun loadProject(projectId: String = DEFAULT_PROJECT_ID): StudioProjectSnapshot? =
+        withContext(Dispatchers.IO) {
+            val safeId = sanitizeProjectId(projectId)
+            val projectDir = File(storageRootDir, safeId)
+            val indexFile = File(projectDir, INDEX_FILE_NAME)
+            if (!indexFile.exists()) return@withContext null
+
+            val html = runCatching { indexFile.readText(StandardCharsets.UTF_8) }.getOrDefault("")
+            if (html.isBlank()) return@withContext null
+
+            val historyDir = File(projectDir, HISTORY_DIR_NAME)
+            val history = historyDir.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".html") }
+                ?.sortedBy { it.name }
+                ?.mapNotNull { file ->
+                    runCatching { file.readText(StandardCharsets.UTF_8) }.getOrNull()
+                        ?.takeIf { it.isNotBlank() }
+                }
+                .orEmpty()
+
+            StudioProjectSnapshot(
+                projectId = safeId,
+                htmlCode = html,
+                versionHistory = history,
+                versionNumber = history.size + 1,
+                savedFile = indexFile
+            )
+        }
+
+    suspend fun undoVersion(projectId: String = DEFAULT_PROJECT_ID): StudioProjectSnapshot? =
+        withContext(Dispatchers.IO) {
+            val current = loadProject(projectId) ?: return@withContext null
+            if (current.versionHistory.isEmpty()) return@withContext null
+            val restoredHtml = current.versionHistory.last()
+            val remainingHistory = current.versionHistory.dropLast(1)
+            saveProjectVersion(
+                projectId = current.projectId,
+                htmlCode = restoredHtml,
+                previousHistory = remainingHistory
+            )
+        }
+
+    suspend fun syncProjectToTermux(
+        projectId: String = DEFAULT_PROJECT_ID,
+        htmlCode: String
+    ): SshExecutionResult = withContext(Dispatchers.IO) {
+        val bridge = termuxSshBridge
+            ?: return@withContext SshExecutionResult(
+                success = false,
+                host = "",
+                port = 0,
+                username = "",
+                command = "sync_studio",
+                exitStatus = -1,
+                stdout = "",
+                stderr = "",
+                durationMs = 1L,
+                errorMessage = "ไม่พบ TermuxSshBridge ครับนายท่าน"
+            )
+        val safeId = sanitizeProjectId(projectId)
+        val encoded = Base64.encodeToString(
+            htmlCode.toByteArray(StandardCharsets.UTF_8),
+            Base64.NO_WRAP
+        )
+        val remoteDir = "~/athens-studio/$safeId"
+        val command = "mkdir -p $remoteDir && printf '%s' '$encoded' | base64 -d > $remoteDir/index.html && echo 'SYNCED:$remoteDir/index.html'"
+        val result = bridge.executeCommand(command = command)
+        recordAudit(
+            actionName = "studio_sync_termux",
+            input = remoteDir,
+            output = if (result.success) result.stdout.ifBlank { "Synced $remoteDir/index.html" } else result.errorMessage,
+            success = result.success,
+            durationMs = result.durationMs
+        )
+        result
+    }
+
+    fun projectIndexFile(projectId: String = DEFAULT_PROJECT_ID): File {
+        val safeId = sanitizeProjectId(projectId)
+        return File(File(storageRootDir, safeId), INDEX_FILE_NAME)
+    }
+
+    private suspend fun executeMultimodal(request: StudioGenerationRequest): String {
+        val custom = multimodalExecutor
+        if (custom != null) {
+            return custom(request)
+        }
+        val client = geminiRestClient
+            ?: throw IllegalStateException("GeminiRestClient is not configured")
+
+        var completedText = ""
+        val deltaBuilder = StringBuilder()
+        client.streamConversation(
+            apiKey = request.apiKey,
+            modelId = request.modelId,
+            witLevel = BritishWitLevel.CONCISE,
+            history = emptyList(),
+            userPrompt = request.userPrompt,
+            automaticToolCalling = false,
+            memoryContext = request.systemPrompt,
+            visualAttachment = request.visualAttachment
+        ).collect { event ->
+            when (event) {
+                is CloudStreamEvent.TextDelta -> deltaBuilder.append(event.chunk)
+                is CloudStreamEvent.Completed -> completedText = event.fullText
+                is CloudStreamEvent.Retrying -> Unit
+                is CloudStreamEvent.ToolInvoked -> Unit
+            }
+        }
+        return completedText.ifBlank { deltaBuilder.toString() }
+    }
+
+    private suspend fun resolveApiKey(): String {
+        return preferences?.currentSettings()?.resolveEffectiveApiKey().orEmpty()
+    }
+
+    private suspend fun resolveModelId(): String {
+        return preferences?.currentSettings()?.geminiModelId
+            ?.takeIf { it.isNotBlank() }
+            ?: GeminiRestClient.DEFAULT_MODEL_ID
+    }
+
+    private suspend fun recordAudit(
+        actionName: String,
+        input: String,
+        output: String,
+        success: Boolean,
+        durationMs: Long
+    ) {
+        runCatching {
+            auditLogDao?.insertLog(
+                AuditLogEntity(
+                    category = "STUDIO",
+                    actionName = actionName,
+                    inputPayload = input,
+                    outputPayload = output.take(400),
+                    success = success,
+                    durationMs = durationMs
+                )
+            )
+        }
+    }
+
+    companion object {
+        const val STUDIO_DIR_NAME = "athens_studio"
+        const val DEFAULT_PROJECT_ID = "workspace_main"
+        private const val INDEX_FILE_NAME = "index.html"
+        private const val HISTORY_DIR_NAME = "history"
+        private const val MAX_HISTORY_DEPTH = 15
+        const val STUDIO_MAX_IMAGE_PX = 1024
+        const val STUDIO_JPEG_QUALITY = 78
+
+        private val HTML_FENCE_REGEX = Regex(
+            pattern = "```(?:html|HTML|htm)?\\s*\\n?([\\s\\S]*?)```",
+            option = RegexOption.IGNORE_CASE
+        )
+        private val FULL_DOC_REGEX = Regex(
+            pattern = "(<!DOCTYPE\\s+html[\\s\\S]*?</html>|<html[\\s\\S]*?</html>)",
+            option = RegexOption.IGNORE_CASE
+        )
+
+        const val STUDIO_SYSTEM_PROMPT = """
+You are ATHENS Studio, an elite Vision-to-Live-Web frontend architect.
+Generate a 100% self-contained single-file HTML5 application.
+Strict constraints:
+- Output ONLY clean HTML5 inside a single ```html ... ``` fenced code block.
+- Inline ALL CSS inside <style> and ALL JavaScript inside <script> (Vanilla JS only).
+- NEVER rely on external CDN links, external JS/CSS frameworks, Google Fonts links, or remote image URLs that may fail offline. Use inline SVG, CSS art/gradients, or HTML5 Canvas for graphics.
+- Include <meta name="viewport" content="width=device-width, initial-scale=1.0"> and craft responsive mobile-first layouts.
+- Make every UI control, button, tab, counter, calculator, filter, modal, or form genuinely interactive via JavaScript.
+"""
+
+        fun sanitizeProjectId(raw: String): String {
+            val cleaned = raw.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            return cleaned.ifBlank { DEFAULT_PROJECT_ID }.take(48)
+        }
+
+        /**
+         * Resizes bitmap so longest edge <= 1024px and encodes as JPEG 78% Base64 (inlineData ready).
+         */
+        fun encodeBitmapForStudio(bitmap: Bitmap): String {
+            val w = bitmap.width.coerceAtLeast(1)
+            val h = bitmap.height.coerceAtLeast(1)
+            val maxDim = max(w, h)
+            val scaled = if (maxDim > STUDIO_MAX_IMAGE_PX) {
+                val ratio = STUDIO_MAX_IMAGE_PX.toFloat() / maxDim.toFloat()
+                Bitmap.createScaledBitmap(
+                    bitmap,
+                    (w * ratio).toInt().coerceAtLeast(1),
+                    (h * ratio).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                bitmap
+            }
+            val output = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, STUDIO_JPEG_QUALITY, output)
+            if (scaled !== bitmap) {
+                scaled.recycle()
+            }
+            return Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+        }
+
+        /**
+         * Extracts clean standalone HTML5 from LLM responses containing Markdown code fences or prose.
+         */
+        fun extractCleanHtml(rawResponse: String): String {
+            val normalized = rawResponse.replace("\r\n", "\n").trim()
+            if (normalized.isEmpty()) return ""
+
+            // 1) Prefer fenced ```html ... ``` blocks
+            val fencedBlocks = HTML_FENCE_REGEX.findAll(normalized)
+                .map { it.groupValues[1].trim() }
+                .filter { it.isNotBlank() }
+                .toList()
+            val bestFenced = fencedBlocks.firstOrNull {
+                it.contains("<html", ignoreCase = true) ||
+                    it.contains("<!doctype", ignoreCase = true) ||
+                    it.contains("<body", ignoreCase = true) ||
+                    it.contains("<div", ignoreCase = true)
+            } ?: fencedBlocks.firstOrNull()
+
+            val candidate = (bestFenced ?: normalized).trim()
+
+            // 2) Extract complete <!DOCTYPE html>...</html> or <html>...</html> document if wrapped in prose
+            val fullDocMatch = FULL_DOC_REGEX.find(candidate)
+            if (fullDocMatch != null) {
+                return fullDocMatch.groupValues[1].trim()
+            }
+
+            // 3) If fenced/raw fragment contains HTML tags without <html> shell, wrap in responsive HTML5 shell
+            if (candidate.contains("<") && candidate.contains(">")) {
+                val strippedFence = candidate
+                    .removePrefix("```html")
+                    .removePrefix("```HTML")
+                    .removePrefix("```")
+                    .removeSuffix("```")
+                    .trim()
+                if (strippedFence.startsWith("<!DOCTYPE", ignoreCase = true) ||
+                    strippedFence.startsWith("<html", ignoreCase = true)
+                ) {
+                    return strippedFence
+                }
+                return """
+                    <!DOCTYPE html>
+                    <html lang="th">
+                    <head>
+                    <meta charset="UTF-8">
+                    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                    <style>body{margin:0;background:#000;color:#EDE0CE;font-family:system-ui,sans-serif;}</style>
+                    </head>
+                    <body>
+                    $strippedFence
+                    </body>
+                    </html>
+                """.trimIndent()
+            }
+
+            return ""
+        }
+    }
+}
