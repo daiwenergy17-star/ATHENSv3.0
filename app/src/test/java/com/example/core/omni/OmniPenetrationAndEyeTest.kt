@@ -36,8 +36,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
+import java.io.BufferedReader
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStreamReader
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -279,60 +281,77 @@ class OmniPenetrationAndEyeTest {
         // select ::1 on Linux while the engine under test connects to 127.0.0.1.
         val loopbackV4 = InetAddress.getByName("127.0.0.1")
 
-        // The TCP socket is bound before its worker starts; the latch confirms the
-        // accept loop is live before discovery begins. A bounded accept/read avoids
-        // hanging the Robolectric worker if a client assertion fails.
+        // The TCP socket is bound before its worker starts; ready/handled latches confirm
+        // accept readiness and full request/response completion before shutdown or assertion.
         val tcpPool = Executors.newSingleThreadExecutor()
         val tcpReady = CountDownLatch(1)
+        val tcpHandled = CountDownLatch(1)
         val tcpSocket = ServerSocket().apply {
             reuseAddress = true
-            soTimeout = 30_000
-            bind(InetSocketAddress(loopbackV4, 0), 4)
+            soTimeout = 45_000
+            bind(InetSocketAddress(loopbackV4, 0), 16)
         }
         val tcpFuture = tcpPool.submit {
             tcpReady.countDown()
             var done = false
             while (!done && !tcpSocket.isClosed) {
-                runCatching { tcpSocket.accept().use { conn ->
-                    conn.soTimeout = 2_000
-                    val buf = ByteArray(256)
-                    val n = runCatching { conn.getInputStream().read(buf) }.getOrDefault(-1)
-                    if (n > 0) {
-                        val req = String(buf, 0, n, StandardCharsets.UTF_8).trim()
-                        conn.getOutputStream().write("ACK:$req\n".toByteArray(StandardCharsets.UTF_8))
-                        conn.getOutputStream().flush()
-                        done = true
+                runCatching {
+                    tcpSocket.accept().use { conn ->
+                        conn.soTimeout = 10_000
+                        val req = runCatching {
+                            BufferedReader(
+                                InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8)
+                            ).readLine()?.trim()
+                        }.getOrNull()
+                        if (!req.isNullOrEmpty()) {
+                            runCatching {
+                                conn.getOutputStream().write("ACK:$req\n".toByteArray(StandardCharsets.UTF_8))
+                                conn.getOutputStream().flush()
+                                runCatching { conn.shutdownOutput() }
+                            }.onSuccess {
+                                done = true
+                                tcpHandled.countDown()
+                            }
+                        }
                     }
-                } }
+                }
             }
         }
 
-        // UDP uses the same IPv4 loopback address and a finite receive timeout.
+        // UDP uses the same IPv4 loopback address with runCatching and a completion latch.
         val udpPool = Executors.newSingleThreadExecutor()
         val udpReady = CountDownLatch(1)
+        val udpHandled = CountDownLatch(1)
         val udpSocket = DatagramSocket(null).apply {
             reuseAddress = true
-            soTimeout = 30_000
+            soTimeout = 45_000
             bind(InetSocketAddress(loopbackV4, 0))
         }
         val udpFuture = udpPool.submit {
             udpReady.countDown()
-            val recvBuf = ByteArray(256)
-            val pkt = DatagramPacket(recvBuf, recvBuf.size)
-            udpSocket.receive(pkt)
-            val msg = "UDP_OK:" + String(pkt.data, 0, pkt.length, StandardCharsets.UTF_8)
-            val outBytes = msg.toByteArray(StandardCharsets.UTF_8)
-            udpSocket.send(DatagramPacket(outBytes, outBytes.size, pkt.address, pkt.port))
+            var done = false
+            while (!done && !udpSocket.isClosed) {
+                runCatching {
+                    val recvBuf = ByteArray(256)
+                    val pkt = DatagramPacket(recvBuf, recvBuf.size)
+                    udpSocket.receive(pkt)
+                    val msg = "UDP_OK:" + String(pkt.data, 0, pkt.length, StandardCharsets.UTF_8)
+                    val outBytes = msg.toByteArray(StandardCharsets.UTF_8)
+                    udpSocket.send(DatagramPacket(outBytes, outBytes.size, pkt.address, pkt.port))
+                    done = true
+                    udpHandled.countDown()
+                }
+            }
         }
 
         try {
-            assertTrue("TCP accept loop did not become ready", tcpReady.await(2, TimeUnit.SECONDS))
-            assertTrue("UDP receive loop did not become ready", udpReady.await(2, TimeUnit.SECONDS))
+            assertTrue("TCP accept loop did not become ready", tcpReady.await(10, TimeUnit.SECONDS))
+            assertTrue("UDP receive loop did not become ready", udpReady.await(10, TimeUnit.SECONDS))
 
             val scan = engine.scanLocalNetwork(
                 targetCidrOrHost = "127.0.0.1",
                 ports = listOf(tcpSocket.localPort),
-                timeoutMs = 8_000L
+                timeoutMs = 15_000L
             )
             assertTrue(scan.errorMessage, scan.success)
             assertTrue(scan.hosts.any { it.ipAddress == "127.0.0.1" && tcpSocket.localPort in it.openPorts })
@@ -341,21 +360,25 @@ class OmniPenetrationAndEyeTest {
                 host = "127.0.0.1",
                 port = tcpSocket.localPort,
                 payload = "RELAY_ON\\n",
-                protocol = "TCP"
+                protocol = "TCP",
+                timeoutMs = 15_000L
             )
+            assertTrue("TCP server did not finish handling payload", tcpHandled.await(15, TimeUnit.SECONDS))
             assertTrue(tcpCmd.errorMessage, tcpCmd.success)
             assertEquals("ACK:RELAY_ON", tcpCmd.responseText)
-            tcpFuture.get(5, TimeUnit.SECONDS)
+            tcpFuture.get(15, TimeUnit.SECONDS)
 
             val udpCmd = engine.sendRawSocketCommand(
                 host = "127.0.0.1",
                 port = udpSocket.localPort,
                 payload = "PING_IOT",
-                protocol = "UDP"
+                protocol = "UDP",
+                timeoutMs = 15_000L
             )
+            assertTrue("UDP server did not finish handling payload", udpHandled.await(15, TimeUnit.SECONDS))
             assertTrue(udpCmd.errorMessage, udpCmd.success)
             assertEquals("UDP_OK:PING_IOT", udpCmd.responseText)
-            udpFuture.get(5, TimeUnit.SECONDS)
+            udpFuture.get(15, TimeUnit.SECONDS)
 
             val closedFail = engine.sendRawSocketCommand(host = "", port = 99999, payload = "X")
             assertFalse(closedFail.success)
@@ -366,8 +389,8 @@ class OmniPenetrationAndEyeTest {
             udpFuture.cancel(true)
             tcpPool.shutdownNow()
             udpPool.shutdownNow()
-            tcpPool.awaitTermination(2, TimeUnit.SECONDS)
-            udpPool.awaitTermination(2, TimeUnit.SECONDS)
+            tcpPool.awaitTermination(5, TimeUnit.SECONDS)
+            udpPool.awaitTermination(5, TimeUnit.SECONDS)
         }
     }
 

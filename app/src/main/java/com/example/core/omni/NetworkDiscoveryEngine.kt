@@ -41,7 +41,7 @@ class NetworkDiscoveryEngine(
         timeoutMs: Long = DEFAULT_SCAN_TIMEOUT_MS
     ): LanScanReport {
         val start = SystemClock.elapsedRealtime()
-        val effectiveTimeout = timeoutMs.coerceIn(250L, 3_000L)
+        val effectiveTimeout = timeoutMs.coerceIn(250L, MAX_SCAN_TIMEOUT_MS)
         val cleanTarget = targetCidrOrHost.trim()
         val cleanPorts = ports.filter { it in 1..65535 }.distinct().ifEmpty { DEFAULT_SCAN_PORTS }.take(12)
 
@@ -57,34 +57,45 @@ class NetworkDiscoveryEngine(
                     }
 
                     val candidates = LinkedHashMap<String, CandidateInfo>()
-                    arpEntries.forEach { (ip, mac) ->
-                        candidates[ip] = CandidateInfo(ip = ip, mac = mac, source = "ARP")
-                    }
-                    mdnsHosts.forEach { (ip, pair) ->
-                        val existing = candidates[ip]
-                        candidates[ip] = CandidateInfo(
-                            ip = ip,
-                            mac = existing?.mac.orEmpty(),
-                            hostName = pair.first,
-                            services = pair.second,
-                            source = if (existing != null) "ARP+mDNS" else "mDNS"
-                        )
-                    }
-
                     val explicitHosts = expandTargetHosts(cleanTarget, localIps)
-                    explicitHosts.forEach { ip ->
-                        if (!candidates.containsKey(ip)) {
-                            candidates[ip] = CandidateInfo(ip = ip, source = "PROBE")
+                    if (cleanTarget.isNotBlank()) {
+                        explicitHosts.forEach { ip ->
+                            val arpMac = arpEntries[ip].orEmpty()
+                            candidates[ip] = CandidateInfo(
+                                ip = ip,
+                                mac = arpMac,
+                                source = if (arpMac.isNotEmpty()) "ARP+PROBE" else "PROBE"
+                            )
+                        }
+                    } else {
+                        arpEntries.forEach { (ip, mac) ->
+                            candidates[ip] = CandidateInfo(ip = ip, mac = mac, source = "ARP")
+                        }
+                        mdnsHosts.forEach { (ip, pair) ->
+                            val existing = candidates[ip]
+                            candidates[ip] = CandidateInfo(
+                                ip = ip,
+                                mac = existing?.mac.orEmpty(),
+                                hostName = pair.first,
+                                services = pair.second,
+                                source = if (existing != null) "ARP+mDNS" else "mDNS"
+                            )
+                        }
+                        explicitHosts.forEach { ip ->
+                            if (!candidates.containsKey(ip)) {
+                                candidates[ip] = CandidateInfo(ip = ip, source = "PROBE")
+                            }
                         }
                     }
 
                     val probeLimit = candidates.values.take(MAX_HOSTS_PER_SCAN)
+                    val connectTimeoutMs = minOf(PORT_CONNECT_TIMEOUT_MS, effectiveTimeout.toInt().coerceAtLeast(250))
                     val semaphore = Semaphore(PROBE_CONCURRENCY)
                     val discovered = coroutineScope {
                         probeLimit.map { candidate ->
                             async {
                                 semaphore.withPermit {
-                                    probeHostPorts(candidate, cleanPorts, PORT_CONNECT_TIMEOUT_MS)
+                                    probeHostPorts(candidate, cleanPorts, connectTimeoutMs)
                                 }
                             }
                         }.awaitAll().filterNotNull()
@@ -153,7 +164,7 @@ class NetworkDiscoveryEngine(
         val start = SystemClock.elapsedRealtime()
         val cleanHost = host.trim()
         val cleanProto = protocol.trim().uppercase().ifBlank { "TCP" }
-        val effectiveTimeout = timeoutMs.coerceIn(250L, 3_000L)
+        val effectiveTimeout = timeoutMs.coerceIn(250L, MAX_SOCKET_TIMEOUT_MS)
 
         if (cleanHost.isBlank() || port !in 1..65535) {
             val dur = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
@@ -407,9 +418,11 @@ class NetworkDiscoveryEngine(
     }
 
     companion object {
-        const val DEFAULT_SCAN_TIMEOUT_MS = 3_000L
-        const val DEFAULT_SOCKET_TIMEOUT_MS = 4_000L
-        private const val PORT_CONNECT_TIMEOUT_MS = 180
+        const val DEFAULT_SCAN_TIMEOUT_MS = 15_000L
+        const val MAX_SCAN_TIMEOUT_MS = 30_000L
+        const val DEFAULT_SOCKET_TIMEOUT_MS = 15_000L
+        const val MAX_SOCKET_TIMEOUT_MS = 30_000L
+        private const val PORT_CONNECT_TIMEOUT_MS = 1_500
         private const val PROBE_CONCURRENCY = 20
         private const val MAX_HOSTS_PER_SCAN = 48
         private const val MAX_SOCKET_READ_BYTES = 4096
