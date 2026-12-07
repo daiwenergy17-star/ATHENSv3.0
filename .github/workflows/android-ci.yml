@@ -17,6 +17,9 @@ concurrency:
   group: android-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   build-debug-apk:
     name: Build Debug APK (Gradle 9.3.1)
@@ -64,8 +67,18 @@ jobs:
       - name: Build Debug APK
         run: gradle :app:assembleDebug --no-configuration-cache --max-workers=1
 
+      - name: Publish Debug APK to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-debug
+          name: ATHENS Latest Debug APK
+          prerelease: true
+          fail_on_unmatched_files: true
+          files: app/build/outputs/apk/debug/*.apk
+
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v7.0.2
+        continue-on-error: true
         with:
           name: athens-debug-apk
           path: app/build/outputs/apk/debug/*.apk
@@ -103,6 +116,7 @@ jobs:
       - name: Upload Unit Test Results
         if: always()
         uses: actions/upload-artifact@v7.0.2
+        continue-on-error: true
         with:
           name: unit-test-reports
           path: app/build/test-results/testDebugUnitTest/
