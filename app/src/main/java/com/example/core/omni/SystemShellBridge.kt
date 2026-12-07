@@ -33,7 +33,7 @@ class SystemShellBridge(
         val start = SystemClock.elapsedRealtime()
         val cleanCmd = command.trim()
         val requestedMode = ShellExecutionMode.fromString(modeRaw)
-        val effectiveTimeout = timeoutMs.coerceIn(250L, ShizukuUid2000Bridge.MAX_OPERATION_TIMEOUT_MS)
+        val effectiveTimeout = timeoutMs.coerceIn(250L, 60_000L)
 
         if (cleanCmd.isBlank()) {
             val dur = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
@@ -317,7 +317,7 @@ class SystemShellBridge(
     }
 
     companion object {
-        const val DEFAULT_TIMEOUT_MS = ShizukuUid2000Bridge.MAX_OPERATION_TIMEOUT_MS
+        const val DEFAULT_TIMEOUT_MS = 15_000L
         const val DEFAULT_ABSTRACT_SOCKET = "athens_termux_bridge"
         private const val MAX_OUTPUT_BYTES = 8192
     }

@@ -12,7 +12,7 @@ import org.robolectric.annotation.Config
 import kotlinx.coroutines.runBlocking
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [36])
 class SovereignSecretCipherTest {
     private val context: Context
         get() = ApplicationProvider.getApplicationContext()
@@ -27,23 +27,30 @@ class SovereignSecretCipherTest {
         assertEquals(raw, cipher.decrypt(encrypted))
 
         val preferences = SovereignPreferences(context)
-        preferences.setCustomGeminiApiKey("gemini-secret")
-        preferences.setGitHubEvolutionConfig("github-secret", "daiwenergy17-star/ATHENSv3.0")
-        preferences.setWebhookBridgeConfig("https://example.test/hook", "webhook-secret")
-        preferences.setSshBridgeConfig(
-            host = "example.test",
-            port = 8022,
-            username = "athens",
-            password = "ssh-password-secret",
-            privateKey = "ssh-private-key-secret"
-        )
+        try {
+            preferences.setCustomGeminiApiKey("gemini-secret")
+            preferences.setGitHubEvolutionConfig("github-secret", "daiwenergy17-star/ATHENSv3.0")
+            preferences.setWebhookBridgeConfig("https://example.test/hook", "webhook-secret")
+            preferences.setSshBridgeConfig(
+                host = "example.test",
+                port = 8022,
+                username = "athens",
+                password = "ssh-password-secret",
+                privateKey = "ssh-private-key-secret"
+            )
 
-        val settings = preferences.currentSettings()
-        assertEquals("gemini-secret", settings.customGeminiApiKey)
-        assertEquals("github-secret", settings.githubPat)
-        assertEquals("webhook-secret", settings.defaultWebhookToken)
-        assertEquals("ssh-password-secret", settings.defaultSshPassword)
-        assertEquals("ssh-private-key-secret", settings.defaultSshPrivateKey)
+            val settings = preferences.currentSettings()
+            assertEquals("gemini-secret", settings.customGeminiApiKey)
+            assertEquals("github-secret", settings.githubPat)
+            assertEquals("webhook-secret", settings.defaultWebhookToken)
+            assertEquals("ssh-password-secret", settings.defaultSshPassword)
+            assertEquals("ssh-private-key-secret", settings.defaultSshPrivateKey)
+        } finally {
+            preferences.setCustomGeminiApiKey("")
+            preferences.setGitHubEvolutionConfig("", "")
+            preferences.setWebhookBridgeConfig("", "")
+            preferences.setSshBridgeConfig("", 8022, "", "", "")
+        }
     }
 
     @Test

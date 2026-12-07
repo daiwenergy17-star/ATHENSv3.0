@@ -10,6 +10,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -45,38 +44,90 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.core.voice.GeminiLiveConnectionStatus
-import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.SpaceGroteskFontFamily
 import kotlin.math.sin
 
 val ObsidianBlack = Color(0xFF000000)
-val ObsidianSurface = Color(0xFF0F0E0D)
-val ObsidianSurfaceElevated = Color(0xFF151311)
+val ObsidianSurface = Color(0xFF0D0C0B)
+val ObsidianSurfaceElevated = Color(0xFF161412)
 val ObsidianToastSurface = Color(0xFF141210)
-val ObsidianPopoverSurface = Color(0xFF11100F)
-val ObsidianDrawerSurface = Color(0xFF0D0C0B)
+val ObsidianPopoverSurface = Color(0xFF0F0E0D)
+val ObsidianDrawerSurface = Color(0xFF0C0B0A)
 val ObsidianGoldPrimary = Color(0xFFD8B992)
-val ObsidianGoldLight = Color(0xFFF2DCB8)
-val ObsidianGoldDeep = Color(0xFFC59B68)
+val ObsidianGoldLight = Color(0xFFECD5B0)
+val ObsidianGoldDeep = Color(0xFFBC9360)
 val ObsidianTextPrimary = Color(0xFFEDE0CE)
 val ObsidianTextSecondary = Color(0xFF8C7E6D)
 val ObsidianReadyGreen = Color(0xFF4ADE80)
 
 /**
- * 3D Faceted Geometric Wireframe "A" drawn cleanly in Compose Canvas with warm Champagne Gold glow.
+ * Full-bleed authentic ATHENS 3D wireframe "A" monogram hero using the exact reference artwork
+ * with subtle breathing glow/scale modulation synchronized to voice/listening state.
+ */
+@Composable
+fun AthensHeroMonogramArtwork(
+    isActive: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "athens_hero_breath")
+    val breath by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = if (isActive) 950 else 3200,
+                easing = FastOutSlowInEasing
+            ),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "hero_breath_val"
+    )
+    val scale = if (isActive) 1.01f + 0.03f * breath else 1.00f + 0.012f * breath
+    val alpha = if (isActive) 0.92f + 0.08f * breath else 0.88f + 0.12f * breath
+
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.bg_athens_monogram),
+            contentDescription = "ATHENS Monogram",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    this.alpha = alpha
+                }
+        )
+    }
+}
+
+/**
+ * Crisp miniature flat-top 3D faceted wireframe "A" drawn in Canvas (matches the hero artwork geometry)
+ * for use in the Drawer header and compact emblem badges.
  */
 @Composable
 fun AthensWireframeMonogramCanvas(
     modifier: Modifier = Modifier,
     isActive: Boolean = false,
-    strokeDp: Dp = 1.25.dp,
-    showRadialGlow: Boolean = true
+    strokeDp: Dp = 0.95.dp,
+    showRadialGlow: Boolean = false
 ) {
     val transition = rememberInfiniteTransition(label = "obsidian_a_breath")
     val breath by transition.animateFloat(
@@ -98,58 +149,47 @@ fun AthensWireframeMonogramCanvas(
         val strokePx = strokeDp.toPx()
 
         if (showRadialGlow) {
-            val glowAlpha = if (isActive) 0.24f + 0.14f * breath else 0.14f + 0.08f * breath
+            val glowAlpha = if (isActive) 0.22f + 0.12f * breath else 0.12f + 0.06f * breath
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         ObsidianGoldPrimary.copy(alpha = glowAlpha),
-                        ObsidianGoldDeep.copy(alpha = glowAlpha * 0.45f),
+                        ObsidianGoldDeep.copy(alpha = glowAlpha * 0.4f),
                         Color.Transparent
                     ),
-                    center = Offset(w * 0.5f, h * 0.54f),
-                    radius = w.coerceAtLeast(h) * 0.58f
+                    center = Offset(w * 0.5f, h * 0.52f),
+                    radius = w.coerceAtLeast(h) * 0.54f
                 ),
-                radius = w.coerceAtLeast(h) * 0.58f,
-                center = Offset(w * 0.5f, h * 0.54f)
+                radius = w.coerceAtLeast(h) * 0.54f,
+                center = Offset(w * 0.5f, h * 0.52f)
             )
         }
 
         fun pt(nx: Float, ny: Float) = Offset(w * nx, h * ny)
 
-        // Outer silhouette vertices
-        val apexTop = pt(0.50f, 0.12f)
-        val apexFront = pt(0.50f, 0.21f)
-        val shoulderL = pt(0.39f, 0.34f)
-        val shoulderR = pt(0.61f, 0.34f)
-        val outerMidL = pt(0.29f, 0.58f)
-        val outerMidR = pt(0.71f, 0.58f)
-        val footOuterL = pt(0.18f, 0.85f)
-        val footSpineL = pt(0.24f, 0.88f)
-        val footInnerL = pt(0.30f, 0.85f)
-        val footOuterR = pt(0.82f, 0.85f)
-        val footSpineR = pt(0.76f, 0.88f)
-        val footInnerR = pt(0.70f, 0.85f)
+        // Flat-top outer silhouette matching bg_athens_monogram.jpg
+        val topL = pt(0.41f, 0.12f)
+        val topR = pt(0.59f, 0.12f)
+        val midOuterL = pt(0.27f, 0.58f)
+        val midOuterR = pt(0.73f, 0.58f)
+        val footOuterL = pt(0.14f, 0.88f)
+        val footInnerL = pt(0.31f, 0.88f)
+        val footOuterR = pt(0.86f, 0.88f)
+        val footInnerR = pt(0.69f, 0.88f)
 
-        // Inner triangular cutout & spine vertices
-        val innerTop = pt(0.50f, 0.35f)
-        val innerL = pt(0.41f, 0.56f)
-        val innerR = pt(0.59f, 0.56f)
+        // Inner triangle & horizontal crossbar
+        val innerApex = pt(0.50f, 0.30f)
+        val innerL = pt(0.39f, 0.58f)
+        val innerR = pt(0.61f, 0.58f)
+        val crossBotL = pt(0.37f, 0.70f)
+        val crossBotR = pt(0.63f, 0.70f)
+        val kneeL = pt(0.32f, 0.63f)
+        val kneeR = pt(0.68f, 0.63f)
 
-        // Crossbar lower bevel vertices
-        val crossBotL = pt(0.37f, 0.67f)
-        val crossCenter = pt(0.50f, 0.615f)
-        val crossBotR = pt(0.63f, 0.67f)
-
-        // 3D leg spine nodes
-        val spineUpperL = pt(0.42f, 0.38f)
-        val spineLowerL = pt(0.33f, 0.60f)
-        val spineUpperR = pt(0.58f, 0.38f)
-        val spineLowerR = pt(0.67f, 0.60f)
-
-        val primaryAlpha = if (isActive) 0.88f + 0.12f * breath else 0.72f + 0.16f * breath
+        val primaryAlpha = if (isActive) 0.90f + 0.10f * breath else 0.82f + 0.12f * breath
         val primaryGold = ObsidianGoldPrimary.copy(alpha = primaryAlpha)
-        val softGold = ObsidianGoldPrimary.copy(alpha = primaryAlpha * 0.52f)
-        val highlightGold = ObsidianGoldLight.copy(alpha = primaryAlpha * 0.92f)
+        val softGold = ObsidianGoldPrimary.copy(alpha = primaryAlpha * 0.58f)
+        val highlightGold = ObsidianGoldLight.copy(alpha = primaryAlpha * 0.96f)
 
         fun edge(a: Offset, b: Offset, color: Color = primaryGold, widthMul: Float = 1f) {
             drawLine(
@@ -161,80 +201,165 @@ fun AthensWireframeMonogramCanvas(
             )
         }
 
-        // Primary outer frame
-        edge(apexTop, shoulderL, highlightGold, 1.15f)
-        edge(shoulderL, outerMidL, highlightGold, 1.1f)
-        edge(outerMidL, footOuterL, highlightGold, 1.1f)
-        edge(apexTop, shoulderR, highlightGold, 1.15f)
-        edge(shoulderR, outerMidR, highlightGold, 1.1f)
-        edge(outerMidR, footOuterR, highlightGold, 1.1f)
+        // Flat top bar & outer legs
+        edge(topL, topR, highlightGold, 1.15f)
+        edge(topL, footOuterL, highlightGold, 1.1f)
+        edge(topR, footOuterR, highlightGold, 1.1f)
 
-        // Feet base facets
-        edge(footOuterL, footSpineL, highlightGold, 1.05f)
-        edge(footSpineL, footInnerL, primaryGold, 1.0f)
-        edge(footOuterL, footInnerL, softGold, 0.85f)
-        edge(footOuterR, footSpineR, highlightGold, 1.05f)
-        edge(footSpineR, footInnerR, primaryGold, 1.0f)
-        edge(footOuterR, footInnerR, softGold, 0.85f)
+        // Flat horizontal feet
+        edge(footOuterL, footInnerL, highlightGold, 1.1f)
+        edge(footOuterR, footInnerR, highlightGold, 1.1f)
 
-        // Inner legs to crossbar
+        // Inner leg edges & lower crossbar
         edge(footInnerL, crossBotL, highlightGold, 1.05f)
-        edge(crossBotL, crossBotR, highlightGold, 1.1f)
+        edge(crossBotL, crossBotR, highlightGold, 1.05f)
         edge(crossBotR, footInnerR, highlightGold, 1.05f)
 
-        // Inner window triangle
-        edge(innerTop, innerL, highlightGold, 1.1f)
-        edge(innerL, innerR, highlightGold, 1.1f)
-        edge(innerR, innerTop, highlightGold, 1.1f)
+        // Inner aperture triangle
+        edge(innerApex, innerL, highlightGold, 1.05f)
+        edge(innerL, innerR, highlightGold, 1.05f)
+        edge(innerR, innerApex, highlightGold, 1.05f)
 
-        // 3D apex & spine ridges
-        edge(apexTop, apexFront, primaryGold, 1.0f)
-        edge(apexFront, innerTop, primaryGold, 0.95f)
-        edge(apexFront, spineUpperL, primaryGold, 0.95f)
-        edge(apexFront, spineUpperR, primaryGold, 0.95f)
-        edge(shoulderL, apexFront, softGold, 0.85f)
-        edge(shoulderR, apexFront, softGold, 0.85f)
-        edge(shoulderL, spineUpperL, softGold, 0.85f)
-        edge(shoulderR, spineUpperR, softGold, 0.85f)
-        edge(spineUpperL, innerTop, softGold, 0.85f)
-        edge(spineUpperR, innerTop, softGold, 0.85f)
-
-        // Left leg 3D faceted triangulation
-        edge(spineUpperL, innerL, softGold, 0.85f)
-        edge(spineUpperL, spineLowerL, primaryGold, 1.0f)
-        edge(shoulderL, spineLowerL, softGold, 0.78f)
-        edge(outerMidL, spineLowerL, softGold, 0.85f)
-        edge(spineLowerL, innerL, softGold, 0.85f)
-        edge(spineLowerL, crossBotL, softGold, 0.85f)
-        edge(outerMidL, footSpineL, softGold, 0.78f)
-        edge(spineLowerL, footSpineL, primaryGold, 0.95f)
-        edge(spineLowerL, footInnerL, softGold, 0.78f)
-        edge(crossBotL, footSpineL, softGold, 0.75f)
-
-        // Right leg 3D faceted triangulation
-        edge(spineUpperR, innerR, softGold, 0.85f)
-        edge(spineUpperR, spineLowerR, primaryGold, 1.0f)
-        edge(shoulderR, spineLowerR, softGold, 0.78f)
-        edge(outerMidR, spineLowerR, softGold, 0.85f)
-        edge(spineLowerR, innerR, softGold, 0.85f)
-        edge(spineLowerR, crossBotR, softGold, 0.85f)
-        edge(outerMidR, footSpineR, softGold, 0.78f)
-        edge(spineLowerR, footSpineR, primaryGold, 0.95f)
-        edge(spineLowerR, footInnerR, softGold, 0.78f)
-        edge(crossBotR, footSpineR, softGold, 0.75f)
-
-        // Crossbar 3D facets
-        edge(innerL, crossBotL, softGold, 0.9f)
-        edge(innerR, crossBotR, softGold, 0.9f)
-        edge(innerL, crossCenter, softGold, 0.85f)
-        edge(innerR, crossCenter, softGold, 0.85f)
-        edge(crossCenter, crossBotL, softGold, 0.85f)
-        edge(crossCenter, crossBotR, softGold, 0.85f)
+        // Faceted 3D diagonal struts matching reference geometry
+        edge(topL, innerApex, softGold, 0.9f)
+        edge(topR, innerApex, softGold, 0.9f)
+        edge(topL, innerL, softGold, 0.85f)
+        edge(topR, innerR, softGold, 0.85f)
+        edge(midOuterL, kneeL, softGold, 0.85f)
+        edge(midOuterR, kneeR, softGold, 0.85f)
+        edge(kneeL, innerL, softGold, 0.85f)
+        edge(kneeR, innerR, softGold, 0.85f)
+        edge(kneeL, crossBotL, softGold, 0.85f)
+        edge(kneeR, crossBotR, softGold, 0.85f)
+        edge(kneeL, kneeR, softGold, 0.85f)
+        edge(kneeL, footOuterL, softGold, 0.8f)
+        edge(kneeR, footOuterR, softGold, 0.8f)
     }
 }
 
 /**
- * Geometric 5-bar waveform icon used in both the metallic gold Live Voice button and the Orb.
+ * Custom symmetric ATHENS Sentinel / Athena Owl Crest emblem used in the top-right circle button
+ * and the Drawer Founder footer (matching the reference video silhouette).
+ */
+@Composable
+fun AthensSentinelEmblemCanvas(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokePx = (size.minDimension * 0.085f).coerceAtLeast(1.3f)
+
+        // Central crest / owl-sentinel mask silhouette
+        val maskPath = Path().apply {
+            moveTo(w * 0.50f, h * 0.14f) // central crown peak
+            lineTo(w * 0.62f, h * 0.28f)
+            lineTo(w * 0.78f, h * 0.24f) // right crest ear
+            lineTo(w * 0.82f, h * 0.44f)
+            lineTo(w * 0.93f, h * 0.52f) // right side wing/ear
+            lineTo(w * 0.84f, h * 0.66f)
+            lineTo(w * 0.72f, h * 0.76f)
+            lineTo(w * 0.50f, h * 0.86f) // chin point
+            lineTo(w * 0.28f, h * 0.76f)
+            lineTo(w * 0.16f, h * 0.66f)
+            lineTo(w * 0.07f, h * 0.52f) // left side wing/ear
+            lineTo(w * 0.18f, h * 0.44f)
+            lineTo(w * 0.22f, h * 0.24f) // left crest ear
+            lineTo(w * 0.38f, h * 0.28f)
+            close()
+        }
+
+        drawPath(
+            path = maskPath,
+            color = tint.copy(alpha = 0.20f)
+        )
+        drawPath(
+            path = maskPath,
+            color = tint,
+            style = Stroke(
+                width = strokePx,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
+
+        // Two crisp symmetric eyes
+        val eyeRadius = size.minDimension * 0.075f
+        drawCircle(
+            color = tint,
+            radius = eyeRadius,
+            center = Offset(w * 0.37f, h * 0.50f)
+        )
+        drawCircle(
+            color = tint,
+            radius = eyeRadius,
+            center = Offset(w * 0.63f, h * 0.50f)
+        )
+
+        // Minimal central beak/node bar
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.50f, h * 0.56f),
+            end = Offset(w * 0.50f, h * 0.69f),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+/**
+ * Clean minimalist vertical Memory Vault icon matching both the Action Popover "Memory" item
+ * and the Drawer "Memory Vault" row.
+ */
+@Composable
+fun MemoryVaultIconCanvas(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokePx = (size.minDimension * 0.08f).coerceAtLeast(1.3f)
+
+        // Outer rounded capsule/book frame
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.18f, h * 0.12f),
+            size = Size(w * 0.64f, h * 0.76f),
+            cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
+            style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // Top header ridge
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.34f, h * 0.34f),
+            end = Offset(w * 0.66f, h * 0.34f),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round
+        )
+        // Middle data line
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.34f, h * 0.52f),
+            end = Offset(w * 0.66f, h * 0.52f),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round
+        )
+        // Lower short line
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.34f, h * 0.69f),
+            end = Offset(w * 0.54f, h * 0.69f),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+/**
+ * Geometric vertical waveform bars used in both the metallic gold Live Voice button (5 bars)
+ * and the Fullscreen Live Voice Orb (7 slender bars).
  */
 @Composable
 fun GoldenWaveformBars(
@@ -242,7 +367,8 @@ fun GoldenWaveformBars(
     barColor: Color,
     modifier: Modifier = Modifier,
     animateIdleWave: Boolean = false,
-    barCount: Int = 5
+    barCount: Int = 5,
+    barWidthDp: Dp? = null
 ) {
     val transition = rememberInfiniteTransition(label = "waveform_idle")
     val phase by transition.animateFloat(
@@ -261,34 +387,47 @@ fun GoldenWaveformBars(
     )
 
     Canvas(modifier = modifier) {
-        val barWidth = size.width / (barCount * 2f - 1f)
-        val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
+        val step = if (barCount > 1) size.width / barCount else size.width
+        val computedBarWidth = barWidthDp?.toPx()?.coerceAtMost(step * 0.68f)
+            ?: (size.width / (barCount * 2.15f - 1.15f))
+        val totalBarsSpan = computedBarWidth * barCount
+        val gap = if (barCount > 1) {
+            ((size.width - totalBarsSpan) / (barCount - 1)).coerceAtLeast(1f)
+        } else 0f
+        val corner = CornerRadius(computedBarWidth / 2f, computedBarWidth / 2f)
         val centerIdx = (barCount - 1) / 2f
 
         for (i in 0 until barCount) {
             val distNorm = kotlin.math.abs(i - centerIdx) / centerIdx.coerceAtLeast(1f)
             val baseRatio = when (barCount) {
-                5 -> when (i) {
-                    0, 4 -> 0.30f
-                    1, 3 -> 0.62f
-                    else -> 0.95f
+                7 -> when (i) {
+                    0, 6 -> 0.14f
+                    1, 5 -> 0.34f
+                    2, 4 -> 0.64f
+                    else -> 0.96f
                 }
-                else -> (1f - distNorm * 0.65f).coerceIn(0.28f, 0.96f)
+                5 -> when (i) {
+                    0, 4 -> 0.28f
+                    1, 3 -> 0.58f
+                    else -> 0.94f
+                }
+                else -> (1f - distNorm * 0.72f).coerceIn(0.18f, 0.96f)
             }
             val waveMod = if (animateIdleWave) {
-                val wave = (sin(phase + i * 0.95f) + 1f) * 0.5f
-                val activeBoost = smoothAmp * 0.42f
-                (baseRatio * (0.55f + 0.35f * wave) + activeBoost * (1f - distNorm * 0.35f)).coerceIn(0.22f, 1f)
+                val wave = (sin(phase + i * 0.85f) + 1f) * 0.5f
+                val activeBoost = smoothAmp * 0.40f
+                (baseRatio * (0.62f + 0.32f * wave) + activeBoost * (1f - distNorm * 0.35f)).coerceIn(0.14f, 1f)
             } else {
                 baseRatio
             }
-            val barH = (size.height * waveMod).coerceAtLeast(barWidth)
-            val x = i * barWidth * 2f
+            val barH = (size.height * waveMod).coerceAtLeast(computedBarWidth)
+            val x = i * (computedBarWidth + gap)
             val y = (size.height - barH) / 2f
+            val barAlpha = if (barCount == 7 && (i == 0 || i == 6)) 0.60f else 1f
             drawRoundRect(
-                color = barColor,
+                color = barColor.copy(alpha = barColor.alpha * barAlpha),
                 topLeft = Offset(x, y),
-                size = Size(barWidth, barH),
+                size = Size(computedBarWidth, barH),
                 cornerRadius = corner
             )
         }
@@ -296,7 +435,8 @@ fun GoldenWaveformBars(
 }
 
 /**
- * State 4: Fullscreen ATHENS LIVE VOICE overlay connected to Gemini Live audio session & amplitude.
+ * State 4: Fullscreen ATHENS LIVE VOICE overlay matching the ultra-clean Obsidian Gold design
+ * (subtle halo orb, 7 slender golden waveform bars, ATHENS LIVE VOICE label, and pill close button).
  */
 @Composable
 fun AthensLiveVoiceOverlay(
@@ -324,7 +464,7 @@ fun AthensLiveVoiceOverlay(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianBlack)
+            .background(ObsidianBlack.copy(alpha = 0.96f))
             .statusBarsPadding()
             .navigationBarsPadding()
             .clickable(
@@ -341,16 +481,16 @@ fun AthensLiveVoiceOverlay(
             modifier = Modifier.padding(horizontal = 24.dp)
         ) {
             Box(
-                modifier = Modifier.size(220.dp),
+                modifier = Modifier.size(188.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val glowAlpha = 0.16f + 0.14f * effectiveAmp
+                    val glowAlpha = 0.12f + 0.11f * effectiveAmp
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
                                 ObsidianGoldPrimary.copy(alpha = glowAlpha),
-                                ObsidianGoldDeep.copy(alpha = glowAlpha * 0.35f),
+                                ObsidianGoldDeep.copy(alpha = glowAlpha * 0.30f),
                                 Color.Transparent
                             ),
                             center = center,
@@ -363,19 +503,19 @@ fun AthensLiveVoiceOverlay(
 
                 Box(
                     modifier = Modifier
-                        .size(138.dp)
+                        .size(126.dp)
                         .clip(CircleShape)
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(
-                                    Color(0xFF1A1611),
-                                    Color(0xFF0C0B09)
+                                    Color(0xFF15120E),
+                                    Color(0xFF0A0908)
                                 )
                             )
                         )
                         .border(
-                            width = 1.dp,
-                            color = ObsidianGoldPrimary.copy(alpha = 0.36f + 0.25f * effectiveAmp),
+                            width = 0.85.dp,
+                            color = ObsidianGoldPrimary.copy(alpha = 0.26f + 0.24f * effectiveAmp),
                             shape = CircleShape
                         ),
                     contentAlignment = Alignment.Center
@@ -384,50 +524,50 @@ fun AthensLiveVoiceOverlay(
                         amplitude = effectiveAmp,
                         barColor = ObsidianGoldPrimary,
                         animateIdleWave = true,
-                        barCount = 5,
+                        barCount = 7,
+                        barWidthDp = 2.2.dp,
                         modifier = Modifier
-                            .width(44.dp)
-                            .height(44.dp)
+                            .width(46.dp)
+                            .height(34.dp)
                             .testTag("live_voice_orb_waveform")
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Text(
                 text = "ATHENS LIVE VOICE",
-                color = ObsidianGoldPrimary.copy(alpha = 0.85f),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 3.2.sp,
-                fontFamily = JetBrainsMonoFontFamily
+                color = Color(0xFFA09484),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Normal,
+                letterSpacing = 2.8.sp,
+                fontFamily = SpaceGroteskFontFamily
             )
 
-            val stateLine = when (liveStatus) {
-                GeminiLiveConnectionStatus.Connecting -> "CONNECTING..."
-                GeminiLiveConnectionStatus.Idle -> "CONNECTED • READY"
-                GeminiLiveConnectionStatus.Listening -> "LISTENING"
-                GeminiLiveConnectionStatus.Speaking -> "SPEAKING"
-                GeminiLiveConnectionStatus.Interrupted -> "BARGE-IN"
-                GeminiLiveConnectionStatus.Error -> statusSubtitle.ifBlank { "RECONNECTING" }
-                GeminiLiveConnectionStatus.Disconnected -> statusSubtitle.ifBlank { "VOICE READY" }
+            // Only show secondary status line during active connection/error/transcription
+            val transientCaption = when {
+                liveStatus == GeminiLiveConnectionStatus.Connecting -> "กำลังเชื่อมต่อเสียงสด..."
+                liveStatus == GeminiLiveConnectionStatus.Error -> statusSubtitle.ifBlank { "กำลังเชื่อมต่อใหม่..." }
+                statusSubtitle.isNotBlank() -> statusSubtitle
+                else -> null
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = stateLine,
-                color = ObsidianTextSecondary,
-                fontSize = 10.sp,
-                letterSpacing = 1.6.sp,
-                fontFamily = JetBrainsMonoFontFamily
-            )
+            if (transientCaption != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = transientCaption,
+                    color = ObsidianTextSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 2
+                )
+            }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
             OutlinedButton(
                 onClick = onClose,
                 shape = RoundedCornerShape(50),
-                border = BorderStroke(1.dp, ObsidianGoldPrimary.copy(alpha = 0.34f)),
+                border = BorderStroke(0.9.dp, ObsidianGoldPrimary.copy(alpha = 0.24f)),
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = ObsidianToastSurface,
                     contentColor = ObsidianTextPrimary
@@ -440,7 +580,7 @@ fun AthensLiveVoiceOverlay(
                 Text(
                     text = "ปิดโหมดเสียง",
                     color = ObsidianTextPrimary,
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Medium
                 )
             }

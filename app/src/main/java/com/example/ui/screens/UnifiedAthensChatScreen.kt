@@ -42,31 +42,30 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.AltRoute
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoCamera
-import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material.icons.outlined.Route
-import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.Button
@@ -84,8 +83,6 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -102,10 +99,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription as semanticsContentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -126,12 +125,15 @@ import com.example.ui.AmmsFeedback
 import com.example.ui.AthensViewModel
 import com.example.ui.AttachedFileContext
 import com.example.ui.ChatStreamUiState
+import com.example.ui.components.AthensHeroMonogramArtwork
 import com.example.ui.components.AthensLiveVoiceOverlay
 import com.example.ui.components.AthensMessageItem
+import com.example.ui.components.AthensSentinelEmblemCanvas
 import com.example.ui.components.AthensWireframeMonogramCanvas
 import com.example.ui.components.BrainDotsThinkingIndicator
 import com.example.ui.components.GoldenWaveformBars
 import com.example.ui.components.MarkdownText
+import com.example.ui.components.MemoryVaultIconCanvas
 import com.example.ui.components.ObsidianBlack
 import com.example.ui.components.ObsidianDrawerSurface
 import com.example.ui.components.ObsidianGoldDeep
@@ -357,55 +359,69 @@ fun UnifiedAthensChatContent(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
+        scrimColor = Color.Black.copy(alpha = 0.72f),
         gesturesEnabled = !showTerminalConsole && !showLiveVoiceOverlay,
         drawerContent = {
             ModalDrawerSheet(
                 modifier = Modifier
-                    .fillMaxWidth(0.82f)
+                    .fillMaxWidth(0.80f)
                     .fillMaxHeight()
-                    .border(
-                        BorderStroke(1.dp, ObsidianGoldPrimary.copy(alpha = 0.25f)),
-                        RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
-                    )
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(start = 10.dp, top = 12.dp, bottom = 12.dp)
                     .testTag("athens_navigation_drawer"),
-                drawerShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
+                drawerShape = RoundedCornerShape(24.dp),
                 drawerContainerColor = ObsidianDrawerSurface,
                 drawerContentColor = ObsidianTextPrimary
             ) {
-                ObsidianGoldDrawerContent(
-                    recentMessages = messages.filter { it.role == "user" }.takeLast(5).asReversed(),
-                    routingPolicy = settings.routingPolicy,
-                    memoryCount = memoryCount,
-                    readinessLabel = readinessLabel,
-                    onCloseDrawer = { drawerScope.launch { drawerState.close() } },
-                    onNewChat = {
-                        drawerScope.launch { drawerState.close() }
-                        onClearHistory()
-                    },
-                    onSelectRecent = { selected ->
-                        drawerScope.launch {
-                            drawerState.close()
-                            val index = messages.indexOfFirst { it.id == selected.id }
-                            if (index >= 0) listState.animateScrollToItem(index)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(24.dp))
+                        .border(
+                            BorderStroke(0.9.dp, ObsidianGoldPrimary.copy(alpha = 0.24f)),
+                            RoundedCornerShape(24.dp)
+                        )
+                ) {
+                    ObsidianGoldDrawerContent(
+                        recentMessages = messages.filter { it.role == "user" }.takeLast(5).asReversed(),
+                        routingPolicy = settings.routingPolicy,
+                        memoryCount = memoryCount,
+                        readinessLabel = readinessLabel,
+                        onCloseDrawer = { drawerScope.launch { drawerState.close() } },
+                        onNewChat = {
+                            drawerScope.launch { drawerState.close() }
+                            onClearHistory()
+                        },
+                        onSelectRecent = { selected ->
+                            drawerScope.launch {
+                                drawerState.close()
+                                val index = messages.indexOfFirst { it.id == selected.id }
+                                if (index >= 0) listState.animateScrollToItem(index)
+                            }
+                        },
+                        onOpenSettings = {
+                            drawerScope.launch { drawerState.close() }
+                            onOpenSettings()
+                        },
+                        onOpenAgents = {
+                            drawerScope.launch { drawerState.close() }
+                            onOpenAgents()
+                        },
+                        onOpenModels = {
+                            drawerScope.launch { drawerState.close() }
+                            onOpenModels()
+                        },
+                        onOpenMemory = {
+                            drawerScope.launch { drawerState.close() }
+                            onOpenMemoryVault()
+                        },
+                        onOpenVoiceAudio = {
+                            drawerScope.launch { drawerState.close() }
+                            onOpenVoiceSettings()
                         }
-                    },
-                    onOpenSettings = {
-                        drawerScope.launch { drawerState.close() }
-                        onOpenSettings()
-                    },
-                    onOpenModels = {
-                        drawerScope.launch { drawerState.close() }
-                        onOpenModels()
-                    },
-                    onOpenMemory = {
-                        drawerScope.launch { drawerState.close() }
-                        onOpenMemoryVault()
-                    },
-                    onOpenVoiceAudio = {
-                        drawerScope.launch { drawerState.close() }
-                        onOpenVoiceSettings()
-                    }
-                )
+                    )
+                }
             }
         }
     ) {
@@ -429,19 +445,25 @@ fun UnifiedAthensChatContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ObsidianCircleActionButton(
-                        icon = Icons.Outlined.Menu,
                         contentDescription = stringResource(R.string.cd_tactical_deck),
                         testTag = "top_menu_button",
                         onClick = {
                             showActionPopover = false
                             drawerScope.launch { drawerState.open() }
                         }
-                    )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Menu,
+                            contentDescription = stringResource(R.string.cd_tactical_deck),
+                            tint = ObsidianTextPrimary.copy(alpha = 0.88f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
 
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -465,7 +487,6 @@ fun UnifiedAthensChatContent(
 
                         Box(contentAlignment = Alignment.TopEnd) {
                             ObsidianCircleActionButton(
-                                icon = Icons.Outlined.SmartToy,
                                 contentDescription = stringResource(R.string.cd_hud_orb),
                                 isHighlighted = isHudActive,
                                 testTag = "top_sentinel_button",
@@ -473,7 +494,12 @@ fun UnifiedAthensChatContent(
                                     showActionPopover = false
                                     onToggleFloatingHud()
                                 }
-                            )
+                            ) {
+                                AthensSentinelEmblemCanvas(
+                                    tint = if (isHudActive) ObsidianGoldLight else ObsidianGoldPrimary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                             if (isHudActive) {
                                 Box(
                                     modifier = Modifier
@@ -500,17 +526,15 @@ fun UnifiedAthensChatContent(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(bottom = 24.dp),
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            AthensWireframeMonogramCanvas(
+                            AthensHeroMonogramArtwork(
                                 isActive = isSpeaking || isDictating,
-                                strokeDp = 1.2.dp,
-                                showRadialGlow = true,
                                 modifier = Modifier
-                                    .fillMaxWidth(0.68f)
-                                    .widthIn(max = 280.dp)
-                                    .aspectRatio(1f)
+                                    .fillMaxWidth(0.92f)
+                                    .widthIn(max = 360.dp)
+                                    .aspectRatio(0.72f)
                                     .testTag("athens_monogram_background")
                             )
                         }
@@ -593,20 +617,6 @@ fun UnifiedAthensChatContent(
                         }
                     }
 
-                    // Dismiss scrim when Action Popover is visible
-                    if (showActionPopover) {
-                        val scrimInteraction = remember { MutableInteractionSource() }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clickable(
-                                    interactionSource = scrimInteraction,
-                                    indication = null,
-                                    onClick = { showActionPopover = false }
-                                )
-                        )
-                    }
-
                     // State 2: Floating Top Pill Status Toast (Mode switch / Dictation)
                     androidx.compose.animation.AnimatedVisibility(
                         visible = activeToastText != null,
@@ -614,68 +624,25 @@ fun UnifiedAthensChatContent(
                         exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { -it / 2 },
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = 6.dp)
+                            .padding(top = 2.dp)
                     ) {
                         activeToastText?.let { toastLabel ->
                             Surface(
                                 shape = RoundedCornerShape(50),
                                 color = ObsidianToastSurface,
-                                border = BorderStroke(1.dp, ObsidianGoldPrimary.copy(alpha = 0.28f)),
+                                border = BorderStroke(0.9.dp, ObsidianGoldPrimary.copy(alpha = 0.24f)),
                                 shadowElevation = 10.dp,
                                 modifier = Modifier.testTag("top_pill_toast")
                             ) {
                                 Text(
                                     text = toastLabel,
                                     color = ObsidianTextPrimary,
-                                    fontSize = 12.5.sp,
+                                    fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
                                 )
                             }
                         }
-                    }
-
-                    // State 3: Anchored Action Popover floating above left corner of Composer Card
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = showActionPopover,
-                        enter = fadeIn(tween(150)) + scaleIn(
-                            animationSpec = tween(150),
-                            initialScale = 0.92f
-                        ),
-                        exit = fadeOut(tween(120)) + scaleOut(
-                            animationSpec = tween(120),
-                            targetScale = 0.94f
-                        ),
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(start = 16.dp, bottom = 8.dp)
-                    ) {
-                        ObsidianActionPopoverMenu(
-                            onCamera = {
-                                showActionPopover = false
-                                onTriggerCameraCapture()
-                            },
-                            onGallery = {
-                                showActionPopover = false
-                                onPickGalleryImage()
-                            },
-                            onFiles = {
-                                showActionPopover = false
-                                onPickDocumentFile()
-                            },
-                            onAgents = {
-                                showActionPopover = false
-                                onOpenAgents()
-                            },
-                            onMemory = {
-                                showActionPopover = false
-                                onOpenMemoryVault()
-                            },
-                            onModels = {
-                                showActionPopover = false
-                                onOpenModels()
-                            }
-                        )
                     }
                 }
 
@@ -799,67 +766,74 @@ fun UnifiedAthensChatContent(
                     }
                 }
 
-                // State 1 Unified Composer Card
+                // State 1 Unified Composer Card (sleek compact proportions matching reference video)
+                val composerBorderBrush = remember {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            ObsidianGoldPrimary.copy(alpha = 0.36f),
+                            ObsidianGoldPrimary.copy(alpha = 0.20f),
+                            ObsidianGoldPrimary.copy(alpha = 0.32f)
+                        )
+                    )
+                }
                 Surface(
                     color = ObsidianSurface,
-                    shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.dp, ObsidianGoldPrimary.copy(alpha = 0.30f)),
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(0.9.dp, composerBorderBrush),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                         .testTag("unified_composer_card")
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        TextField(
-                            value = inputText,
-                            onValueChange = { inputText = it },
-                            placeholder = {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 14.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (inputText.isEmpty()) {
                                 Text(
                                     text = "Ask ATHENS...",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
-                                    color = ObsidianTextSecondary,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp),
+                                    color = ObsidianTextSecondary.copy(alpha = 0.9f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                            },
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 15.sp,
-                                color = ObsidianTextPrimary
-                            ),
-                            maxLines = 4,
-                            keyboardOptions = KeyboardOptions(
-                                imeAction = if (inputText.isNotBlank() && !isThinking) {
-                                    ImeAction.Send
-                                } else ImeAction.Default
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onSend = {
-                                    if (inputText.isNotBlank() && !isThinking) {
-                                        val prompt = inputText.trim()
-                                        inputText = ""
-                                        onSendPrompt(prompt)
+                            }
+                            BasicTextField(
+                                value = inputText,
+                                onValueChange = { inputText = it },
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 16.sp,
+                                    color = ObsidianTextPrimary
+                                ),
+                                maxLines = 4,
+                                cursorBrush = SolidColor(ObsidianGoldPrimary),
+                                keyboardOptions = KeyboardOptions(
+                                    imeAction = if (inputText.isNotBlank() && !isThinking) {
+                                        ImeAction.Send
+                                    } else ImeAction.Default
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onSend = {
+                                        if (inputText.isNotBlank() && !isThinking) {
+                                            val prompt = inputText.trim()
+                                            inputText = ""
+                                            onSendPrompt(prompt)
+                                        }
                                     }
-                                }
-                            ),
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                disabledContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                                disabledIndicatorColor = Color.Transparent,
-                                cursorColor = ObsidianGoldPrimary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp)
-                                .testTag("chat_prompt_input")
-                        )
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("chat_prompt_input")
+                            )
+                        }
 
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -870,8 +844,8 @@ fun UnifiedAthensChatContent(
                                     .clip(CircleShape)
                                     .background(ObsidianSurfaceElevated)
                                     .border(
-                                        1.dp,
-                                        ObsidianGoldPrimary.copy(alpha = if (showActionPopover) 0.55f else 0.25f),
+                                        0.85.dp,
+                                        ObsidianGoldPrimary.copy(alpha = if (showActionPopover) 0.50f else 0.22f),
                                         CircleShape
                                     )
                                     .clickable { showActionPopover = !showActionPopover }
@@ -881,8 +855,8 @@ fun UnifiedAthensChatContent(
                                 Icon(
                                     imageVector = if (showActionPopover) Icons.Outlined.Close else Icons.Outlined.Add,
                                     contentDescription = if (showActionPopover) "Close quick actions" else "Open quick actions",
-                                    tint = ObsidianGoldPrimary,
-                                    modifier = Modifier.size(19.dp)
+                                    tint = ObsidianTextPrimary,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
 
@@ -893,7 +867,7 @@ fun UnifiedAthensChatContent(
                                     .height(38.dp)
                                     .clip(RoundedCornerShape(50))
                                     .background(ObsidianSurfaceElevated)
-                                    .border(1.dp, ObsidianGoldPrimary.copy(alpha = 0.28f), RoundedCornerShape(50))
+                                    .border(0.85.dp, ObsidianGoldPrimary.copy(alpha = 0.22f), RoundedCornerShape(50))
                                     .clickable {
                                         showActionPopover = false
                                         val nextPolicy = onToggleRoutingMode()
@@ -904,21 +878,21 @@ fun UnifiedAthensChatContent(
                                         }
                                         modeToastVersion++
                                     }
-                                    .padding(horizontal = 12.dp)
+                                    .padding(horizontal = 13.dp)
                                     .testTag("mode_switch_chip"),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (isLocalMode) Icons.Outlined.Bolt else Icons.Outlined.Cloud,
+                                    imageVector = if (isLocalMode) Icons.Filled.Bolt else Icons.Filled.Cloud,
                                     contentDescription = null,
-                                    tint = if (isLocalMode) Color(0xFFF5C451) else Color(0xFF9EC5FF),
+                                    tint = if (isLocalMode) Color(0xFFF5C451) else ObsidianTextPrimary,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
                                     text = if (isLocalMode) "Local" else "Cloud",
                                     color = ObsidianTextPrimary,
-                                    fontSize = 13.sp,
+                                    fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Medium
                                 )
                                 Icon(
@@ -931,19 +905,19 @@ fun UnifiedAthensChatContent(
 
                             Spacer(modifier = Modifier.weight(1f))
 
-                            // Dictation Mic button
+                            // Dictation Mic button inside sleek dark circular container (glows gold when active)
                             Box(
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(CircleShape)
-                                    .then(
-                                        if (isDictating) {
-                                            Modifier
-                                                .background(ObsidianGoldPrimary.copy(alpha = 0.16f))
-                                                .border(1.dp, ObsidianGoldPrimary.copy(alpha = 0.65f), CircleShape)
-                                        } else {
-                                            Modifier
-                                        }
+                                    .background(
+                                        if (isDictating) ObsidianGoldPrimary.copy(alpha = 0.16f)
+                                        else ObsidianSurfaceElevated
+                                    )
+                                    .border(
+                                        0.85.dp,
+                                        ObsidianGoldPrimary.copy(alpha = if (isDictating) 0.72f else 0.16f),
+                                        CircleShape
                                     )
                                     .clickable {
                                         showActionPopover = false
@@ -956,7 +930,7 @@ fun UnifiedAthensChatContent(
                                     imageVector = Icons.Outlined.Mic,
                                     contentDescription = stringResource(R.string.cd_voice_mic),
                                     tint = if (isDictating) ObsidianGoldLight else ObsidianTextSecondary,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
 
@@ -967,7 +941,7 @@ fun UnifiedAthensChatContent(
                             if (inputText.isBlank()) {
                                 Box(
                                     modifier = Modifier
-                                        .size(44.dp)
+                                        .size(40.dp)
                                         .clip(CircleShape)
                                         .background(goldGradient)
                                         .clickable {
@@ -980,16 +954,17 @@ fun UnifiedAthensChatContent(
                                 ) {
                                     GoldenWaveformBars(
                                         amplitude = 0.4f,
-                                        barColor = Color(0xFF12100E),
+                                        barColor = Color(0xFF181410),
                                         animateIdleWave = false,
                                         barCount = 5,
-                                        modifier = Modifier.size(20.dp)
+                                        barWidthDp = 2.0.dp,
+                                        modifier = Modifier.size(17.dp)
                                     )
                                 }
                             } else {
                                 Box(
                                     modifier = Modifier
-                                        .size(44.dp)
+                                        .size(40.dp)
                                         .clip(CircleShape)
                                         .background(goldGradient)
                                         .clickable(enabled = !isThinking) {
@@ -1005,14 +980,73 @@ fun UnifiedAthensChatContent(
                                     Icon(
                                         imageVector = Icons.Outlined.ArrowUpward,
                                         contentDescription = stringResource(R.string.cd_send_command),
-                                        tint = Color(0xFF12100E),
-                                        modifier = Modifier.size(21.dp)
+                                        tint = Color(0xFF181410),
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
                         }
                     }
                 }
+            }
+
+            // Dismiss scrim for State 3 Action Popover (covers viewport cleanly while keeping [x] clickable)
+            if (showActionPopover) {
+                val scrimInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = scrimInteraction,
+                            indication = null,
+                            onClick = { showActionPopover = false }
+                        )
+                )
+            }
+
+            // State 3: Anchored Action Popover floating right above the [x] toggle (overlapping Composer input area)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showActionPopover,
+                enter = fadeIn(tween(150)) + scaleIn(
+                    animationSpec = tween(150),
+                    initialScale = 0.92f
+                ),
+                exit = fadeOut(tween(120)) + scaleOut(
+                    animationSpec = tween(120),
+                    targetScale = 0.94f
+                ),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(start = 18.dp, bottom = 70.dp)
+            ) {
+                ObsidianActionPopoverMenu(
+                    onCamera = {
+                        showActionPopover = false
+                        onTriggerCameraCapture()
+                    },
+                    onGallery = {
+                        showActionPopover = false
+                        onPickGalleryImage()
+                    },
+                    onFiles = {
+                        showActionPopover = false
+                        onPickDocumentFile()
+                    },
+                    onAgents = {
+                        showActionPopover = false
+                        onOpenAgents()
+                    },
+                    onMemory = {
+                        showActionPopover = false
+                        onOpenMemoryVault()
+                    },
+                    onModels = {
+                        showActionPopover = false
+                        onOpenModels()
+                    }
+                )
             }
 
             // State 4: Fullscreen ATHENS LIVE VOICE Overlay
@@ -1060,33 +1094,29 @@ fun UnifiedAthensChatContent(
 
 @Composable
 private fun ObsidianCircleActionButton(
-    icon: ImageVector,
     contentDescription: String,
     testTag: String,
     isHighlighted: Boolean = false,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    iconContent: @Composable () -> Unit
 ) {
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(44.dp)
+            .size(42.dp)
             .clip(CircleShape)
             .background(ObsidianSurface)
             .border(
-                1.dp,
-                ObsidianGoldPrimary.copy(alpha = if (isHighlighted) 0.65f else 0.28f),
+                0.85.dp,
+                ObsidianGoldPrimary.copy(alpha = if (isHighlighted) 0.65f else 0.22f),
                 CircleShape
             )
+            .semantics { semanticsContentDescription = contentDescription }
             .clickable(onClick = onClick)
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = if (isHighlighted) ObsidianGoldLight else ObsidianGoldPrimary,
-            modifier = Modifier.size(20.dp)
-        )
+        iconContent()
     }
 }
 
@@ -1102,60 +1132,94 @@ private fun ObsidianActionPopoverMenu(
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = ObsidianPopoverSurface,
-        border = BorderStroke(1.dp, ObsidianGoldPrimary.copy(alpha = 0.28f)),
-        shadowElevation = 14.dp,
+        border = BorderStroke(0.9.dp, ObsidianGoldPrimary.copy(alpha = 0.25f)),
+        shadowElevation = 16.dp,
         modifier = Modifier
-            .width(192.dp)
+            .width(204.dp)
             .testTag("action_popover_menu")
     ) {
         Column(
             modifier = Modifier
-                .padding(vertical = 6.dp)
+                .padding(vertical = 8.dp)
                 .verticalScroll(rememberScrollState())
         ) {
             PopoverMenuItem(
                 label = "Camera",
-                icon = Icons.Outlined.PhotoCamera,
                 testTag = "popover_action_camera",
                 onClick = onCamera
-            )
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.PhotoCamera,
+                    contentDescription = "Camera",
+                    tint = ObsidianGoldPrimary.copy(alpha = 0.78f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             PopoverMenuItem(
                 label = "Gallery",
-                icon = Icons.Outlined.PhotoLibrary,
                 testTag = "popover_action_gallery",
                 onClick = onGallery
-            )
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Image,
+                    contentDescription = "Gallery",
+                    tint = ObsidianGoldPrimary.copy(alpha = 0.78f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             PopoverMenuItem(
                 label = "Files",
-                icon = Icons.Outlined.AttachFile,
                 testTag = "popover_action_files",
                 onClick = onFiles
-            )
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AttachFile,
+                    contentDescription = "Files",
+                    tint = ObsidianGoldPrimary.copy(alpha = 0.78f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
 
             HorizontalDivider(
-                color = ObsidianGoldPrimary.copy(alpha = 0.16f),
+                color = ObsidianGoldPrimary.copy(alpha = 0.14f),
                 thickness = 0.8.dp,
-                modifier = Modifier.padding(vertical = 4.dp, horizontal = 14.dp)
+                modifier = Modifier.padding(vertical = 6.dp, horizontal = 16.dp)
             )
 
             PopoverMenuItem(
                 label = "Agents",
-                icon = Icons.Outlined.SmartToy,
                 testTag = "popover_action_agents",
                 onClick = onAgents
-            )
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.SmartToy,
+                    contentDescription = "Agents",
+                    tint = ObsidianGoldPrimary.copy(alpha = 0.78f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             PopoverMenuItem(
                 label = "Memory",
-                icon = Icons.Outlined.Bookmarks,
                 testTag = "popover_action_memory",
                 onClick = onMemory
-            )
+            ) {
+                MemoryVaultIconCanvas(
+                    tint = ObsidianGoldPrimary.copy(alpha = 0.78f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             PopoverMenuItem(
                 label = "Models",
-                icon = Icons.Outlined.ViewInAr,
                 testTag = "popover_action_models",
                 onClick = onModels
-            )
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ViewInAr,
+                    contentDescription = "Models",
+                    tint = ObsidianGoldPrimary.copy(alpha = 0.78f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }
@@ -1163,30 +1227,25 @@ private fun ObsidianActionPopoverMenu(
 @Composable
 private fun PopoverMenuItem(
     label: String,
-    icon: ImageVector,
     testTag: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    iconContent: @Composable () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 38.dp)
+            .heightIn(min = 42.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 18.dp, vertical = 10.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = ObsidianTextPrimary,
-            modifier = Modifier.size(18.dp)
-        )
+        iconContent()
         Text(
             text = label,
             color = ObsidianTextPrimary,
-            fontSize = 13.5.sp,
+            fontSize = 14.5.sp,
             fontWeight = FontWeight.Normal
         )
     }
@@ -1202,6 +1261,7 @@ private fun ObsidianGoldDrawerContent(
     onNewChat: () -> Unit,
     onSelectRecent: (ChatMessageEntity) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenAgents: () -> Unit,
     onOpenModels: () -> Unit,
     onOpenMemory: () -> Unit,
     onOpenVoiceAudio: () -> Unit
@@ -1216,11 +1276,9 @@ private fun ObsidianGoldDrawerContent(
         modifier = Modifier
             .fillMaxHeight()
             .background(ObsidianDrawerSurface)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 18.dp, vertical = 14.dp)
+            .padding(horizontal = 18.dp, vertical = 16.dp)
     ) {
-        // Header: small wireframe A + ATHENS (left), Close X (right)
+        // Header: miniature flat-top wireframe A + ATHENS (left), Close X (right)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1234,56 +1292,55 @@ private fun ObsidianGoldDrawerContent(
             ) {
                 AthensWireframeMonogramCanvas(
                     isActive = false,
-                    strokeDp = 0.85.dp,
+                    strokeDp = 0.9.dp,
                     showRadialGlow = false,
-                    modifier = Modifier.size(26.dp)
+                    modifier = Modifier.size(24.dp)
                 )
                 Text(
                     text = "ATHENS",
                     color = ObsidianGoldPrimary,
-                    fontSize = 15.sp,
-                    letterSpacing = 3.2.sp,
+                    fontSize = 15.5.sp,
+                    letterSpacing = 2.6.sp,
                     fontWeight = FontWeight.Medium
                 )
             }
             IconButton(
                 onClick = onCloseDrawer,
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(36.dp)
                     .testTag("drawer_close_button")
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Close,
                     contentDescription = "Close drawer",
                     tint = ObsidianTextSecondary,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }
 
-        // "+ New Chat" card
+        // Centered "+ New Chat" card matching reference video
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = ObsidianSurfaceElevated,
-            border = BorderStroke(1.dp, ObsidianGoldPrimary.copy(alpha = 0.24f)),
+            border = BorderStroke(0.9.dp, ObsidianGoldPrimary.copy(alpha = 0.24f)),
             modifier = Modifier
                 .fillMaxWidth()
+                .height(44.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .clickable(onClick = onNewChat)
                 .testTag("drawer_action_new_chat")
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                modifier = Modifier.fillMaxSize(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Add,
                     contentDescription = "New Chat",
-                    tint = ObsidianGoldPrimary,
-                    modifier = Modifier.size(18.dp)
+                    tint = ObsidianTextPrimary,
+                    modifier = Modifier.size(17.dp)
                 )
                 Text(
                     text = "New Chat",
@@ -1294,7 +1351,7 @@ private fun ObsidianGoldDrawerContent(
             }
         }
 
-        // Scrollable RECENT + SETTINGS
+        // Scrollable RECENT + SETTINGS (no divider between them, matching reference video)
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -1307,7 +1364,7 @@ private fun ObsidianGoldDrawerContent(
                     text = "No recent chats",
                     color = ObsidianTextSecondary,
                     fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
                 )
             } else {
                 recentMessages.forEach { message ->
@@ -1316,7 +1373,7 @@ private fun ObsidianGoldDrawerContent(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { onSelectRecent(message) }
-                            .padding(horizontal = 8.dp, vertical = 11.dp)
+                            .padding(horizontal = 6.dp, vertical = 9.dp)
                             .testTag("drawer_recent_item_${message.id}"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1325,7 +1382,7 @@ private fun ObsidianGoldDrawerContent(
                             imageVector = Icons.Outlined.ChatBubbleOutline,
                             contentDescription = null,
                             tint = ObsidianTextSecondary,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = message.content.replace('\n', ' ').trim().take(36),
@@ -1339,75 +1396,111 @@ private fun ObsidianGoldDrawerContent(
                 }
             }
 
-            HorizontalDivider(
-                color = ObsidianGoldPrimary.copy(alpha = 0.14f),
-                thickness = 0.8.dp,
-                modifier = Modifier.padding(vertical = 10.dp)
-            )
+            Spacer(modifier = Modifier.height(6.dp))
 
             DrawerSectionHeader("SETTINGS")
             DrawerSettingRow(
                 title = "AI Engine",
                 subtitle = "Local · Cloud",
-                icon = Icons.Outlined.Settings,
                 testTag = "drawer_setting_ai_engine",
                 onClick = onOpenSettings
-            )
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Settings,
+                    contentDescription = null,
+                    tint = ObsidianGoldPrimary.copy(alpha = 0.68f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             DrawerSettingRow(
                 title = "Local Models",
                 subtitle = "LiteRT · Catalog",
-                icon = Icons.Outlined.Memory,
                 testTag = "drawer_setting_local_models",
                 onClick = onOpenModels
-            )
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ViewInAr,
+                    contentDescription = null,
+                    tint = ObsidianGoldPrimary.copy(alpha = 0.68f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             DrawerSettingRow(
                 title = "Agent Routing",
                 subtitle = routingSubtitle,
-                icon = Icons.Outlined.Route,
                 testTag = "drawer_setting_agent_routing",
-                onClick = onOpenSettings
-            )
+                onClick = onOpenAgents
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.AltRoute,
+                    contentDescription = null,
+                    tint = ObsidianGoldPrimary.copy(alpha = 0.68f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             DrawerSettingRow(
                 title = "Memory Vault",
                 subtitle = if (memoryCount > 0) "Context ($memoryCount)" else "Context",
-                icon = Icons.Outlined.Bookmarks,
                 testTag = "drawer_setting_memory_vault",
                 onClick = onOpenMemory
-            )
+            ) {
+                MemoryVaultIconCanvas(
+                    tint = ObsidianGoldPrimary.copy(alpha = 0.68f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             DrawerSettingRow(
                 title = "Voice & Audio",
                 subtitle = "Live Talk",
-                icon = Icons.Outlined.GraphicEq,
                 testTag = "drawer_setting_voice_audio",
                 onClick = onOpenVoiceAudio
-            )
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.GraphicEq,
+                    contentDescription = null,
+                    tint = ObsidianGoldPrimary.copy(alpha = 0.68f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             DrawerSettingRow(
                 title = "Appearance",
                 subtitle = "Obsidian Gold",
-                icon = Icons.Outlined.Palette,
                 testTag = "drawer_setting_appearance",
                 onClick = onOpenSettings
-            )
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Brush,
+                    contentDescription = null,
+                    tint = ObsidianGoldPrimary.copy(alpha = 0.68f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             DrawerSettingRow(
                 title = "Privacy & Security",
                 subtitle = "Local-First",
-                icon = Icons.Outlined.Security,
                 testTag = "drawer_setting_privacy_security",
                 onClick = onOpenSettings
-            )
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Shield,
+                    contentDescription = null,
+                    tint = ObsidianGoldPrimary.copy(alpha = 0.68f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
 
         HorizontalDivider(
             color = ObsidianGoldPrimary.copy(alpha = 0.14f),
             thickness = 0.8.dp,
-            modifier = Modifier.padding(bottom = 12.dp)
+            modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)
         )
 
-        // Footer: Founder (left), Green dot + Real readiness status (right)
+        // Footer: Founder with Sentinel Emblem (left), Emerald dot + Real readiness status (right)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .padding(horizontal = 4.dp, vertical = 2.dp)
                 .testTag("drawer_footer_status"),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -1416,9 +1509,7 @@ private fun ObsidianGoldDrawerContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.SmartToy,
-                    contentDescription = "Founder",
+                AthensSentinelEmblemCanvas(
                     tint = ObsidianGoldPrimary,
                     modifier = Modifier.size(18.dp)
                 )
@@ -1436,7 +1527,7 @@ private fun ObsidianGoldDrawerContent(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(7.dp)
+                        .size(6.dp)
                         .background(
                             color = if (readinessLabel == "Standby") ObsidianGoldPrimary else ObsidianReadyGreen,
                             shape = CircleShape
@@ -1456,12 +1547,11 @@ private fun ObsidianGoldDrawerContent(
 private fun DrawerSectionHeader(title: String) {
     Text(
         text = title,
-        modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 6.dp),
+        modifier = Modifier.padding(start = 6.dp, top = 16.dp, bottom = 6.dp),
         color = ObsidianTextSecondary,
-        fontSize = 10.sp,
-        letterSpacing = 1.8.sp,
-        fontFamily = JetBrainsMonoFontFamily,
-        fontWeight = FontWeight.Medium
+        fontSize = 10.5.sp,
+        letterSpacing = 1.6.sp,
+        fontWeight = FontWeight.SemiBold
     )
 }
 
@@ -1469,26 +1559,21 @@ private fun DrawerSectionHeader(title: String) {
 private fun DrawerSettingRow(
     title: String,
     subtitle: String,
-    icon: ImageVector,
     testTag: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    iconContent: @Composable () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 11.dp)
+            .padding(horizontal = 6.dp, vertical = 8.5.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = ObsidianGoldPrimary.copy(alpha = 0.82f),
-            modifier = Modifier.size(19.dp)
-        )
+        iconContent()
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -1502,6 +1587,7 @@ private fun DrawerSettingRow(
                 text = subtitle,
                 color = ObsidianTextSecondary,
                 fontSize = 11.sp,
+                lineHeight = 14.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1509,8 +1595,8 @@ private fun DrawerSettingRow(
         Icon(
             imageVector = Icons.Outlined.ChevronRight,
             contentDescription = "Open $title",
-            tint = ObsidianTextSecondary,
-            modifier = Modifier.size(17.dp)
+            tint = ObsidianTextSecondary.copy(alpha = 0.7f),
+            modifier = Modifier.size(16.dp)
         )
     }
 }

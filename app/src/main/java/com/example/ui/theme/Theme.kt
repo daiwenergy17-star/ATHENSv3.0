@@ -41,10 +41,10 @@ private val AthensDarkColorScheme = darkColorScheme(
 private object ColorTokens {
     val CyanContainer = androidx.compose.ui.graphics.Color(0xFF18343A)
     val AzureContainer = androidx.compose.ui.graphics.Color(0xFF22252B)
-    val AmberContainer = androidx.compose.ui.graphics.Color(0xFF3A3124)
-    val EmeraldContainer = androidx.compose.ui.graphics.Color(0xFF17362B)
+    val AmberContainer = androidx.compose.ui.graphics.Color(0xFF2B2217)
+    val EmeraldContainer = androidx.compose.ui.graphics.Color(0xFF142E22)
     val CrimsonContainer = androidx.compose.ui.graphics.Color(0xFF3A2028)
-    val SubtleDivider = androidx.compose.ui.graphics.Color(0xFF29292F)
+    val SubtleDivider = androidx.compose.ui.graphics.Color(0xFF26211B)
 }
 
 val AthensShapes = Shapes(
