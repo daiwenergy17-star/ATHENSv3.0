@@ -313,6 +313,7 @@ class SelfEvolutionEngineTest {
             val rootReport = rootOta.installExtractedApk(apkRes.getOrThrow(), fakeInnerApkBytes.size.toLong())
             assertTrue(rootReport.success)
             assertEquals(OtaInstallMethod.SILENT_ROOT_PM, rootReport.methodUsed)
+            assertEquals(OtaInstallStatus.INSTALLED, rootReport.status)
             assertTrue(executedCommands.any { it.joinToString(" ").contains("pm install -r") })
 
             // 2) Tier 1B: Unrooted + Shizuku silent pm install -r
@@ -339,6 +340,7 @@ class SelfEvolutionEngineTest {
             val shizukuReport = shizukuOta.installExtractedApk(apkRes.getOrThrow(), fakeInnerApkBytes.size.toLong())
             assertTrue(shizukuReport.success)
             assertEquals(OtaInstallMethod.SILENT_SHIZUKU_PM, shizukuReport.methodUsed)
+            assertEquals(OtaInstallStatus.INSTALLED, shizukuReport.status)
 
             // 3) Tier 2A: Unrooted + no Shizuku + permission denied -> PERMISSION_REQUIRED
             val unrootedEngine = RootEscalationEngine(
@@ -397,11 +399,12 @@ class SelfEvolutionEngineTest {
                 )
                 assertTrue(fullReport.errorMessage, fullReport.success)
                 assertEquals(OtaInstallMethod.STANDARD_FILEPROVIDER, fullReport.methodUsed)
+                assertEquals(OtaInstallStatus.INSTALLER_LAUNCHED, fullReport.status)
                 assertEquals(fakeInnerApkBytes.size.toLong(), fullReport.apkSizeBytes)
                 assertTrue(launchedUri.toString().contains(".fileprovider/"))
 
                 val evoLogs = db.auditLogDao().getLatestLogs(10).filter { it.category == "EVOLUTION" }
-                assertTrue(evoLogs.any { it.actionName == "self_ota_standard_fileprovider" && it.success })
+                assertTrue(evoLogs.any { it.actionName == "self_ota_installer_launched" && it.success })
                 val evoMem = memoryManager.searchMemories("Self-OTA", 5)
                 assertTrue(evoMem.any { it.sourceType == "EVOLUTION" })
             } finally {

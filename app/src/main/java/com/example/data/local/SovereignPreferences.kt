@@ -96,6 +96,10 @@ data class SovereignSettings(
 
 class SovereignPreferences(private val context: Context) {
 
+    private val secretCipher by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        SovereignSecretCipher(context.applicationContext)
+    }
+
     private object Keys {
         val ROUTING_POLICY = stringPreferencesKey("routing_policy")
         val GEMINI_MODEL_ID = stringPreferencesKey("gemini_model_id")
@@ -131,7 +135,7 @@ class SovereignPreferences(private val context: Context) {
                 ?: SovereignSettings.DEFAULT_GEMINI_MODEL,
             liveModelId = prefs[Keys.LIVE_MODEL_ID]?.let { SovereignSettings.normalizeLiveModelId(it) }
                 ?: SovereignSettings.DEFAULT_LIVE_MODEL,
-            customGeminiApiKey = prefs[Keys.CUSTOM_GEMINI_KEY] ?: "",
+            customGeminiApiKey = secretCipher.decrypt(prefs[Keys.CUSTOM_GEMINI_KEY] ?: ""),
             preferredBackend = prefs[Keys.PREFERRED_BACKEND] ?: "AUTO",
             sovereignOverrideEnabled = prefs[Keys.SOVEREIGN_OVERRIDE] ?: true,
             automaticToolCalling = prefs[Keys.AUTOMATIC_TOOL_CALLING] ?: true,
@@ -144,14 +148,14 @@ class SovereignPreferences(private val context: Context) {
             floatingHudEnabled = prefs[Keys.FLOATING_HUD_ENABLED] ?: false,
             proactiveAlertsEnabled = prefs[Keys.PROACTIVE_ALERTS_ENABLED] ?: true,
             defaultWebhookBaseUrl = prefs[Keys.DEFAULT_WEBHOOK_BASE_URL] ?: "",
-            defaultWebhookToken = prefs[Keys.DEFAULT_WEBHOOK_TOKEN] ?: "",
+            defaultWebhookToken = secretCipher.decrypt(prefs[Keys.DEFAULT_WEBHOOK_TOKEN] ?: ""),
             defaultSshHost = prefs[Keys.DEFAULT_SSH_HOST] ?: "",
             defaultSshPort = prefs[Keys.DEFAULT_SSH_PORT] ?: 8022,
             defaultSshUsername = prefs[Keys.DEFAULT_SSH_USERNAME] ?: "",
-            defaultSshPassword = prefs[Keys.DEFAULT_SSH_PASSWORD] ?: "",
-            defaultSshPrivateKey = prefs[Keys.DEFAULT_SSH_PRIVATE_KEY] ?: "",
+            defaultSshPassword = secretCipher.decrypt(prefs[Keys.DEFAULT_SSH_PASSWORD] ?: ""),
+            defaultSshPrivateKey = secretCipher.decrypt(prefs[Keys.DEFAULT_SSH_PRIVATE_KEY] ?: ""),
             remoteCamerasJson = prefs[Keys.REMOTE_CAMERAS_JSON] ?: "",
-            githubPat = prefs[Keys.GITHUB_PAT] ?: "",
+            githubPat = secretCipher.decrypt(prefs[Keys.GITHUB_PAT] ?: ""),
             githubRepo = prefs[Keys.GITHUB_REPO]?.let { SovereignSettings.normalizeGitHubRepo(it) }
                 ?: SovereignSettings.DEFAULT_GITHUB_REPO
         )
@@ -176,7 +180,7 @@ class SovereignPreferences(private val context: Context) {
     }
 
     suspend fun setCustomGeminiApiKey(apiKey: String) {
-        context.sovereignDataStore.edit { it[Keys.CUSTOM_GEMINI_KEY] = apiKey.trim() }
+        context.sovereignDataStore.edit { it[Keys.CUSTOM_GEMINI_KEY] = secretCipher.encrypt(apiKey.trim()) }
     }
 
     suspend fun setPreferredBackend(backend: String) {
@@ -217,7 +221,7 @@ class SovereignPreferences(private val context: Context) {
     suspend fun setWebhookBridgeConfig(baseUrl: String, bearerToken: String) {
         context.sovereignDataStore.edit {
             it[Keys.DEFAULT_WEBHOOK_BASE_URL] = baseUrl.trim().trimEnd('/')
-            it[Keys.DEFAULT_WEBHOOK_TOKEN] = bearerToken.trim()
+            it[Keys.DEFAULT_WEBHOOK_TOKEN] = secretCipher.encrypt(bearerToken.trim())
         }
     }
 
@@ -232,8 +236,8 @@ class SovereignPreferences(private val context: Context) {
             it[Keys.DEFAULT_SSH_HOST] = host.trim()
             it[Keys.DEFAULT_SSH_PORT] = port.coerceIn(1, 65535)
             it[Keys.DEFAULT_SSH_USERNAME] = username.trim()
-            it[Keys.DEFAULT_SSH_PASSWORD] = password
-            it[Keys.DEFAULT_SSH_PRIVATE_KEY] = privateKey.trim()
+            it[Keys.DEFAULT_SSH_PASSWORD] = secretCipher.encrypt(password)
+            it[Keys.DEFAULT_SSH_PRIVATE_KEY] = secretCipher.encrypt(privateKey.trim())
         }
     }
 
@@ -245,7 +249,7 @@ class SovereignPreferences(private val context: Context) {
 
     suspend fun setGitHubEvolutionConfig(pat: String, repo: String) {
         context.sovereignDataStore.edit {
-            it[Keys.GITHUB_PAT] = pat.trim()
+            it[Keys.GITHUB_PAT] = secretCipher.encrypt(pat.trim())
             it[Keys.GITHUB_REPO] = SovereignSettings.normalizeGitHubRepo(repo)
         }
     }

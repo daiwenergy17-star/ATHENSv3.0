@@ -32,9 +32,16 @@ enum class OtaInstallMethod(val displayLabel: String) {
     FAILED("OTA Failed")
 }
 
+enum class OtaInstallStatus {
+    INSTALLER_LAUNCHED,
+    INSTALLED,
+    FAILED
+}
+
 data class OtaUpdateReport(
     val success: Boolean,
     val methodUsed: OtaInstallMethod,
+    val status: OtaInstallStatus = if (success) OtaInstallStatus.INSTALLED else OtaInstallStatus.FAILED,
     val artifactUrl: String = "",
     val downloadedArchivePath: String = "",
     val extractedApkPath: String = "",
@@ -166,7 +173,7 @@ class SelfOtaInstaller(
                 ),
                 perAttemptTimeoutMs = 30_000L
             )
-            if (rootOutcome.success) {
+            if (rootOutcome.success && rootOutcome.exitCode == 0) {
                 val dur = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
                 return OtaUpdateReport(
                     success = true,
@@ -192,7 +199,9 @@ class SelfOtaInstaller(
                 ),
                 perAttemptTimeoutMs = 30_000L
             )
-            if (shizukuOutcome.success && !shizukuOutcome.output.contains("Failure", ignoreCase = true)) {
+            if (shizukuOutcome.success && shizukuOutcome.exitCode == 0 &&
+                !shizukuOutcome.output.contains("Failure", ignoreCase = true)
+            ) {
                 val dur = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
                 return OtaUpdateReport(
                     success = true,
@@ -248,6 +257,7 @@ class SelfOtaInstaller(
                 OtaUpdateReport(
                     success = true,
                     methodUsed = OtaInstallMethod.STANDARD_FILEPROVIDER,
+                    status = OtaInstallStatus.INSTALLER_LAUNCHED,
                     artifactUrl = artifactUrl,
                     downloadedArchivePath = archivePath,
                     extractedApkPath = apkFile.absolutePath,
@@ -261,6 +271,7 @@ class SelfOtaInstaller(
                 OtaUpdateReport(
                     success = false,
                     methodUsed = OtaInstallMethod.FAILED,
+                    status = OtaInstallStatus.FAILED,
                     artifactUrl = artifactUrl,
                     downloadedArchivePath = archivePath,
                     extractedApkPath = apkFile.absolutePath,
@@ -274,14 +285,27 @@ class SelfOtaInstaller(
 
     private fun downloadArtifact(url: String, pat: String, destination: File): Result<File> =
         runCatching {
+            val parsed = java.net.URI(url)
+            require(parsed.scheme.equals("https", ignoreCase = true) ||
+                parsed.scheme.equals("http", ignoreCase = true)
+            ) { "OTA artifact URL must use HTTP or HTTPS" }
+            val host = parsed.host?.lowercase(Locale.US).orEmpty()
+            require(host.isNotBlank()) { "OTA artifact URL must contain a valid host" }
+            val mayAttachPat = shouldAttachGitHubPat(url, pat)
+
             val reqBuilder = Request.Builder()
                 .url(url)
                 .header("User-Agent", "ATHENS-Sovereign-OS/3.0")
-            if (pat.isNotBlank() && url.contains("github", ignoreCase = true)) {
+            if (mayAttachPat) {
                 reqBuilder.header("Authorization", "Bearer $pat")
                 reqBuilder.header("Accept", "application/vnd.github+json")
             }
-            okHttpClient.newCall(reqBuilder.get().build()).execute().use { resp ->
+            // Never follow redirects on an authenticated request. This also prevents
+            // Authorization from being forwarded if a redirect changes the host.
+            redirectSafeClient(okHttpClient).newCall(reqBuilder.get().build()).execute().use { resp ->
+                if (resp.isRedirect) {
+                    error("OTA artifact redirects are blocked to prevent credential disclosure")
+                }
                 if (!resp.isSuccessful) {
                     error("HTTP ${resp.code} while downloading OTA artifact")
                 }
@@ -300,9 +324,9 @@ class SelfOtaInstaller(
             auditLogDao.insertLog(
                 AuditLogEntity(
                     category = "EVOLUTION",
-                    actionName = "self_ota_${report.methodUsed.name.lowercase(Locale.US)}",
+                    actionName = "self_ota_${report.status.name.lowercase(Locale.US)}",
                     inputPayload = report.artifactUrl.take(200),
-                    outputPayload = statusMsg.take(800),
+                    outputPayload = "method=${report.methodUsed.name}; status=${report.status.name}; ${statusMsg}".take(800),
                     success = report.success,
                     durationMs = report.durationMs
                 )
@@ -321,6 +345,25 @@ class SelfOtaInstaller(
     private fun targetUrlOrEmpty(url: String): String = url
 
     companion object {
+        private val GITHUB_PAT_ALLOWED_HOSTS = setOf(
+            "api.github.com",
+            "github.com",
+            "uploads.github.com"
+        )
+
+        internal fun shouldAttachGitHubPat(url: String, pat: String): Boolean = runCatching {
+            val parsed = java.net.URI(url)
+            pat.isNotBlank() &&
+                parsed.scheme.equals("https", ignoreCase = true) &&
+                parsed.host?.lowercase(Locale.US) in GITHUB_PAT_ALLOWED_HOSTS
+        }.getOrDefault(false)
+
+        internal fun redirectSafeClient(client: OkHttpClient): OkHttpClient =
+            client.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+
         fun extractAndValidateApk(downloadedFile: File, outputDir: File): Result<File> =
             runCatching {
                 require(downloadedFile.exists() && downloadedFile.length() >= 4L) {
