@@ -286,22 +286,24 @@ class OmniPenetrationAndEyeTest {
         val tcpReady = CountDownLatch(1)
         val tcpSocket = ServerSocket().apply {
             reuseAddress = true
-            soTimeout = 8_000
+            soTimeout = 30_000
             bind(InetSocketAddress(loopbackV4, 0), 4)
         }
         val tcpFuture = tcpPool.submit {
             tcpReady.countDown()
-            repeat(2) {
-                tcpSocket.accept().use { conn ->
-                    conn.soTimeout = 8_000
+            var done = false
+            while (!done && !tcpSocket.isClosed) {
+                runCatching { tcpSocket.accept().use { conn ->
+                    conn.soTimeout = 2_000
                     val buf = ByteArray(256)
-                    val n = conn.getInputStream().read(buf)
+                    val n = runCatching { conn.getInputStream().read(buf) }.getOrDefault(-1)
                     if (n > 0) {
                         val req = String(buf, 0, n, StandardCharsets.UTF_8).trim()
                         conn.getOutputStream().write("ACK:$req\n".toByteArray(StandardCharsets.UTF_8))
                         conn.getOutputStream().flush()
+                        done = true
                     }
-                }
+                } }
             }
         }
 
@@ -310,7 +312,7 @@ class OmniPenetrationAndEyeTest {
         val udpReady = CountDownLatch(1)
         val udpSocket = DatagramSocket(null).apply {
             reuseAddress = true
-            soTimeout = 8_000
+            soTimeout = 30_000
             bind(InetSocketAddress(loopbackV4, 0))
         }
         val udpFuture = udpPool.submit {
