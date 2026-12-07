@@ -122,7 +122,7 @@ class LocalInferenceEngine(
                 try {
                     runCatching { engine?.close() }
                     engine = null
-                    pendingUnload = false
+                    sessionTracker.clearPendingUnload()
                     for (candidateBackend in candidates) {
                         var candidateEngine: Engine? = null
                         try {
