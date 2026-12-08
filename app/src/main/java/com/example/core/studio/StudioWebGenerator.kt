@@ -442,7 +442,7 @@ class StudioWebGenerator(
                 }
                 .orEmpty()
             StudioProjectLoadResult.Loaded(
-                StudioProjectSnapshot(safeId, html, history, history.size + 1, indexFile)
+                StudioProjectSnapshot(safeId, sanitizedHtml, history, history.size + 1, indexFile)
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
