@@ -454,7 +454,7 @@ private fun CameraXViewfinderScreen(
 internal data class CameraXImageData(val compressedBytes: ByteArray, val rotationDegrees: Int)
 internal data class CameraXDecodedBitmap(val bitmap: Bitmap, val decodeThread: Thread)
 
-internal fun isCameraActivityUsable(activity: CameraXCaptureActivity): Boolean =
+internal fun isCameraActivityUsable(activity: ComponentActivity): Boolean =
     !activity.isFinishing && !activity.isDestroyed
 
 internal fun extractCameraXImageData(image: ImageProxy): CameraXImageData? {
@@ -491,7 +491,7 @@ internal suspend fun decodeAndRotateCameraXImage(imageData: CameraXImageData): C
     }
 
 internal fun launchCameraXBitmapProcessing(
-    activity: CameraXCaptureActivity,
+    activity: ComponentActivity,
     imageData: CameraXImageData,
     decoder: suspend (CameraXImageData) -> CameraXDecodedBitmap? = ::decodeAndRotateCameraXImage,
     onSuccess: (Bitmap) -> Unit,
@@ -520,6 +520,38 @@ internal fun launchCameraXBitmapProcessing(
     }
 }
 
+internal fun processCameraXCapturedImage(
+    activity: ComponentActivity,
+    image: ImageProxy,
+    onSuccess: (Bitmap) -> Unit,
+    onError: (String) -> Unit
+): Job? {
+    val imageData = try {
+        extractCameraXImageData(image)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        if (isCameraActivityUsable(activity)) {
+            onError(error.localizedMessage ?: "Camera capture error")
+        }
+        return null
+    }
+
+    if (imageData == null) {
+        if (isCameraActivityUsable(activity)) {
+            onError("ไม่สามารถอ่านข้อมูลภาพจาก CameraX ได้ครับนายท่าน")
+        }
+        return null
+    }
+
+    return launchCameraXBitmapProcessing(
+        activity = activity,
+        imageData = imageData,
+        onSuccess = onSuccess,
+        onError = onError
+    )
+}
+
 private fun captureCameraXBitmap(
     activity: CameraXCaptureActivity,
     imageCapture: ImageCapture,
@@ -530,19 +562,12 @@ private fun captureCameraXBitmap(
         ContextCompat.getMainExecutor(activity),
         object : ImageCapture.OnImageCapturedCallback() {
             override fun onCaptureSuccess(image: ImageProxy) {
-                val imageData = try {
-                    extractCameraXImageData(image)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    if (isCameraActivityUsable(activity)) onError(error.localizedMessage ?: "Camera capture error")
-                    return
-                }
-                if (imageData == null) {
-                    if (isCameraActivityUsable(activity)) onError("ไม่สามารถอ่านข้อมูลภาพจาก CameraX ได้ครับนายท่าน")
-                    return
-                }
-                launchCameraXBitmapProcessing(activity, imageData, onSuccess = onSuccess, onError = onError)
+                processCameraXCapturedImage(
+                    activity = activity,
+                    image = image,
+                    onSuccess = onSuccess,
+                    onError = onError
+                )
             }
 
             override fun onError(exception: ImageCaptureException) {
