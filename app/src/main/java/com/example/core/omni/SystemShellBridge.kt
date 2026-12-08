@@ -17,6 +17,51 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 
+internal object BoundedProcessStreamDrainer {
+    fun start(
+        stream: java.io.InputStream,
+        output: ByteArrayOutputStream,
+        limit: Int,
+        threadName: String
+    ): Thread = Thread({
+        runCatching {
+            stream.use { input ->
+                val buffer = ByteArray(4096)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    synchronized(output) {
+                        val remaining = limit - output.size()
+                        if (remaining > 0) {
+                            output.write(buffer, 0, minOf(count, remaining))
+                        }
+                    }
+                }
+            }
+        }
+    }, threadName).apply {
+        isDaemon = true
+        start()
+    }
+
+    fun text(output: ByteArrayOutputStream): String = synchronized(output) {
+        output.toString(StandardCharsets.UTF_8.name()).trim()
+    }
+
+    fun join(reader: Thread, timeoutMs: Long = 150L) {
+        try {
+            reader.join(timeoutMs)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
+    fun close(process: Process) {
+        runCatching { process.inputStream.close() }
+        runCatching { process.errorStream.close() }
+    }
+}
+
 class SystemShellBridge(
     private val preferences: SovereignPreferences,
     private val auditLogDao: AuditLogDao,
@@ -262,10 +307,21 @@ class SystemShellBridge(
         val process = ProcessBuilder(shellBinary, "-c", command)
             .redirectErrorStream(false)
             .start()
+        val stdoutBuffer = ByteArrayOutputStream()
+        val stderrBuffer = ByteArrayOutputStream()
+        val stdoutReader = BoundedProcessStreamDrainer.start(
+            process.inputStream, stdoutBuffer, MAX_OUTPUT_BYTES, "athens-shell-stdout"
+        )
+        val stderrReader = BoundedProcessStreamDrainer.start(
+            process.errorStream, stderrBuffer, MAX_OUTPUT_BYTES, "athens-shell-stderr"
+        )
         return try {
             val finished = process.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
             if (!finished) {
                 runCatching { process.destroyForcibly() }
+                runCatching { process.waitFor(150L, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                BoundedProcessStreamDrainer.join(stdoutReader, 150L)
+                BoundedProcessStreamDrainer.join(stderrReader, 150L)
                 val dur = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
                 return SystemShellResult(
                     success = false,
@@ -276,8 +332,10 @@ class SystemShellBridge(
                     errorMessage = "Shell command timed out after ${timeoutMs}ms"
                 )
             }
-            val stdout = process.inputStream.readBytesBounded(MAX_OUTPUT_BYTES)
-            val stderr = process.errorStream.readBytesBounded(MAX_OUTPUT_BYTES)
+            BoundedProcessStreamDrainer.join(stdoutReader, 500L)
+            BoundedProcessStreamDrainer.join(stderrReader, 500L)
+            val stdout = BoundedProcessStreamDrainer.text(stdoutBuffer)
+            val stderr = BoundedProcessStreamDrainer.text(stderrBuffer)
             val exit = process.exitValue()
             val dur = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
             SystemShellResult(
@@ -292,6 +350,9 @@ class SystemShellBridge(
             )
         } finally {
             runCatching { process.destroyForcibly() }
+            BoundedProcessStreamDrainer.close(process)
+            BoundedProcessStreamDrainer.join(stdoutReader, 150L)
+            BoundedProcessStreamDrainer.join(stderrReader, 150L)
         }
     }
 

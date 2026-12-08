@@ -79,6 +79,10 @@ data class ToolExecutionEvent(
     val durationMs: Long
 )
 
+internal fun serializeToolExecutionError(error: Throwable): String = buildJsonObject {
+    put("error", error.localizedMessage ?: "Tool execution failed")
+}.toString()
+
 /**
  * Normalize values crossing the LiteRT-LM tool boundary.
  * LiteRT-LM does not accept Kotlin Long values in structured payloads.
@@ -1251,7 +1255,7 @@ class SovereignToolRegistry(
             }
         } catch (e: Exception) {
             success = false
-            """{"error":"${e.localizedMessage?.replace("\"", "'") ?: "Tool execution failed"}"}"""
+            serializeToolExecutionError(e)
         }
 
         val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)

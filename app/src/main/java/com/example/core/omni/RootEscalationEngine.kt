@@ -792,10 +792,21 @@ class RootEscalationEngine(
                         val process = ProcessBuilder(command)
                             .redirectErrorStream(false)
                             .start()
+                        val stdoutBuffer = ByteArrayOutputStream()
+                        val stderrBuffer = ByteArrayOutputStream()
+                        val stdoutReader = BoundedProcessStreamDrainer.start(
+                            process.inputStream, stdoutBuffer, MAX_PROC_OUTPUT, "athens-root-stdout"
+                        )
+                        val stderrReader = BoundedProcessStreamDrainer.start(
+                            process.errorStream, stderrBuffer, MAX_PROC_OUTPUT, "athens-root-stderr"
+                        )
                         try {
                             val finished = process.waitFor(boundedTimeout, TimeUnit.MILLISECONDS)
                             if (!finished) {
                                 runCatching { process.destroyForcibly() }
+                                runCatching { process.waitFor(150L, TimeUnit.MILLISECONDS) }
+                                BoundedProcessStreamDrainer.join(stdoutReader, 150L)
+                                BoundedProcessStreamDrainer.join(stderrReader, 150L)
                                 return@withContext ShellProcessResult(
                                     success = false,
                                     exitCode = -1,
@@ -803,8 +814,10 @@ class RootEscalationEngine(
                                     errorMessage = "Command timed out after ${boundedTimeout}ms"
                                 )
                             }
-                            val stdout = process.inputStream.readBounded(MAX_PROC_OUTPUT)
-                            val stderr = process.errorStream.readBounded(MAX_PROC_OUTPUT)
+                            BoundedProcessStreamDrainer.join(stdoutReader, 500L)
+                            BoundedProcessStreamDrainer.join(stderrReader, 500L)
+                            val stdout = BoundedProcessStreamDrainer.text(stdoutBuffer)
+                            val stderr = BoundedProcessStreamDrainer.text(stderrBuffer)
                             val code = process.exitValue()
                             ShellProcessResult(
                                 success = code == 0,
@@ -815,6 +828,9 @@ class RootEscalationEngine(
                             )
                         } finally {
                             runCatching { process.destroyForcibly() }
+                            BoundedProcessStreamDrainer.close(process)
+                            BoundedProcessStreamDrainer.join(stdoutReader, 150L)
+                            BoundedProcessStreamDrainer.join(stderrReader, 150L)
                         }
                     }
                 }
@@ -836,18 +852,6 @@ class RootEscalationEngine(
             }
         }
 
-        private fun java.io.InputStream.readBounded(limit: Int): String {
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(1024)
-            var total = 0
-            while (total < limit) {
-                val n = read(buf, 0, minOf(buf.size, limit - total))
-                if (n <= 0) break
-                out.write(buf, 0, n)
-                total += n
-            }
-            return out.toString(StandardCharsets.UTF_8.name()).trim()
-        }
     }
 
     private fun executeViaShizukuUid2000(command: String): Result<String>? {
