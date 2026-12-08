@@ -29,6 +29,7 @@ import com.example.core.voice.VoiceCortexState
 import com.example.ui.AthensViewModel
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import com.example.ui.ChatStatusFormatter
 import com.example.ui.ChatStreamUiState
@@ -41,6 +42,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -71,7 +74,9 @@ class DualBrainAndLiveStatusTest {
     private lateinit var db: AthensDatabase
     private lateinit var preferences: SovereignPreferences
     private lateinit var telemetry: DeviceTelemetryCollector
-    private val testScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val testDispatcher: ExecutorCoroutineDispatcher =
+        Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val testScope = CoroutineScope(SupervisorJob() + testDispatcher)
     private val viewModelStore = ViewModelStore()
     private val testVoiceCoordinators = mutableListOf<VoiceCortexCoordinator>()
 
@@ -101,6 +106,7 @@ class DualBrainAndLiveStatusTest {
         testVoiceCoordinators.forEach { it.shutdownForTests() }
         testVoiceCoordinators.clear()
         runBlocking { testScope.coroutineContext[kotlinx.coroutines.Job]?.cancelAndJoin() }
+        testDispatcher.close()
         runCatching { db.close() }
         runBlocking {
             ProactiveAlertBus.resetForTests()
