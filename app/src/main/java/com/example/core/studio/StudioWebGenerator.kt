@@ -3,6 +3,7 @@ package com.example.core.studio
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.system.Os
 import android.util.Base64
 import com.example.core.ai.CloudStreamEvent
 import com.example.core.ai.GeminiRestClient
@@ -407,23 +408,39 @@ class StudioWebGenerator(
             val indexFile = File(projectDir, INDEX_FILE_NAME)
             if (!indexFile.exists()) return@withContext StudioProjectLoadResult.NotFound
 
-            val html = extractCleanHtml(indexFile.readText(StandardCharsets.UTF_8))
-            if (html.isBlank()) throw IOException("ไฟล์ Studio project มีอยู่แต่ไม่มี HTML ที่อ่านได้")
-
-            val historyDir = File(projectDir, HISTORY_DIR_NAME)
-            val history = if (!historyDir.exists()) {
-                emptyList()
-            } else {
-                if (!historyDir.isDirectory) throw IOException("Studio history path ไม่ใช่ directory")
-                val files = historyDir.listFiles() ?: throw IOException("ไม่สามารถอ่านรายการ Studio history files ได้")
-                files.filter { it.isFile && it.name.endsWith(".html") }
-                    .sortedBy { it.name }
-                    .map { file ->
-                        extractCleanHtml(file.readText(StandardCharsets.UTF_8)).also {
-                            if (it.isBlank()) throw IOException("ไฟล์ประวัติ Studio ว่างหรืออ่านไม่ถูกต้อง: \${file.name}")
-                        }
-                    }
+            val rawHtml = indexFile.readText(StandardCharsets.UTF_8)
+            val sanitizedHtml = extractCleanHtml(rawHtml)
+            if (sanitizedHtml.isBlank()) {
+                throw IOException("ไฟล์ Studio project มีอยู่แต่ไม่มี HTML ที่อ่านได้")
             }
+
+            // Preserve legacy self-healing, writing only when sanitization changes the file.
+            if (sanitizedHtml != rawHtml) {
+                val temporaryFile = File.createTempFile("index-", ".tmp", projectDir)
+                try {
+                    temporaryFile.outputStream().use { output ->
+                        output.write(sanitizedHtml.toByteArray(StandardCharsets.UTF_8))
+                        output.fd.sync()
+                    }
+                    // Same-filesystem POSIX rename atomically replaces index.html.
+                    // A failed rename leaves the original index.html intact.
+                    Os.rename(temporaryFile.absolutePath, indexFile.absolutePath)
+                } finally {
+                    if (temporaryFile.exists()) temporaryFile.delete()
+                }
+            }
+
+            // Keep the legacy best-effort history recovery behavior.
+            val historyDir = File(projectDir, HISTORY_DIR_NAME)
+            val history = historyDir.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".html") }
+                ?.sortedBy { it.name }
+                ?.mapNotNull { file ->
+                    runCatching { file.readText(StandardCharsets.UTF_8) }.getOrNull()
+                        ?.let { extractCleanHtml(it) }
+                        ?.takeIf { it.isNotBlank() }
+                }
+                .orEmpty()
             StudioProjectLoadResult.Loaded(
                 StudioProjectSnapshot(safeId, html, history, history.size + 1, indexFile)
             )
