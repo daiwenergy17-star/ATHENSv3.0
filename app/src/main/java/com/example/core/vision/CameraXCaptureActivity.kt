@@ -67,6 +67,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.example.AthensApplication
+import com.example.AthensServiceContainer
 import com.example.MainActivity
 import com.example.core.permissions.PermissionHelper
 import com.example.core.studio.StudioCaptureBus
@@ -84,7 +85,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.nio.ByteBuffer
 
 class CameraXCaptureActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -116,7 +116,7 @@ class CameraXCaptureActivity : ComponentActivity() {
         targetStudio: Boolean,
         onFailure: (String) -> Unit
     ) {
-        lifecycleScope.launch(Dispatchers.IO) {
+        val processingJob = lifecycleScope.launch(Dispatchers.IO) {
             try {
                 if (!isCameraActivityUsable(this@CameraXCaptureActivity)) return@launch
                 if (targetStudio) {
@@ -170,6 +170,9 @@ class CameraXCaptureActivity : ComponentActivity() {
             } finally {
                 if (!bitmap.isRecycled) bitmap.recycle()
             }
+        }
+        processingJob.invokeOnCompletion {
+            if (!bitmap.isRecycled) bitmap.recycle()
         }
     }
 
@@ -429,8 +432,10 @@ private fun CameraXViewfinderScreen(
                                     } else if (!bmp.isRecycled) bmp.recycle()
                                 },
                                 onError = { msg ->
-                                    isCapturing = false
-                                    errorMessage = msg
+                                    if (isCameraActivityUsable(activity)) {
+                                        isCapturing = false
+                                        errorMessage = msg
+                                    }
                                 }
                             )
                         },
