@@ -147,9 +147,9 @@ class AmmsModelManagerAtomicDownloadTest {
                     val reader = socket.getInputStream().bufferedReader()
                     while (reader.readLine()?.isNotEmpty() == true) Unit
                     val reason = if (statusCode == 200) "OK" else "Service Unavailable"
-                    val headers = "HTTP/1.1 $statusCode $reason\\r\\n" +
-                        "Content-Length: ${body.size}\\r\\n" +
-                        "Connection: close\\r\\n\\r\\n"
+                    val headers = "HTTP/1.1 $statusCode $reason\r\n" +
+                        "Content-Length: ${body.size}\r\n" +
+                        "Connection: close\r\n\r\n"
                     socket.getOutputStream().apply {
                         write(headers.toByteArray(StandardCharsets.UTF_8))
                         write(body)

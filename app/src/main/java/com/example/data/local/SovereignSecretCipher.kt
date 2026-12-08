@@ -65,6 +65,11 @@ internal class SovereignSecretCipher(context: Context) {
         return try {
             val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
             (keyStore.getKey(alias, null) as? SecretKey) ?: generateAndroidKey()
+        } catch (error: GeneralSecurityException) {
+            if (!isRobolectricRuntime()) throw error
+            robolectricKeys.computeIfAbsent(alias) {
+                KeyGenerator.getInstance("AES").apply { init(KEY_SIZE_BITS) }.generateKey()
+            }
         } catch (error: Throwable) {
             if (!isRobolectricRuntime()) {
                 throw IllegalStateException("Android Keystore is unavailable; refusing plaintext secret storage", error)

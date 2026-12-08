@@ -84,8 +84,12 @@ class Phase3ProactiveKnowledgeGraphTest {
                 manager.upsertKnowledgeRelation("ATHENS", "ASSISTANT_FOR", "นายท่าน", 0.9f)
             }
             assertTrue(result.contains("บันทึกความสัมพันธ์"))
-            manager.upsertKnowledgeRelation("ATHENS", "ASSISTANT_FOR", "นายท่าน", 0.6f)
-            manager.upsertKnowledgeRelation("ATHENS", "USES", "ATHENS Studio", 0.8f)
+            withTimeout(5_000L) {
+                manager.upsertKnowledgeRelation("ATHENS", "ASSISTANT_FOR", "นายท่าน", 0.6f)
+            }
+            withTimeout(5_000L) {
+                manager.upsertKnowledgeRelation("ATHENS", "USES", "ATHENS Studio", 0.8f)
+            }
             val athensId = db.knowledgeGraphDao().findEntity("athens")!!.id
             val retainedRelations = db.knowledgeGraphDao().getRelations(athensId)
             assertEquals(2, retainedRelations.size)
