@@ -3,7 +3,6 @@ package com.example.core.studio
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
-import android.system.Os
 import android.util.Base64
 import com.example.core.ai.CloudStreamEvent
 import com.example.core.ai.GeminiRestClient
@@ -28,6 +27,10 @@ import java.util.UUID
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.charset.StandardCharsets
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.Locale
 import kotlin.math.max
 
@@ -105,6 +108,45 @@ data class StudioGenerationRequest(
     val systemPrompt: String,
     val visualAttachment: VisualContextAttachment?
 )
+
+private fun replaceFileWithNio(tempFile: File, targetFile: File) {
+    val tempPath = tempFile.toPath()
+    val targetPath = targetFile.toPath()
+    try {
+        Files.move(tempPath, targetPath, ATOMIC_MOVE, REPLACE_EXISTING)
+    } catch (unsupported: AtomicMoveNotSupportedException) {
+        val parent = targetFile.parentFile
+            ?: throw IOException("ไม่พบ parent directory สำหรับแทนที่ไฟล์")
+        val backupFile = if (targetFile.exists()) {
+            Files.createTempFile(parent.toPath(), "index-backup-", ".tmp").toFile()
+        } else {
+            null
+        }
+        var keepBackupForRecovery = false
+        try {
+            if (backupFile != null) {
+                Files.copy(targetPath, backupFile.toPath(), REPLACE_EXISTING)
+            }
+            try {
+                Files.move(tempPath, targetPath, REPLACE_EXISTING)
+            } catch (moveFailure: Exception) {
+                if (backupFile != null) {
+                    try {
+                        Files.move(backupFile.toPath(), targetPath, REPLACE_EXISTING)
+                    } catch (restoreFailure: Exception) {
+                        keepBackupForRecovery = true
+                        moveFailure.addSuppressed(restoreFailure)
+                    }
+                }
+                throw moveFailure
+            }
+        } finally {
+            if (backupFile != null && !keepBackupForRecovery && backupFile.exists()) {
+                Files.deleteIfExists(backupFile.toPath())
+            }
+        }
+    }
+}
 
 class StudioWebGenerator(
     private val storageRootDir: File,
@@ -424,7 +466,7 @@ class StudioWebGenerator(
                     }
                     // Same-filesystem POSIX rename atomically replaces index.html.
                     // A failed rename leaves the original index.html intact.
-                    Os.rename(temporaryFile.absolutePath, indexFile.absolutePath)
+                    replaceFileWithNio(temporaryFile, indexFile)
                 } finally {
                     if (temporaryFile.exists()) temporaryFile.delete()
                 }
