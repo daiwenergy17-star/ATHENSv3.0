@@ -57,6 +57,28 @@ class AthensAmbientServiceRegressionTest {
     }
 
     @Test
+    fun projectionGrant_foregroundPromotionFailure_resetsFlagAndRethrows() {
+        val reset = AtomicBoolean(false)
+        val expected = SecurityException("Foreground service promotion failed")
+
+        val actual = try {
+            attachProjectionWithForegroundGuard(
+                resultCode = Activity.RESULT_OK,
+                projectionData = Intent(),
+                requestMediaProjectionForeground = { throw expected },
+                attachProjection = { _, _ -> error("Attach must not run after promotion failure") },
+                resetMediaProjectionForeground = { reset.set(true) }
+            )
+            null
+        } catch (error: SecurityException) {
+            error
+        }
+
+        assertSame(expected, actual)
+        assertTrue("A failed FGS promotion must roll back the requested flag", reset.get())
+    }
+
+    @Test
     fun projectionGrant_validData_requestsForegroundBeforeAttach_andDowngradesOnFailure() {
         val order = mutableListOf<String>()
         val data = Intent()

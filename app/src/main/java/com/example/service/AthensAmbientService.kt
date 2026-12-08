@@ -543,7 +543,9 @@ class AthensAmbientService : Service() {
                 if (liveClient == null) {
                     liveSessionRequested = false
                     _liveMicAmplitude.value = 0f
-                    promoteToForeground(voiceCortex.state.value, liveMicActive = false)
+                    runCatching {
+                        promoteToForeground(voiceCortex.state.value, liveMicActive = false)
+                    }
                 }
                 throw cancelled
             } catch (error: Throwable) {
@@ -730,11 +732,14 @@ internal fun attachProjectionWithForegroundGuard(
         return false
     }
 
-    requestMediaProjectionForeground()
     val attached = try {
+        requestMediaProjectionForeground()
         attachProjection(resultCode, projectionData)
     } catch (error: Throwable) {
-        resetMediaProjectionForeground()
+        runCatching(resetMediaProjectionForeground)
+            .exceptionOrNull()
+            ?.takeIf { it !== error }
+            ?.let(error::addSuppressed)
         throw error
     }
     if (!attached) resetMediaProjectionForeground()
