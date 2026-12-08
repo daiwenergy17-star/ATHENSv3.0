@@ -22,6 +22,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.net.InetAddress
 import java.util.Locale
 import java.util.zip.ZipInputStream
 
@@ -369,11 +370,13 @@ class SelfOtaInstaller(
                 // Pin validated DNS answers to prevent DNS rebinding between validation
                 // and the socket connection for this one-hop pre-signed download.
                 val redirectClient = safeClient.newBuilder()
-                    .dns(Dns { hostname ->
-                        if (hostname.equals(redirectUrl.host, ignoreCase = true)) {
-                            validatedAddresses
-                        } else {
-                            Dns.SYSTEM.lookup(hostname)
+                    .dns(object : Dns {
+                        override fun lookup(hostname: String): List<InetAddress> {
+                            return if (hostname.equals(redirectUrl.host, ignoreCase = true)) {
+                                validatedAddresses
+                            } else {
+                                Dns.SYSTEM.lookup(hostname)
+                            }
                         }
                     })
                     .build()
