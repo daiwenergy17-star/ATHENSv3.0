@@ -28,6 +28,17 @@ import com.example.ui.components.BrainDotsLoader
 import com.example.ui.components.CollapsibleToolSummaryPill
 import com.example.ui.components.LiveStatusPill
 import com.example.ui.screens.ChatScreen
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertFalse
+import org.junit.Assert.fail
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -55,6 +66,7 @@ class DualBrainAndLiveStatusTest {
     private lateinit var db: AthensDatabase
     private lateinit var preferences: SovereignPreferences
     private lateinit var telemetry: DeviceTelemetryCollector
+    private val testScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Before
     fun setUp() {
@@ -78,6 +90,7 @@ class DualBrainAndLiveStatusTest {
 
     @After
     fun tearDown() {
+        runBlocking { testScope.coroutineContext[kotlinx.coroutines.Job]?.cancelAndJoin() }
         runCatching { db.close() }
         runBlocking {
             ProactiveAlertBus.resetForTests()
@@ -224,4 +237,72 @@ class DualBrainAndLiveStatusTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("expanded_tools_details").assertIsDisplayed()
     }
+
+    @Test
+    fun dualBrainPipeline_clearsActiveStatusWhenAuditPersistenceThrows() = runBlocking {
+        val orchestrator = createRecoveryTestOrchestrator(
+            localInvoker = { _, _ -> Result.success("return 42") }
+        )
+        db.close()
+
+        val failure = runCatching {
+            orchestrator.runPipeline(
+                mode = DualBrainPipeline.OFFLINE_DIRECT,
+                prompt = "ทดสอบการกู้คืนสถานะเมื่อบันทึก Audit ล้มเหลว"
+            )
+        }
+
+        assertTrue("Expected Room persistence to fail after database close", failure.isFailure)
+        assertFalse("Dual-Brain status must not remain active after an exception", orchestrator.status.value.isActive)
+    }
+
+    @Test
+    fun dualBrainPipeline_clearsActiveStatusWhenCoroutineIsCancelled() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val orchestrator = createRecoveryTestOrchestrator(
+            localInvoker = { _, _ ->
+                started.complete(Unit)
+                awaitCancellation()
+            }
+        )
+        val job = testScope.launch {
+            orchestrator.runPipeline(
+                mode = DualBrainPipeline.OFFLINE_DIRECT,
+                prompt = "ทดสอบ Cancellation ระหว่าง Local Coder"
+            )
+        }
+
+        withTimeout(5_000L) { started.await() }
+        job.cancelAndJoin()
+
+        assertFalse("Dual-Brain status must be inactive after cancellation", orchestrator.status.value.isActive)
+    }
+
+    private fun createRecoveryTestOrchestrator(
+        localInvoker: DualBrainLocalInvoker
+    ): DualBrainOrchestrator {
+        val guard = ResourceGuard(telemetry)
+        val memoryManager = TotalRecallMemoryManager(db.memoryDao(), db.auditLogDao(), context.packageName)
+        val registry = SovereignToolRegistry(
+            telemetryCollector = telemetry,
+            auditLogDao = db.auditLogDao(),
+            localModelDao = db.localModelDao(),
+            preferences = preferences,
+            memoryManager = memoryManager,
+            context = context
+        )
+        val localEngine = LocalInferenceEngine(guard, registry)
+        val geminiClient = GeminiRestClient(registry, db.auditLogDao())
+        val sandbox = DynamicScriptSandbox(telemetry, db.auditLogDao(), memoryManager)
+        return DualBrainOrchestrator(
+            preferences = preferences,
+            telemetryCollector = telemetry,
+            geminiRestClient = geminiClient,
+            localInferenceEngine = localEngine,
+            auditLogDao = db.auditLogDao(),
+            dynamicScriptSandbox = sandbox,
+            customLocalInvoker = localInvoker
+        )
+    }
+
 }

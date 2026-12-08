@@ -51,6 +51,7 @@ import com.example.data.local.SovereignSettings
 import com.example.data.repository.AthensRepository
 import com.example.core.omni.ShizukuUid2000Bridge
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -1210,20 +1211,54 @@ class AthensViewModel(
         executeSandbox: Boolean = false
     ) {
         if (prompt.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            _chatStreamState.value = ChatStreamUiState.Routing(
-                message = "DUAL-BRAIN กำลังส่งต่องาน ($modeRaw)...",
-                badge = "DUAL-BRAIN"
-            )
-            val report = repository.runDualBrainPipeline(modeRaw, prompt, language, executeSandbox)
-            repository.persistModelResponse(
-                content = report.finalAnswer,
-                engineSource = if (modeRaw == "OFFLINE_DIRECT") "LOCAL_LITERT" else "CLOUD_GEMINI",
-                toolCallsJson = "[\"DualBrain:${report.pipeline.name}\"]",
-                latencyMs = report.durationMs
-            )
-            _chatStreamState.value = ChatStreamUiState.Idle
+
+        val current = _chatStreamState.value
+        val alreadyBusy = activeGenerationJob?.isActive == true ||
+            current is ChatStreamUiState.Routing ||
+            current is ChatStreamUiState.ExecutingTool ||
+            current is ChatStreamUiState.Streaming
+        if (alreadyBusy) return
+
+        val job = viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            val ownerJob = kotlinx.coroutines.currentCoroutineContext()[Job] ?: return@launch
+            try {
+                if (activeGenerationJob !== ownerJob) return@launch
+
+                _chatStreamState.value = ChatStreamUiState.Routing(
+                    message = "DUAL-BRAIN กำลังส่งต่องาน ($modeRaw)...",
+                    badge = "DUAL-BRAIN"
+                )
+                val report = repository.runDualBrainPipeline(modeRaw, prompt, language, executeSandbox)
+                repository.persistModelResponse(
+                    content = report.finalAnswer,
+                    engineSource = if (modeRaw == "OFFLINE_DIRECT") "LOCAL_LITERT" else "CLOUD_GEMINI",
+                    toolCallsJson = "[\"DualBrain:${report.pipeline.name}\"]",
+                    latencyMs = report.durationMs
+                )
+
+                if (activeGenerationJob === ownerJob) {
+                    _chatStreamState.value = ChatStreamUiState.Idle
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (activeGenerationJob === ownerJob) {
+                    _chatStreamState.value = ChatStreamUiState.Error(
+                        error.localizedMessage ?: "DUAL-BRAIN ทำงานไม่สำเร็จครับนายท่าน"
+                    )
+                }
+            } finally {
+                // A cancelled/finished older job must never reset a newer job's UI state.
+                if (activeGenerationJob === ownerJob) {
+                    activeGenerationJob = null
+                    if (_chatStreamState.value is ChatStreamUiState.Routing) {
+                        _chatStreamState.value = ChatStreamUiState.Idle
+                    }
+                }
+            }
         }
+        activeGenerationJob = job
+        job.start()
     }
 
     // ==================== ATHENS STUDIO (VISION-TO-LIVE-WEB) ====================

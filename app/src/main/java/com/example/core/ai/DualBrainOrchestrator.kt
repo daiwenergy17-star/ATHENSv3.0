@@ -21,6 +21,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 enum class DualBrainPipeline {
     ANALYZE_THEN_CODE,
@@ -323,12 +324,34 @@ class DualBrainOrchestrator(
         }
     }
 
+    private val pipelineRunId = AtomicLong(0L)
+
     suspend fun runPipeline(
         mode: DualBrainPipeline,
         prompt: String,
         language: String = "ATHENS_SCRIPT",
         executeSandbox: Boolean = false,
         onProgress: ((BrainRole, String) -> Unit)? = null
+    ): DualBrainPipelineReport {
+        val runId = pipelineRunId.incrementAndGet()
+        try {
+            return runPipelineInternal(mode, prompt, language, executeSandbox, onProgress)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } finally {
+            // Do not let a stale run clear status owned by a newer pipeline invocation.
+            if (pipelineRunId.get() == runId) {
+                _status.value = _status.value.copy(isActive = false, statusText = "")
+            }
+        }
+    }
+
+    private suspend fun runPipelineInternal(
+        mode: DualBrainPipeline,
+        prompt: String,
+        language: String,
+        executeSandbox: Boolean,
+        onProgress: ((BrainRole, String) -> Unit)?
     ): DualBrainPipelineReport {
         val start = System.currentTimeMillis()
         val settings = preferences.currentSettings()
@@ -488,6 +511,7 @@ class DualBrainOrchestrator(
                 report
             }
         }
+    
     }
 
     private suspend fun invokeLocalCoder(prompt: String): Result<String> {
