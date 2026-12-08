@@ -355,8 +355,8 @@ class StudioWebGenerator(
         if (!storageRootDir.isDirectory) throw IOException("Studio storage path ไม่ใช่ directory")
 
         val projectDir = File(storageRootDir, safeId)
-        val stagingDir = File(storageRootDir, ".$safeId.tmp-\${UUID.randomUUID()}")
-        val backupDir = File(storageRootDir, ".$safeId.backup-\${UUID.randomUUID()}")
+        val stagingDir = File(storageRootDir, ".$safeId.tmp-${UUID.randomUUID()}")
+        val backupDir = File(storageRootDir, ".$safeId.backup-${UUID.randomUUID()}")
         val trimmedHistory = previousHistory
             .map { old -> extractCleanHtml(old).ifBlank { old.trim() } }
             .filter { it.isNotBlank() }
