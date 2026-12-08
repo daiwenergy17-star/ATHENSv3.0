@@ -11,8 +11,6 @@ import androidx.room.Room
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.example.AthensApplication
-import com.example.core.ai.AmmsModelManager
-import com.example.core.ai.IntelligenceRouter
 import com.example.core.autonomous.DynamicScriptSandbox
 import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.proactive.ProactiveAlertBus
@@ -21,13 +19,13 @@ import com.example.core.telemetry.ResourceGuard
 import com.example.core.tools.SovereignToolRegistry
 import com.example.data.local.AthensDatabase
 import com.example.data.local.AuditLogDao
-import com.example.data.repository.AthensRepository
 import com.example.data.local.ChatMessageEntity
+import com.example.data.repository.AthensRepository
 import com.example.data.local.SovereignPreferences
 import com.example.data.local.SovereignSettings
 import com.example.core.vision.SensoryCortexSnapshot
-import com.example.core.voice.VoiceCortexState
 import com.example.core.voice.VoiceCortexCoordinator
+import com.example.core.voice.VoiceCortexState
 import com.example.ui.AthensViewModel
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
@@ -263,11 +261,13 @@ class DualBrainAndLiveStatusTest {
         }
         assertTrue("Dual-Brain exception should surface as a recoverable chat error", failedState is ChatStreamUiState.Error)
 
-        viewModel.sendPrompt("prompt after Dual-Brain failure")
-        assertTrue(
-            "A subsequent prompt must be accepted instead of being rejected as busy",
-            viewModel.chatStreamState.value is ChatStreamUiState.Routing
-        )
+        val nextPrompt = "prompt after Dual-Brain failure"
+        viewModel.sendPrompt(nextPrompt)
+        withTimeout(5_000L) {
+            viewModel.chatMessages.first { messages ->
+                messages.any { it.role == "user" && it.content.contains(nextPrompt) }
+            }
+        }
         withTimeout(5_000L) {
             viewModel.chatStreamState.first { it is ChatStreamUiState.Error || it is ChatStreamUiState.Idle }
         }
