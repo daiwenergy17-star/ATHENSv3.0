@@ -181,17 +181,28 @@ internal object SubAgentToolHandlers {
                 put("error", "ไม่สามารถลบซับเอเจนต์สายหลัก (Built-in) '${existing.name}' ได้ครับนายท่าน")
             }.toString()
         }
-        val deleted = orchestrator.profileStore.deleteCustomProfile(idOrName)
-        return buildJsonObject {
-            put("success", deleted)
-            put("idOrName", idOrName)
-            put(
-                "message",
-                if (deleted) "ลบ Custom Sub-Agent '$idOrName' เรียบร้อยแล้วครับนายท่าน"
-                else "ไม่พบ Custom Sub-Agent '$idOrName' ครับนายท่าน"
-            )
-            if (!deleted) put("error", "Custom sub-agent '$idOrName' not found")
-        }.toString()
+        val deleteResult = orchestrator.profileStore.deleteCustomProfile(idOrName)
+        return deleteResult.fold(
+            onSuccess = { deleted ->
+                buildJsonObject {
+                    put("success", deleted)
+                    put("idOrName", idOrName)
+                    put(
+                        "message",
+                        if (deleted) "ลบ Custom Sub-Agent '$idOrName' เรียบร้อยแล้วครับนายท่าน"
+                        else "ไม่พบ Custom Sub-Agent '$idOrName' ครับนายท่าน"
+                    )
+                    if (!deleted) put("error", "Custom sub-agent '$idOrName' not found")
+                }.toString()
+            },
+            onFailure = { failure ->
+                buildJsonObject {
+                    put("success", false)
+                    put("idOrName", idOrName)
+                    put("error", failure.localizedMessage ?: "ไม่สามารถลบ Custom Sub-Agent ได้")
+                }.toString()
+            }
+        )
     }
 
     fun handleCancelSubAgents(
