@@ -364,6 +364,32 @@ class RootEscalationAndAdaptiveLoopTest {
     }
 
     @Test
+    fun shellProcessesDrainLargeStdoutWithoutPipeDeadlockAndKeepDefaultTimeout() = runBlocking {
+        val outputCommand = "i=0; while [ \"\$i\" -lt 20000 ]; do printf '0123456789'; i=\$((i + 1)); done"
+
+        assertEquals(15_000L, SystemShellBridge.DEFAULT_TIMEOUT_MS)
+
+        val shellResult = withTimeout(5_000L) {
+            shellBridge.executeCommand(
+                command = outputCommand,
+                modeRaw = "ANDROID_SH",
+                timeoutMs = 5_000L
+            )
+        }
+        assertTrue("Android shell should complete after draining >128KB stdout", shellResult.success)
+        assertEquals(8192, shellResult.stdout.length)
+
+        val rootResult = withTimeout(5_000L) {
+            RootEscalationEngine.defaultRunProcess(
+                command = listOf("sh", "-c", outputCommand),
+                timeoutMs = 5_000L
+            )
+        }
+        assertTrue("Root process runner should complete after draining >128KB stdout", rootResult.success)
+        assertEquals(8192, rootResult.stdout.length)
+    }
+
+    @Test
     fun classifyFailure_mapsRealWorldErrorPatternsCorrectly() {
         assertEquals(EscalationFailureReason.PERMISSION_DENIED, AdaptiveExecutionLoop.classifyFailure("avc: denied for uid 10245"))
         assertEquals(EscalationFailureReason.TIMEOUT, AdaptiveExecutionLoop.classifyFailure("Operation timed out after 5000ms", timedOut = true))

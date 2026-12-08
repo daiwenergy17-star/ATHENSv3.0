@@ -284,39 +284,7 @@ class SelfOtaInstaller(
     }
 
     private fun downloadArtifact(url: String, pat: String, destination: File): Result<File> =
-        runCatching {
-            val parsed = java.net.URI(url)
-            require(parsed.scheme.equals("https", ignoreCase = true) ||
-                parsed.scheme.equals("http", ignoreCase = true)
-            ) { "OTA artifact URL must use HTTP or HTTPS" }
-            val host = parsed.host?.lowercase(Locale.US).orEmpty()
-            require(host.isNotBlank()) { "OTA artifact URL must contain a valid host" }
-            val mayAttachPat = shouldAttachGitHubPat(url, pat)
-
-            val reqBuilder = Request.Builder()
-                .url(url)
-                .header("User-Agent", "ATHENS-Sovereign-OS/3.0")
-            if (mayAttachPat) {
-                reqBuilder.header("Authorization", "Bearer $pat")
-                reqBuilder.header("Accept", "application/vnd.github+json")
-            }
-            // Never follow redirects on an authenticated request. This also prevents
-            // Authorization from being forwarded if a redirect changes the host.
-            redirectSafeClient(okHttpClient).newCall(reqBuilder.get().build()).execute().use { resp ->
-                if (resp.isRedirect) {
-                    error("OTA artifact redirects are blocked to prevent credential disclosure")
-                }
-                if (!resp.isSuccessful) {
-                    error("HTTP ${resp.code} while downloading OTA artifact")
-                }
-                val bodyStream = resp.body?.byteStream() ?: error("Empty download response body")
-                FileOutputStream(destination).use { out ->
-                    bodyStream.copyTo(out)
-                }
-            }
-            require(destination.exists() && destination.length() > 4L) { "Downloaded artifact is empty" }
-            destination
-        }
+        downloadArtifactWithClient(url, pat, destination, okHttpClient)
 
     private suspend fun recordTelemetry(report: OtaUpdateReport) {
         val statusMsg = if (report.success) report.message else report.errorMessage
@@ -363,6 +331,104 @@ class SelfOtaInstaller(
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .build()
+
+        internal fun downloadArtifactWithClient(
+            url: String,
+            pat: String,
+            destination: File,
+            client: OkHttpClient
+        ): Result<File> = runCatching {
+            val parsed = java.net.URI(url)
+            require(parsed.scheme.equals("https", ignoreCase = true) ||
+                parsed.scheme.equals("http", ignoreCase = true)
+            ) { "OTA artifact URL must use HTTP or HTTPS" }
+            require(parsed.host?.isNotBlank() == true) { "OTA artifact URL must contain a valid host" }
+            val mayAttachPat = shouldAttachGitHubPat(url, pat)
+            val requestBuilder = Request.Builder()
+                .url(url)
+                .header("User-Agent", "ATHENS-Sovereign-OS/3.0")
+            if (mayAttachPat) {
+                requestBuilder.header("Authorization", "Bearer $pat")
+                requestBuilder.header("Accept", "application/vnd.github+json")
+            }
+
+            val safeClient = redirectSafeClient(client)
+            val firstResponse = safeClient.newCall(requestBuilder.get().build()).execute()
+            val downloadResponse = if (firstResponse.isRedirect) {
+                val redirectUrl = firstResponse.use { response ->
+                    val location = response.header("Location")
+                        ?: error("OTA artifact redirect is missing Location")
+                    val resolved = response.request.url.resolve(location)
+                        ?: error("OTA artifact redirect Location is invalid")
+                    require(isSafeArtifactRedirect(resolved)) {
+                        "OTA artifact redirect must use a public HTTPS URL"
+                    }
+                    resolved
+                }
+                // Deliberately construct a fresh request: never copy Authorization or
+                // GitHub-specific headers from the authenticated API request.
+                val redirectRequest = Request.Builder()
+                    .url(redirectUrl)
+                    .header("User-Agent", "ATHENS-Sovereign-OS/3.0")
+                    .get()
+                    .build()
+                safeClient.newCall(redirectRequest).execute()
+            } else {
+                firstResponse
+            }
+
+            downloadResponse.use { response ->
+                require(!response.isRedirect) {
+                    "OTA artifact redirect exceeded the one-hop limit"
+                }
+                if (!response.isSuccessful) {
+                    error("HTTP ${response.code} while downloading OTA artifact")
+                }
+                val bodyStream = response.body?.byteStream()
+                    ?: error("Empty download response body")
+                FileOutputStream(destination).use { output ->
+                    bodyStream.copyTo(output)
+                }
+            }
+            require(destination.exists() && destination.length() > 4L) {
+                "Downloaded artifact is empty"
+            }
+            destination
+        }
+
+        internal fun isSafeArtifactRedirect(url: okhttp3.HttpUrl): Boolean = runCatching {
+            if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty()) {
+                return@runCatching false
+            }
+            val host = url.host.lowercase(Locale.US)
+            if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) {
+                return@runCatching false
+            }
+            val addresses = java.net.InetAddress.getAllByName(host)
+            addresses.isNotEmpty() && addresses.all { address ->
+                if (address.isAnyLocalAddress || address.isLoopbackAddress ||
+                    address.isLinkLocalAddress || address.isSiteLocalAddress ||
+                    address.isMulticastAddress
+                ) {
+                    false
+                } else {
+                    val bytes = address.address
+                    if (address is java.net.Inet4Address) {
+                        val first = bytes[0].toInt() and 0xff
+                        val second = bytes[1].toInt() and 0xff
+                        val third = bytes[2].toInt() and 0xff
+                        !(first == 0 || first == 10 || first == 100 && second in 64..127 ||
+                            first == 169 && second == 254 || first == 172 && second in 16..31 ||
+                            first == 192 && (second == 0 || second == 168) ||
+                            first == 198 && (second == 18 || second == 19 || second == 51 && third == 100) ||
+                            first == 203 && second == 0 && third == 113 || first >= 224)
+                    } else {
+                        val first = bytes[0].toInt() and 0xff
+                        first and 0xfe != 0xfc
+                    }
+                }
+            }
+        }.getOrDefault(false)
 
         fun extractAndValidateApk(downloadedFile: File, outputDir: File): Result<File> =
             runCatching {
