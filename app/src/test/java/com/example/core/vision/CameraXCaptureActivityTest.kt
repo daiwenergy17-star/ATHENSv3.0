@@ -128,7 +128,7 @@ class CameraXCaptureActivityTest {
     fun extractCameraXImageData_closesImageProxyBeforeCancelledLifecycleJobCanStart() {
         val (image, closed) = fakeImageProxy(createJpegBytes())
         val imageData = extractCameraXImageData(image)
-        val controller = Robolectric.buildActivity(CameraXCaptureActivity::class.java).setup()
+        val controller = Robolectric.buildActivity(CameraXCaptureActivity::class.java).create()
         activityControllers += controller
         controller.pause().stop().destroy()
 
@@ -147,7 +147,7 @@ class CameraXCaptureActivityTest {
 
     @Test
     fun launchCameraXBitmapProcessing_activityDestroyedDuringDecode_doesNotDeliverResult() = runBlocking {
-        val controller = Robolectric.buildActivity(CameraXCaptureActivity::class.java).setup()
+        val controller = Robolectric.buildActivity(CameraXCaptureActivity::class.java).create()
         activityControllers += controller
         val decodeStarted = CompletableDeferred<Unit>()
         var delivered = false
