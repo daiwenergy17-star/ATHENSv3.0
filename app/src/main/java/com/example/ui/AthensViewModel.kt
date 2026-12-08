@@ -1238,12 +1238,14 @@ class AthensViewModel(
                 )
 
                 if (activeGenerationJob === ownerJob) {
+                    activeGenerationJob = null
                     _chatStreamState.value = ChatStreamUiState.Idle
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 if (activeGenerationJob === ownerJob) {
+                    activeGenerationJob = null
                     _chatStreamState.value = ChatStreamUiState.Error(
                         error.localizedMessage ?: "DUAL-BRAIN ทำงานไม่สำเร็จครับนายท่าน"
                     )

@@ -56,7 +56,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,7 +65,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import com.example.AthensApplication
+import com.example.AthensServiceContainer
 import com.example.MainActivity
 import com.example.core.permissions.PermissionHelper
 import com.example.core.studio.StudioCaptureBus
@@ -79,86 +80,99 @@ import com.example.ui.theme.HolographicCyan
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.SovereignAmber
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class CameraXCaptureActivity : ComponentActivity() {
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val autoAnalyze = intent?.getBooleanExtra(EXTRA_AUTO_ANALYZE, true) ?: true
         val targetStudio = intent?.getBooleanExtra(EXTRA_TARGET_STUDIO, false) ?: false
         val app = application as AthensApplication
-
         setContent {
             AthensTheme {
                 CameraXViewfinderScreen(
+                    activity = this@CameraXCaptureActivity,
                     autoAnalyzeDefault = autoAnalyze,
                     targetStudio = targetStudio,
-                    onCaptured = { bitmap, prompt, shouldAnalyzeNow ->
-                        val container = app.container
-                        lifecycleScopeLaunch(container, bitmap, prompt, shouldAnalyzeNow, targetStudio)
+                    onCaptured = { bitmap, prompt, shouldAnalyzeNow, onFailure ->
+                        dispatchCapturedBitmap(app.container, bitmap, prompt, shouldAnalyzeNow, targetStudio, onFailure)
                     },
-                    onClose = { finish() }
+                    onClose = { if (isCameraActivityUsable(this@CameraXCaptureActivity)) finish() }
                 )
             }
         }
     }
 
-    private fun lifecycleScopeLaunch(
-        container: com.example.AthensServiceContainer,
+    private fun dispatchCapturedBitmap(
+        container: AthensServiceContainer,
         bitmap: Bitmap,
         prompt: String,
         shouldAnalyzeNow: Boolean,
-        targetStudio: Boolean
+        targetStudio: Boolean,
+        onFailure: (String) -> Unit
     ) {
-        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
-        scope.launch {
-            if (targetStudio) {
-                val encoded = try {
-                    StudioWebGenerator.encodeBitmapForStudio(bitmap)
-                } finally {
-                    if (!bitmap.isRecycled) {
-                        bitmap.recycle()
+        val processingJob = lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                if (!isCameraActivityUsable(this@CameraXCaptureActivity)) return@launch
+                if (targetStudio) {
+                    val encoded = StudioWebGenerator.encodeBitmapForStudio(bitmap)
+                    withContext(Dispatchers.Main.immediate) {
+                        if (!isCameraActivityUsable(this@CameraXCaptureActivity)) return@withContext
+                        StudioCaptureBus.emitCapture(
+                            StudioIncomingCapture(
+                                sourceType = "CAMERA",
+                                imageBase64 = encoded,
+                                mimeType = "image/jpeg",
+                                prompt = prompt.trim()
+                            )
+                        )
+                        val studioIntent = Intent(this@CameraXCaptureActivity, MainActivity::class.java).apply {
+                            putExtra(MainActivity.EXTRA_OPEN_STUDIO, true)
+                            addFlags(
+                                Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            )
+                        }
+                        if (isCameraActivityUsable(this@CameraXCaptureActivity)) {
+                            startActivity(studioIntent)
+                            finish()
+                        }
                     }
-                }
-                StudioCaptureBus.emitCapture(
-                    StudioIncomingCapture(
+                } else {
+                    container.sensoryCortexManager.attachCapturedBitmap(
+                        bitmap = bitmap,
                         sourceType = "CAMERA",
-                        imageBase64 = encoded,
-                        mimeType = "image/jpeg",
-                        prompt = prompt.trim()
+                        label = "CameraX Live Frame"
                     )
-                )
-                withContext(Dispatchers.Main) {
-                    val studioIntent = Intent(this@CameraXCaptureActivity, MainActivity::class.java).apply {
-                        putExtra(MainActivity.EXTRA_OPEN_STUDIO, true)
-                        addFlags(
-                            Intent.FLAG_ACTIVITY_NEW_TASK or
-                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                                Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    if (shouldAnalyzeNow) {
+                        container.voiceCortexCoordinator.dispatchVoicePrompt(
+                            prompt.ifBlank { DEFAULT_CAMERA_PROMPT }
                         )
                     }
-                    startActivity(studioIntent)
-                    finish()
+                    withContext(Dispatchers.Main.immediate) {
+                        if (isCameraActivityUsable(this@CameraXCaptureActivity)) finish()
+                    }
                 }
-                return@launch
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                withContext(Dispatchers.Main.immediate) {
+                    if (isCameraActivityUsable(this@CameraXCaptureActivity)) {
+                        onFailure(error.localizedMessage ?: "Camera capture processing failed")
+                    }
+                }
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
             }
-            container.sensoryCortexManager.attachCapturedBitmap(
-                bitmap = bitmap,
-                sourceType = "CAMERA",
-                label = "CameraX Live Frame"
-            )
-            if (shouldAnalyzeNow) {
-                container.voiceCortexCoordinator.dispatchVoicePrompt(
-                    prompt.ifBlank { DEFAULT_CAMERA_PROMPT }
-                )
-            }
-            withContext(Dispatchers.Main) {
-                finish()
-            }
+        }
+        processingJob.invokeOnCompletion {
+            if (!bitmap.isRecycled) bitmap.recycle()
         }
     }
 
@@ -172,26 +186,23 @@ class CameraXCaptureActivity : ComponentActivity() {
             context: Context,
             autoAnalyze: Boolean = true,
             targetStudio: Boolean = false
-        ): Intent {
-            return Intent(context, CameraXCaptureActivity::class.java).apply {
-                putExtra(EXTRA_AUTO_ANALYZE, autoAnalyze)
-                putExtra(EXTRA_TARGET_STUDIO, targetStudio)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
+        ): Intent = Intent(context, CameraXCaptureActivity::class.java).apply {
+            putExtra(EXTRA_AUTO_ANALYZE, autoAnalyze)
+            putExtra(EXTRA_TARGET_STUDIO, targetStudio)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }
 }
-
 @Composable
 private fun CameraXViewfinderScreen(
+    activity: CameraXCaptureActivity,
     autoAnalyzeDefault: Boolean,
     targetStudio: Boolean,
-    onCaptured: (Bitmap, String, Boolean) -> Unit,
+    onCaptured: (Bitmap, String, Boolean, (String) -> Unit) -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val uiScope = rememberCoroutineScope()
 
     var hasCameraPerm by remember { mutableStateOf(PermissionHelper.hasCameraPermission(context)) }
     var useFrontCamera by remember { mutableStateOf(false) }
@@ -295,7 +306,7 @@ private fun CameraXViewfinderScreen(
                                     imageCapture
                                 )
                             }.onFailure { err ->
-                                errorMessage = "ไม่สามารถเปิด CameraX ได้: ${err.localizedMessage}"
+                                if (isCameraActivityUsable(activity)) errorMessage = "ไม่สามารถเปิด CameraX ได้: ${err.localizedMessage}"
                             }
                         }, executor)
 
@@ -365,16 +376,21 @@ private fun CameraXViewfinderScreen(
                     onClick = {
                         isCapturing = true
                         captureCameraXBitmap(
-                            context = context,
+                            activity = activity,
                             imageCapture = imageCapture,
                             onSuccess = { bmp ->
-                                uiScope.launch {
-                                    onCaptured(bmp, promptText, autoAnalyzeDefault)
-                                }
+                                if (isCameraActivityUsable(activity)) {
+                                    onCaptured(bmp, promptText, autoAnalyzeDefault) { message ->
+                                        isCapturing = false
+                                        errorMessage = message
+                                    }
+                                } else if (!bmp.isRecycled) bmp.recycle()
                             },
                             onError = { msg ->
-                                isCapturing = false
-                                errorMessage = msg
+                                if (isCameraActivityUsable(activity)) {
+                                    isCapturing = false
+                                    errorMessage = msg
+                                }
                             }
                         )
                     },
@@ -405,16 +421,21 @@ private fun CameraXViewfinderScreen(
                         onClick = {
                             isCapturing = true
                             captureCameraXBitmap(
-                                context = context,
+                                activity = activity,
                                 imageCapture = imageCapture,
                                 onSuccess = { bmp ->
-                                    uiScope.launch {
-                                        onCaptured(bmp, promptText, false)
-                                    }
+                                    if (isCameraActivityUsable(activity)) {
+                                        onCaptured(bmp, promptText, false) { message ->
+                                            isCapturing = false
+                                            errorMessage = message
+                                        }
+                                    } else if (!bmp.isRecycled) bmp.recycle()
                                 },
                                 onError = { msg ->
-                                    isCapturing = false
-                                    errorMessage = msg
+                                    if (isCameraActivityUsable(activity)) {
+                                        isCapturing = false
+                                        errorMessage = msg
+                                    }
                                 }
                             )
                         },
@@ -430,47 +451,128 @@ private fun CameraXViewfinderScreen(
     }
 }
 
+internal data class CameraXImageData(val compressedBytes: ByteArray, val rotationDegrees: Int)
+internal data class CameraXDecodedBitmap(val bitmap: Bitmap, val decodeThread: Thread)
+
+internal fun isCameraActivityUsable(activity: ComponentActivity): Boolean =
+    !activity.isFinishing && !activity.isDestroyed
+
+internal fun extractCameraXImageData(image: ImageProxy): CameraXImageData? {
+    try {
+        val buffer = image.planes.firstOrNull()?.buffer ?: return null
+        val duplicate = buffer.duplicate()
+        val bytes = ByteArray(duplicate.remaining())
+        duplicate.get(bytes)
+        return CameraXImageData(bytes, image.imageInfo.rotationDegrees)
+    } finally {
+        image.close()
+    }
+}
+
+internal suspend fun decodeAndRotateCameraXImage(imageData: CameraXImageData): CameraXDecodedBitmap? =
+    withContext(Dispatchers.IO) {
+        val decoded = BitmapFactory.decodeByteArray(
+            imageData.compressedBytes, 0, imageData.compressedBytes.size
+        ) ?: return@withContext null
+        val rotation = ((imageData.rotationDegrees % 360) + 360) % 360
+        if (rotation == 0) {
+            CameraXDecodedBitmap(decoded, Thread.currentThread())
+        } else {
+            val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+            try {
+                val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+                if (rotated !== decoded) decoded.recycle()
+                CameraXDecodedBitmap(rotated, Thread.currentThread())
+            } catch (error: Exception) {
+                if (!decoded.isRecycled) decoded.recycle()
+                throw error
+            }
+        }
+    }
+
+internal fun launchCameraXBitmapProcessing(
+    activity: ComponentActivity,
+    imageData: CameraXImageData,
+    decoder: suspend (CameraXImageData) -> CameraXDecodedBitmap? = ::decodeAndRotateCameraXImage,
+    onSuccess: (Bitmap) -> Unit,
+    onError: (String) -> Unit
+): Job = activity.lifecycleScope.launch {
+    var decodedBitmap: Bitmap? = null
+    var delivered = false
+    try {
+        val decoded = decoder(imageData)
+            ?: throw IllegalStateException("ไม่สามารถแปลงภาพจาก CameraX ได้ครับนายท่าน")
+        decodedBitmap = decoded.bitmap
+        withContext(Dispatchers.Main.immediate) {
+            if (isCameraActivityUsable(activity)) {
+                onSuccess(decoded.bitmap)
+                delivered = true
+            }
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        withContext(Dispatchers.Main.immediate) {
+            if (isCameraActivityUsable(activity)) onError(error.localizedMessage ?: "Camera capture error")
+        }
+    } finally {
+        if (!delivered) decodedBitmap?.let { if (!it.isRecycled) it.recycle() }
+    }
+}
+
+internal fun processCameraXCapturedImage(
+    activity: ComponentActivity,
+    image: ImageProxy,
+    onSuccess: (Bitmap) -> Unit,
+    onError: (String) -> Unit
+): Job? {
+    val imageData = try {
+        extractCameraXImageData(image)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        if (isCameraActivityUsable(activity)) {
+            onError(error.localizedMessage ?: "Camera capture error")
+        }
+        return null
+    }
+
+    if (imageData == null) {
+        if (isCameraActivityUsable(activity)) {
+            onError("ไม่สามารถอ่านข้อมูลภาพจาก CameraX ได้ครับนายท่าน")
+        }
+        return null
+    }
+
+    return launchCameraXBitmapProcessing(
+        activity = activity,
+        imageData = imageData,
+        onSuccess = onSuccess,
+        onError = onError
+    )
+}
+
 private fun captureCameraXBitmap(
-    context: Context,
+    activity: CameraXCaptureActivity,
     imageCapture: ImageCapture,
     onSuccess: (Bitmap) -> Unit,
     onError: (String) -> Unit
 ) {
-    val executor = ContextCompat.getMainExecutor(context)
     imageCapture.takePicture(
-        executor,
+        ContextCompat.getMainExecutor(activity),
         object : ImageCapture.OnImageCapturedCallback() {
             override fun onCaptureSuccess(image: ImageProxy) {
-                runCatching {
-                    val bmp = imageProxyToRotatedBitmap(image)
-                    image.close()
-                    if (bmp != null) {
-                        onSuccess(bmp)
-                    } else {
-                        onError("ไม่สามารถแปลงภาพจาก CameraX ได้ครับนายท่าน")
-                    }
-                }.onFailure { err ->
-                    runCatching { image.close() }
-                    onError(err.localizedMessage ?: "Camera capture error")
-                }
+                processCameraXCapturedImage(
+                    activity = activity,
+                    image = image,
+                    onSuccess = onSuccess,
+                    onError = onError
+                )
             }
 
             override fun onError(exception: ImageCaptureException) {
-                onError(exception.localizedMessage ?: "CameraX capture failed")
+                if (isCameraActivityUsable(activity)) onError(exception.localizedMessage ?: "CameraX capture failed")
             }
         }
     )
-}
-
-private fun imageProxyToRotatedBitmap(image: ImageProxy): Bitmap? {
-    val buffer = image.planes.firstOrNull()?.buffer ?: return null
-    val bytes = ByteArray(buffer.remaining())
-    buffer.get(bytes)
-    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
-    val rotation = image.imageInfo.rotationDegrees
-    if (rotation == 0) return decoded
-    val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-    val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
-    if (rotated !== decoded) decoded.recycle()
-    return rotated
 }
