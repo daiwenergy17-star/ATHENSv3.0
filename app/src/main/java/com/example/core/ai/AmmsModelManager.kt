@@ -11,6 +11,7 @@ import com.example.data.local.LocalModelDao
 import com.example.data.local.LocalModelEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -276,11 +277,12 @@ class AmmsModelManager(
             )
             Result.success(updated)
         } catch (e: CancellationException) {
-            val previous = existing
-            if (previous != null) {
-                localModelDao.upsertModel(previous)
-            } else {
-                localModelDao.upsertModel(downloadingEntity.copy(status = "CATALOG", errorMessage = "Cancelled"))
+            withContext(NonCancellable) {
+                if (existing != null) {
+                    localModelDao.upsertModel(existing)
+                } else {
+                    localModelDao.upsertModel(downloadingEntity.copy(status = "CATALOG", errorMessage = "Cancelled"))
+                }
             }
             throw e
         } catch (e: Exception) {
