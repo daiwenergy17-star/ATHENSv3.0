@@ -64,18 +64,18 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 // Luxury Minimalist Dark Palette (Obsidian & Champagne Gold)
-private val ObsidianMatte = Color(0xFF0D0D10)
-private val CharcoalPill = Color(0xFF17171D)
-private val ChampagneGold = Color(0xFFD4C3A3)
+private val ObsidianMatte = Color(0xFF000000)
+private val CharcoalPill = Color(0xFF171615)
+private val ChampagneGold = Color(0xFFE6C687)
 private val ChampagneGoldDim = Color(0xFF9E8F74)
 private val ChampagneGoldTint = Color(0xFF3A3124)
-private val OrbCyan = Color(0xFF4FE3F5)
-private val OrbEmerald = Color(0xFF52E5A8)
-private val OrbAmberGlow = Color(0xFFE6C896)
+private val OrbCyan = Color(0xFFE6C687)
+private val OrbEmerald = Color(0xFFD8B992)
+private val OrbAmberGlow = Color(0xFFB8965A)
 private val OrbCrimson = Color(0xFFFF5A6E)
 private val OrbInterrupted = Color(0xFFFF9B54)
 private val TextPrimaryLight = Color(0xFFF3F1EC)
-private val TextMutedLabel = Color(0xFF8B8A92)
+private val TextMutedLabel = Color(0xFF8C7E6D)
 
 @Immutable
 data class OrbDashboardState(
@@ -560,8 +560,8 @@ fun HolographicVoiceOrb(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFF152530),
-                            Color(0xFF0E151C),
+                            Color(0xFF15120E),
+                            Color(0xFF100E0B),
                             ObsidianMatte
                         ),
                         center = Offset(center.x - radius * 0.15f, center.y - radius * 0.15f),

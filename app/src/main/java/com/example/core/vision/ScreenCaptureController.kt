@@ -18,6 +18,7 @@ import android.view.WindowManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.nio.ByteBuffer
 
 class ScreenCaptureController(
     private val context: Context,
@@ -142,26 +143,51 @@ class ScreenCaptureController(
 
     private fun imageToBitmap(image: Image): Bitmap {
         val plane = image.planes[0]
-        val buffer = plane.buffer
-        val pixelStride = plane.pixelStride
-        val rowStride = plane.rowStride
-        val rowPadding = rowStride - pixelStride * image.width
-        val rawBitmap = Bitmap.createBitmap(
-            image.width + rowPadding / pixelStride,
-            image.height,
-            Bitmap.Config.ARGB_8888
+        return imageBufferToBitmap(
+            buffer = plane.buffer,
+            imageWidth = image.width,
+            imageHeight = image.height,
+            rowStride = plane.rowStride,
+            pixelStride = plane.pixelStride
         )
-        rawBitmap.copyPixelsFromBuffer(buffer)
-        return if (rawBitmap.width != image.width || rawBitmap.height != image.height) {
-            val cropped = Bitmap.createBitmap(rawBitmap, 0, 0, image.width, image.height)
-            rawBitmap.recycle()
-            cropped
-        } else {
-            rawBitmap
-        }
     }
 
     companion object {
         private const val TAG = "ScreenCaptureController"
+    }
+}
+
+
+internal fun imageBufferToBitmap(
+    buffer: ByteBuffer,
+    imageWidth: Int,
+    imageHeight: Int,
+    rowStride: Int,
+    pixelStride: Int
+): Bitmap {
+    require(imageWidth > 0 && imageHeight > 0) { "Image dimensions must be positive." }
+    require(pixelStride > 0) { "Pixel stride must be positive." }
+
+    buffer.rewind()
+    val rowPadding = rowStride - pixelStride * imageWidth
+    val paddedColumns = (rowPadding / pixelStride).coerceAtLeast(0)
+    val rawBitmap = Bitmap.createBitmap(
+        imageWidth + paddedColumns,
+        imageHeight,
+        Bitmap.Config.ARGB_8888
+    )
+    var keepRawBitmap = false
+    try {
+        require(buffer.remaining() >= rawBitmap.byteCount) {
+            "Image buffer is too small: " + buffer.remaining() + " bytes available, " + rawBitmap.byteCount + " required."
+        }
+        rawBitmap.copyPixelsFromBuffer(buffer)
+        if (rawBitmap.width == imageWidth && rawBitmap.height == imageHeight) {
+            keepRawBitmap = true
+            return rawBitmap
+        }
+        return Bitmap.createBitmap(rawBitmap, 0, 0, imageWidth, imageHeight)
+    } finally {
+        if (!keepRawBitmap && !rawBitmap.isRecycled) rawBitmap.recycle()
     }
 }

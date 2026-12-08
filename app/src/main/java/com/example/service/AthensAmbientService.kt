@@ -40,6 +40,7 @@ import com.example.core.voice.GeminiLiveConnectionStatus
 import com.example.core.voice.GeminiLiveSessionState
 import com.example.core.voice.GeminiLiveWebSocketClient
 import com.example.core.voice.LiveAudioRecordManager
+import com.example.core.voice.LiveAudioPlayback
 import com.example.core.voice.LiveAudioTrackPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -156,9 +157,6 @@ class AthensAmbientService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_ATTACH_MEDIA_PROJECTION) {
-            mediaProjectionFgsRequested = true
-        }
         promoteToForeground(voiceCortex.state.value)
 
         when (intent?.action) {
@@ -204,22 +202,26 @@ class AthensAmbientService : Service() {
                 val targetStudio = intent.getBooleanExtra(EXTRA_TARGET_STUDIO, false)
                 val prompt = intent.getStringExtra(EXTRA_PROMPT)
                     ?: if (targetStudio) "" else ScreenCaptureConsentActivity.DEFAULT_SCREEN_PROMPT
-                if (resultCode == Activity.RESULT_OK && projectionData != null) {
-                    val attached = screenCaptureController.attachProjection(resultCode, projectionData)
-                    if (attached) {
-                        captureAndAnalyzeScreenFrame(
-                            initialDelayMs = 200L,
-                            autoAnalyze = autoAnalyze,
-                            prompt = prompt,
-                            targetStudio = targetStudio
-                        )
-                    } else {
+                val attached = attachProjectionWithForegroundGuard(
+                    resultCode = resultCode,
+                    projectionData = projectionData,
+                    requestMediaProjectionForeground = {
+                        mediaProjectionFgsRequested = true
+                        promoteToForeground(voiceCortex.state.value)
+                    },
+                    attachProjection = screenCaptureController::attachProjection,
+                    resetMediaProjectionForeground = {
                         mediaProjectionFgsRequested = false
                         promoteToForeground(voiceCortex.state.value)
                     }
-                } else {
-                    mediaProjectionFgsRequested = false
-                    promoteToForeground(voiceCortex.state.value)
+                )
+                if (attached) {
+                    captureAndAnalyzeScreenFrame(
+                        initialDelayMs = 200L,
+                        autoAnalyze = autoAnalyze,
+                        prompt = prompt,
+                        targetStudio = targetStudio
+                    )
                 }
             }
             ACTION_STOP_SERVICE -> {
@@ -502,14 +504,21 @@ class AthensAmbientService : Service() {
                 // Promote with the microphone type before opening AudioRecord.
                 liveSessionRequested = true
                 promoteToForeground(voiceCortex.state.value, liveMicActive = true)
-                val client = GeminiLiveWebSocketClient(
-                    apiKey = apiKey,
-                    audioPlayback = LiveAudioTrackPlayer(),
-                    model = settings.liveModelId,
-                    systemInstruction = liveInstruction,
-                    toolRegistry = if (settings.automaticToolCalling) app.container.toolRegistry else null
-                )
-                liveClient = client
+                val client = withLiveAudioPlaybackOwnership(
+                    playback = LiveAudioTrackPlayer(),
+                    onTransferFailure = {
+                        liveSessionRequested = false
+                        promoteToForeground(voiceCortex.state.value, liveMicActive = false)
+                    }
+                ) { playback ->
+                    GeminiLiveWebSocketClient(
+                        apiKey = apiKey,
+                        audioPlayback = playback,
+                        model = settings.liveModelId,
+                        systemInstruction = liveInstruction,
+                        toolRegistry = if (settings.automaticToolCalling) app.container.toolRegistry else null
+                    ).also { liveClient = it }
+                }
                 liveStateObserverJob = launch {
                     client.state.collect { state -> _liveSessionState.value = state }
                 }
@@ -531,6 +540,11 @@ class AthensAmbientService : Service() {
                     }
                 }
             } catch (cancelled: CancellationException) {
+                if (liveClient == null) {
+                    liveSessionRequested = false
+                    _liveMicAmplitude.value = 0f
+                    promoteToForeground(voiceCortex.state.value, liveMicActive = false)
+                }
                 throw cancelled
             } catch (error: Throwable) {
                 _liveSessionState.value = GeminiLiveSessionState(
@@ -700,5 +714,49 @@ class AthensAmbientService : Service() {
             }
             ContextCompat.startForegroundService(context, intent)
         }
+    }
+}
+
+
+internal fun attachProjectionWithForegroundGuard(
+    resultCode: Int,
+    projectionData: Intent?,
+    requestMediaProjectionForeground: () -> Unit,
+    attachProjection: (Int, Intent) -> Boolean,
+    resetMediaProjectionForeground: () -> Unit
+): Boolean {
+    if (resultCode != Activity.RESULT_OK || projectionData == null) {
+        resetMediaProjectionForeground()
+        return false
+    }
+
+    requestMediaProjectionForeground()
+    val attached = try {
+        attachProjection(resultCode, projectionData)
+    } catch (error: Throwable) {
+        resetMediaProjectionForeground()
+        throw error
+    }
+    if (!attached) resetMediaProjectionForeground()
+    return attached
+}
+
+internal inline fun <T : LiveAudioPlayback, R> withLiveAudioPlaybackOwnership(
+    playback: T,
+    onTransferFailure: () -> Unit,
+    transfer: (T) -> R
+): R {
+    return try {
+        transfer(playback)
+    } catch (error: Throwable) {
+        runCatching { playback.release() }
+            .exceptionOrNull()
+            ?.takeIf { it !== error }
+            ?.let(error::addSuppressed)
+        runCatching(onTransferFailure)
+            .exceptionOrNull()
+            ?.takeIf { it !== error }
+            ?.let(error::addSuppressed)
+        throw error
     }
 }
