@@ -8,8 +8,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.room.Room
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.example.AthensApplication
+import import com.example.core.ai.AmmsModelManager
+import import com.example.core.ai.IntelligenceRouter
 import com.example.core.autonomous.DynamicScriptSandbox
 import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.proactive.ProactiveAlertBus
@@ -17,11 +20,17 @@ import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.telemetry.ResourceGuard
 import com.example.core.tools.SovereignToolRegistry
 import com.example.data.local.AthensDatabase
+import com.example.data.local.AuditLogDao
+import com.example.data.repository.AthensRepository
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.SovereignPreferences
 import com.example.data.local.SovereignSettings
 import com.example.core.vision.SensoryCortexSnapshot
 import com.example.core.voice.VoiceCortexState
+import com.example.core.voice.VoiceCortexCoordinator
+import com.example.ui.AthensViewModel
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
 import com.example.ui.ChatStatusFormatter
 import com.example.ui.ChatStreamUiState
 import com.example.ui.components.BrainDotsLoader
@@ -64,6 +73,8 @@ class DualBrainAndLiveStatusTest {
     private lateinit var preferences: SovereignPreferences
     private lateinit var telemetry: DeviceTelemetryCollector
     private val testScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val viewModelStore = ViewModelStore()
+    private val testVoiceCoordinators = mutableListOf<VoiceCortexCoordinator>()
 
     @Before
     fun setUp() {
@@ -87,6 +98,9 @@ class DualBrainAndLiveStatusTest {
 
     @After
     fun tearDown() {
+        viewModelStore.clear()
+        testVoiceCoordinators.forEach { it.shutdownForTests() }
+        testVoiceCoordinators.clear()
         runBlocking { testScope.coroutineContext[kotlinx.coroutines.Job]?.cancelAndJoin() }
         runCatching { db.close() }
         runBlocking {
@@ -236,48 +250,87 @@ class DualBrainAndLiveStatusTest {
     }
 
     @Test
-    fun dualBrainPipeline_clearsActiveStatusWhenAuditPersistenceThrows() = runBlocking {
-        val orchestrator = createRecoveryTestOrchestrator(
-            localInvoker = { _, _ -> Result.success("return 42") }
+    fun dualBrainViewModel_recoversChatAndAcceptsNextPromptAfterPipelineException() = runBlocking {
+        val viewModel = createRecoveryViewModel(
+            localInvoker = { _, _ -> Result.success("return 42") },
+            pipelineAuditDao = failingAuditLogDao()
         )
-        db.close()
 
-        val failure = runCatching {
-            orchestrator.runPipeline(
-                mode = DualBrainPipeline.OFFLINE_DIRECT,
-                prompt = "ทดสอบการกู้คืนสถานะเมื่อบันทึก Audit ล้มเหลว"
-            )
+        viewModel.runDualBrainPipeline("OFFLINE_DIRECT", "force audit persistence failure")
+        val failedState = withTimeout(5_000L) {
+            viewModel.chatStreamState.first { it is ChatStreamUiState.Error }
         }
+        assertTrue("Dual-Brain exception should surface as a recoverable chat error", failedState is ChatStreamUiState.Error)
 
-        assertTrue("Expected Room persistence to fail after database close", failure.isFailure)
-        assertFalse("Dual-Brain status must not remain active after an exception", orchestrator.status.value.isActive)
+        viewModel.sendPrompt("prompt after Dual-Brain failure")
+        assertTrue(
+            "A subsequent prompt must be accepted instead of being rejected as busy",
+            viewModel.chatStreamState.value is ChatStreamUiState.Routing
+        )
+        withTimeout(5_000L) {
+            viewModel.chatStreamState.first { it is ChatStreamUiState.Error || it is ChatStreamUiState.Idle }
+        }
     }
 
     @Test
-    fun dualBrainPipeline_clearsActiveStatusWhenCoroutineIsCancelled() = runBlocking {
-        val started = CompletableDeferred<Unit>()
-        val orchestrator = createRecoveryTestOrchestrator(
+    fun dualBrainViewModel_cancelledOldJobCannotOverwriteNewJobState() = runBlocking {
+        val firstStarted = CompletableDeferred<Unit>()
+        val secondStarted = CompletableDeferred<Unit>()
+        val completeSecond = CompletableDeferred<Result<String>>()
+        val invocationCount = AtomicInteger()
+        val viewModel = createRecoveryViewModel(
             localInvoker = { _, _ ->
-                started.complete(Unit)
-                awaitCancellation()
+                when (invocationCount.incrementAndGet()) {
+                    1 -> {
+                        firstStarted.complete(Unit)
+                        awaitCancellation()
+                    }
+                    else -> {
+                        secondStarted.complete(Unit)
+                        completeSecond.await()
+                    }
+                }
             }
         )
-        val job = testScope.launch {
-            orchestrator.runPipeline(
-                mode = DualBrainPipeline.OFFLINE_DIRECT,
-                prompt = "ทดสอบ Cancellation ระหว่าง Local Coder"
-            )
+
+        viewModel.runDualBrainPipeline("OFFLINE_DIRECT", "first cancellable run")
+        withTimeout(5_000L) { firstStarted.await() }
+        viewModel.stopGeneration()
+
+        viewModel.runDualBrainPipeline("OFFLINE_DIRECT", "new run after cancellation")
+        withTimeout(5_000L) { secondStarted.await() }
+        assertTrue(
+            "The new job must retain Routing while its predecessor finishes cancellation",
+            viewModel.chatStreamState.value is ChatStreamUiState.Routing
+        )
+
+        completeSecond.complete(Result.success("return 42"))
+        withTimeout(5_000L) {
+            viewModel.chatStreamState.first { it is ChatStreamUiState.Idle }
         }
-
-        withTimeout(5_000L) { started.await() }
-        job.cancelAndJoin()
-
-        assertFalse("Dual-Brain status must be inactive after cancellation", orchestrator.status.value.isActive)
     }
 
-    private fun createRecoveryTestOrchestrator(
-        localInvoker: DualBrainLocalInvoker
-    ): DualBrainOrchestrator {
+    private fun failingAuditLogDao(): AuditLogDao {
+        val delegate = db.auditLogDao()
+        return Proxy.newProxyInstance(
+            AuditLogDao::class.java.classLoader,
+            arrayOf(AuditLogDao::class.java)
+        ) { _, method, args ->
+            if (method.name == "insertLog") {
+                throw IllegalStateException("Injected Dual-Brain audit persistence failure")
+            }
+            try {
+                method.invoke(delegate, *(args ?: emptyArray()))
+            } catch (error: InvocationTargetException) {
+                throw error.targetException
+            }
+        } as AuditLogDao
+    }
+
+    private fun createRecoveryViewModel(
+        localInvoker: DualBrainLocalInvoker,
+        pipelineAuditDao: AuditLogDao = db.auditLogDao()
+    ): AthensViewModel {
         val guard = ResourceGuard(telemetry)
         val memoryManager = TotalRecallMemoryManager(db.memoryDao(), db.auditLogDao(), context.packageName)
         val registry = SovereignToolRegistry(
@@ -291,15 +344,52 @@ class DualBrainAndLiveStatusTest {
         val localEngine = LocalInferenceEngine(guard, registry)
         val geminiClient = GeminiRestClient(registry, db.auditLogDao())
         val sandbox = DynamicScriptSandbox(telemetry, db.auditLogDao(), memoryManager)
-        return DualBrainOrchestrator(
+        val orchestrator = DualBrainOrchestrator(
+            preferences = preferences,
+            telemetryCollector = telemetry,
+            geminiRestClient = geminiClient,
+            localInferenceEngine = localEngine,
+            auditLogDao = pipelineAuditDao,
+            dynamicScriptSandbox = sandbox,
+            customLocalInvoker = localInvoker
+        )
+        val router = IntelligenceRouter(
             preferences = preferences,
             telemetryCollector = telemetry,
             geminiRestClient = geminiClient,
             localInferenceEngine = localEngine,
             auditLogDao = db.auditLogDao(),
-            dynamicScriptSandbox = sandbox,
-            customLocalInvoker = localInvoker
+            totalRecallMemoryManager = memoryManager
         )
+        val ammsModelManager = AmmsModelManager(
+            context = context,
+            localModelDao = db.localModelDao(),
+            auditLogDao = db.auditLogDao(),
+            resourceGuard = guard,
+            localInferenceEngine = localEngine
+        )
+        val repository = AthensRepository(
+            database = db,
+            preferences = preferences,
+            telemetryCollector = telemetry,
+            router = router,
+            ammsModelManager = ammsModelManager,
+            localInferenceEngine = localEngine,
+            geminiRestClient = geminiClient,
+            totalRecallMemoryManager = memoryManager,
+            dynamicScriptSandbox = sandbox,
+            dualBrainOrchestrator = orchestrator
+        )
+        val voiceCoordinator = VoiceCortexCoordinator(
+            context = context,
+            preferences = preferences,
+            repository = repository,
+            auditLogDao = db.auditLogDao()
+        )
+        testVoiceCoordinators += voiceCoordinator
+        return AthensViewModel(repository, voiceCoordinator).also {
+            viewModelStore.put("dual-brain-recovery", it)
+        }
     }
 
 }
