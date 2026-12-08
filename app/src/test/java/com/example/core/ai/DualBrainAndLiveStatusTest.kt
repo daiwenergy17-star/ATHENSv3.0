@@ -269,10 +269,19 @@ class DualBrainAndLiveStatusTest {
 
         val nextPrompt = "prompt after Dual-Brain failure"
         viewModel.sendPrompt(nextPrompt)
-        withTimeout(5_000L) {
+        val nextPromptObserved = CompletableDeferred<Unit>()
+        launch {
             viewModel.chatMessages.first { messages ->
                 messages.any { it.role == "user" && it.content.contains(nextPrompt) }
             }
+            nextPromptObserved.complete(Unit)
+        }
+        withTimeout(5_000L) {
+            while (!nextPromptObserved.isCompleted) {
+                ShadowLooper.idleMainLooper()
+                kotlinx.coroutines.delay(10L)
+            }
+            nextPromptObserved.await()
         }
         withTimeout(5_000L) {
             viewModel.chatStreamState.first { it is ChatStreamUiState.Error || it is ChatStreamUiState.Idle }

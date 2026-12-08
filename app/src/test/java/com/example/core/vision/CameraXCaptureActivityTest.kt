@@ -1,6 +1,5 @@
 package com.example.core.vision
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Bitmap.CompressFormat
 import android.graphics.ImageFormat
@@ -27,8 +26,6 @@ import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import androidx.test.core.app.ApplicationProvider
-import com.example.AthensApplication
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.android.controller.ActivityController
@@ -57,13 +54,6 @@ class CameraXCaptureActivityTest {
                 runCatching { controller.pause() }
                 runCatching { controller.stop() }
                 runCatching { controller.destroy() }
-            }
-
-            val app = ApplicationProvider.getApplicationContext<Context>() as? AthensApplication
-            if (app != null) {
-                runBlocking {
-                    withTimeout(5_000L) { app.shutdownForTests() }
-                }
             }
 
             runBlocking {
