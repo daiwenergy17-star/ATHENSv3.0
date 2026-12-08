@@ -14,6 +14,7 @@ import com.example.AthensApplication
 import com.example.core.autonomous.DynamicScriptSandbox
 import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.proactive.ProactiveAlertBus
+import com.example.core.studio.StudioWebGenerator
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.telemetry.ResourceGuard
 import com.example.core.tools.SovereignToolRegistry
@@ -27,6 +28,7 @@ import com.example.core.vision.SensoryCortexSnapshot
 import com.example.core.voice.VoiceCortexCoordinator
 import com.example.core.voice.VoiceCortexState
 import com.example.ui.AthensViewModel
+import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
 import java.util.concurrent.Executors
@@ -49,6 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertFalse
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -255,6 +258,100 @@ class DualBrainAndLiveStatusTest {
     }
 
     @Test
+    fun sendPrompt_cancelledPreviousOwnerCannotOverwriteImmediatelyStartedPrompt() = runBlocking {
+        val firstStarted = CompletableDeferred<Unit>()
+        val secondStarted = CompletableDeferred<Unit>()
+        val completeSecond = CompletableDeferred<Unit>()
+        val viewModel = createRecoveryViewModel(localInvoker = { _, _ -> Result.success("return 42") })
+        viewModel.chatStreamOverrideForTests = { prompt ->
+            flow {
+                if (prompt == "first prompt") {
+                    firstStarted.complete(Unit)
+                    awaitCancellation()
+                } else {
+                    secondStarted.complete(Unit)
+                    completeSecond.await()
+                    emit(RouterStreamEvent.Completed(
+                        engine = ResolvedEngine.CLOUD_GEMINI,
+                        fullText = "second prompt completed",
+                        toolsUsed = emptyList(),
+                        latencyMs = 1L
+                    ))
+                }
+            }
+        }
+
+        viewModel.sendPrompt("first prompt")
+        withTimeout(5_000L) { firstStarted.await() }
+        viewModel.stopGeneration()
+        viewModel.sendPrompt("second prompt")
+        withTimeout(5_000L) { secondStarted.await() }
+        assertTrue(
+            "The cancelled first prompt must not replace the second prompt's Routing state",
+            viewModel.chatStreamState.value is ChatStreamUiState.Routing
+        )
+
+        completeSecond.complete(Unit)
+        withTimeout(5_000L) { viewModel.chatStreamState.first { it is ChatStreamUiState.Idle } }
+        assertTrue("The second prompt must complete after cancellation", viewModel.chatStreamState.value is ChatStreamUiState.Idle)
+    }
+
+    @Test
+    fun sendPrompt_exceptionReleasesOwnerAndAcceptsNextPrompt() = runBlocking {
+        val invocationCount = AtomicInteger()
+        val viewModel = createRecoveryViewModel(localInvoker = { _, _ -> Result.success("return 42") })
+        viewModel.chatStreamOverrideForTests = {
+            flow {
+                if (invocationCount.incrementAndGet() == 1) {
+                    throw IllegalStateException("Injected prompt stream failure")
+                }
+                emit(RouterStreamEvent.Completed(
+                    engine = ResolvedEngine.CLOUD_GEMINI,
+                    fullText = "recovered prompt",
+                    toolsUsed = emptyList(),
+                    latencyMs = 1L
+                ))
+            }
+        }
+
+        viewModel.sendPrompt("prompt that fails")
+        val error = withTimeout(5_000L) {
+            viewModel.chatStreamState.first { it is ChatStreamUiState.Error }
+        }
+        assertTrue("Unexpected prompt failure must be surfaced", error is ChatStreamUiState.Error)
+
+        viewModel.sendPrompt("prompt after failure")
+        withTimeout(5_000L) { viewModel.chatStreamState.first { it is ChatStreamUiState.Idle } }
+        assertEquals("A subsequent prompt must reach the stream provider", 2, invocationCount.get())
+    }
+
+    @Test
+    fun runStudioGeneration_unexpectedExceptionClearsGeneratingAndRecordsLastError() = runBlocking {
+        val studioGenerator = StudioWebGenerator(
+            storageRootDir = File(context.cacheDir, "studio-state-integrity-${System.nanoTime()}")
+        )
+        val viewModel = createRecoveryViewModel(
+            localInvoker = { _, _ -> Result.success("return 42") },
+            studioWebGenerator = studioGenerator
+        )
+        viewModel.studioGenerationOverrideForTests = {
+            throw IllegalStateException("Injected unexpected Studio generation failure")
+        }
+
+        viewModel.submitStudioPrompt("generate a test page")
+        withTimeout(5_000L) {
+            viewModel.studioState.first { it.lastError != null && !it.isGenerating }
+        }
+        assertFalse("Unexpected Studio exceptions must clear the generating indicator", viewModel.studioState.value.isGenerating)
+        assertEquals(
+            "Unexpected Studio exceptions must be retained as lastError",
+            "Injected unexpected Studio generation failure",
+            viewModel.studioState.value.lastError
+        )
+        assertTrue(viewModel.studioState.value.isFeedbackError)
+    }
+
+    @Test
     fun dualBrainViewModel_recoversChatAndAcceptsNextPromptAfterPipelineException() = runBlocking {
         val viewModel = createRecoveryViewModel(
             localInvoker = { _, _ -> Result.success("return 42") },
@@ -347,7 +444,8 @@ class DualBrainAndLiveStatusTest {
 
     private fun createRecoveryViewModel(
         localInvoker: DualBrainLocalInvoker,
-        pipelineAuditDao: AuditLogDao = db.auditLogDao()
+        pipelineAuditDao: AuditLogDao = db.auditLogDao(),
+        studioWebGenerator: StudioWebGenerator? = null
     ): AthensViewModel {
         val guard = ResourceGuard(telemetry)
         val memoryManager = TotalRecallMemoryManager(db.memoryDao(), db.auditLogDao(), context.packageName)
@@ -396,7 +494,8 @@ class DualBrainAndLiveStatusTest {
             geminiRestClient = geminiClient,
             totalRecallMemoryManager = memoryManager,
             dynamicScriptSandbox = sandbox,
-            dualBrainOrchestrator = orchestrator
+            dualBrainOrchestrator = orchestrator,
+            studioWebGenerator = studioWebGenerator
         )
         val voiceCoordinator = VoiceCortexCoordinator(
             context = context,
