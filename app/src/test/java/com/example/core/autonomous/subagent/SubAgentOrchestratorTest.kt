@@ -2,6 +2,8 @@ package com.example.core.autonomous.subagent
 
 import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
+import com.example.data.local.RoutingPolicy
+import com.example.data.local.SovereignSettings
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -54,6 +56,25 @@ class SubAgentOrchestratorTest {
         "create_sub_agent",
         "delete_sub_agent"
     )
+
+    @Test
+    fun placeholderApiKeyIsRejectedInsteadOfBeingSentToGemini() {
+        val orchestrator = SubAgentOrchestrator(profileStore = newStore())
+        assertEquals(null, orchestrator.resolveCloudCredentials(
+            SovereignSettings(customGeminiApiKey = "MY_GEMINI_API_KEY")
+        ))
+    }
+
+    @Test
+    fun localOnlyPolicyNeverResolvesCloudCredentialsEvenWhenKeyExists() {
+        val orchestrator = SubAgentOrchestrator(profileStore = newStore())
+        assertEquals(null, orchestrator.resolveCloudCredentials(
+            SovereignSettings(
+                routingPolicy = RoutingPolicy.LOCAL_ONLY,
+                customGeminiApiKey = "valid-test-key"
+            )
+        ))
+    }
 
     @Test
     fun executeMission_conjuresEphemeralSubAgentWithValidatedToolsAndLogsAudit() = runBlocking {

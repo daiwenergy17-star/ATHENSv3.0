@@ -177,26 +177,32 @@ class GeminiLiveWebSocketClient(
 
     private fun createListener() = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (this@GeminiLiveWebSocketClient.webSocket !== webSocket) return
             // Gemini requires setup to be the first frame sent by the client.
             val sent = webSocket.send(buildSetupMessage())
-            if (!sent) {
-                setError("Unable to send Gemini Live setup frame.")
-            }
+            if (!sent) setError("Unable to send Gemini Live setup frame.")
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            if (this@GeminiLiveWebSocketClient.webSocket !== webSocket) return
             handleServerMessage(text)
         }
 
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            clearPendingAudio()
-            setError(t.message ?: "Gemini Live WebSocket connection failed.")
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            if (this@GeminiLiveWebSocketClient.webSocket !== webSocket) return
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            if (this@GeminiLiveWebSocketClient.webSocket !== webSocket) return
             this@GeminiLiveWebSocketClient.webSocket = null
             clearPendingAudio()
             _state.value = GeminiLiveSessionState(status = GeminiLiveConnectionStatus.Disconnected)
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            if (this@GeminiLiveWebSocketClient.webSocket !== webSocket) return
+            clearPendingAudio()
+            setError(t.message ?: "Gemini Live WebSocket connection failed.")
         }
     }
 

@@ -21,6 +21,41 @@ import java.util.Base64
 class GeminiLiveWebSocketClientTest {
 
     @Test
+    fun staleSocketCallbacksAfterReconnectDoNotDisconnectOrClearActiveSocket() = runTest {
+        val factory = FakeSocketFactory()
+        val playback = FakeAudioPlayback()
+        val client = newClient(factory, playback, StandardTestDispatcher(testScheduler))
+        try {
+            client.connect()
+            val old = factory.connections.single()
+            old.second.onOpen(old.first, switchingProtocols(old.first))
+            old.second.onMessage(old.first, """{"setupComplete":{}}""")
+            assertTrue(client.state.value.isSetupComplete)
+
+            client.disconnect()
+            client.connect()
+            val active = factory.connections.last()
+            assertEquals(2, factory.connections.size)
+            active.second.onOpen(active.first, switchingProtocols(active.first))
+            active.second.onMessage(active.first, """{"setupComplete":{}}""")
+            assertEquals(GeminiLiveConnectionStatus.Idle, client.state.value.status)
+            assertTrue(client.state.value.isSetupComplete)
+
+            val interruptsBeforeStaleCallbacks = playback.interruptCount
+            old.second.onClosed(old.first, 1000, "late close")
+            old.second.onFailure(old.first, IllegalStateException("late failure"), null)
+            assertEquals(GeminiLiveConnectionStatus.Idle, client.state.value.status)
+            assertTrue(client.state.value.isSetupComplete)
+            assertEquals(interruptsBeforeStaleCallbacks, playback.interruptCount)
+            assertTrue(client.sendAudioChunk(byteArrayOf(4, 5, 6)))
+            assertTrue(active.first.sentMessages.last().contains("\"realtimeInput\""))
+        } finally {
+            client.release()
+            advanceUntilIdle()
+        }
+    }
+
+    @Test
     fun setupFrameIsSentOnOpenAndAudioWaitsForSetupComplete() = runTest {
         val factory = FakeSocketFactory()
         val playback = FakeAudioPlayback()
@@ -283,27 +318,31 @@ class GeminiLiveWebSocketClientTest {
     )
 
     private class FakeSocketFactory : GeminiLiveSocketFactory {
-        lateinit var listener: WebSocketListener
-        val socket = FakeWebSocket()
+        val connections = mutableListOf<Pair<FakeWebSocket, WebSocketListener>>()
+        val listener: WebSocketListener get() = connections.last().second
+        val socket: FakeWebSocket get() = connections.last().first
 
-        override fun newWebSocket(
-            request: Request,
-            listener: WebSocketListener
-        ): WebSocket {
-            this.listener = listener
+        override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket {
+            val socket = FakeWebSocket()
             socket.request = request
+            connections += socket to listener
             return socket
         }
 
         fun open() {
-            val response = Response.Builder()
+            val (socket, listener) = connections.last()
+            listener.onOpen(socket, switchingProtocols(socket))
+        }
+    }
+
+    private companion object {
+        fun switchingProtocols(socket: FakeWebSocket): Response =
+            Response.Builder()
                 .request(socket.request!!)
                 .protocol(Protocol.HTTP_1_1)
                 .code(101)
                 .message("Switching Protocols")
                 .build()
-            listener.onOpen(socket, response)
-        }
     }
 
     private class FakeWebSocket : WebSocket {

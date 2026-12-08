@@ -4,7 +4,11 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 
@@ -47,35 +51,51 @@ class LiveAudioRecordManager(
             .setBufferSizeInBytes(maxOf(minBufferSize, chunkSizeBytes * 2))
             .build()
 
-        try {
-            check(recorder.state == AudioRecord.STATE_INITIALIZED) {
-                "AudioRecord failed to initialize."
-            }
-            recorder.startRecording()
-            val chunkBuffer = ByteArray(chunkSizeBytes)
+        emitAll(
+            readChunks(
+                chunkSizeBytes = chunkSizeBytes,
+                startRecording = {
+                    check(recorder.state == AudioRecord.STATE_INITIALIZED) {
+                        "AudioRecord failed to initialize."
+                    }
+                    recorder.startRecording()
+                },
+                readChunk = { buffer ->
+                    recorder.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
+                },
+                cleanup = {
+                    runCatching {
+                        if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
+                    }
+                    recorder.release()
+                }
+            )
+        )
+    }.flowOn(Dispatchers.IO)
 
+    internal fun readChunks(
+        chunkSizeBytes: Int,
+        startRecording: () -> Unit,
+        readChunk: (ByteArray) -> Int,
+        cleanup: () -> Unit
+    ): Flow<ByteArray> = flow {
+        require(chunkSizeBytes > 0) { "Chunk size must be positive." }
+        val chunkBuffer = ByteArray(chunkSizeBytes)
+        try {
+            startRecording()
             while (true) {
-                val bytesRead = recorder.read(
-                    chunkBuffer,
-                    0,
-                    chunkBuffer.size,
-                    AudioRecord.READ_BLOCKING
-                )
+                currentCoroutineContext().ensureActive()
+                val bytesRead = readChunk(chunkBuffer)
                 when {
                     bytesRead > 0 -> emit(chunkBuffer.copyOf(bytesRead))
-                    bytesRead == 0 -> Unit
+                    bytesRead == 0 -> delay(5L)
                     else -> error("AudioRecord read failed (code=$bytesRead).")
                 }
             }
         } finally {
-            runCatching {
-                if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                    recorder.stop()
-                }
-            }
-            recorder.release()
+            cleanup()
         }
-    }.flowOn(Dispatchers.IO)
+    }
 
     companion object {
         const val INPUT_SAMPLE_RATE_HZ = 16_000

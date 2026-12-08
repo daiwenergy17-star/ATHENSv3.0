@@ -139,7 +139,7 @@ class IntelligenceRouter(
         try {
             when (resolvedEngine) {
                 ResolvedEngine.CLOUD_GEMINI -> {
-                    val pendingVisual = sensoryCortexManager?.consumePendingAttachment()
+                    val pendingVisual = sensoryCortexManager?.peekPendingAttachment()
                     val lastVisualSummary = sensoryCortexManager?.snapshot?.value?.lastVisualSummary.orEmpty()
                     val memoryContext = runCatching {
                         totalRecallMemoryManager?.buildCrossContextBlock(
@@ -167,11 +167,14 @@ class IntelligenceRouter(
                             is CloudStreamEvent.ToolInvoked -> emit(RouterStreamEvent.ToolExecuted(ev.event))
                             is CloudStreamEvent.Completed -> {
                                 if (pendingVisual != null) {
-                                    sensoryCortexManager.recordVisualAnalysisSummary(
-                                        sourceType = pendingVisual.sourceType,
-                                        userPrompt = prompt,
-                                        modelSummary = ev.fullText
-                                    )
+                                    sensoryCortexManager?.let { sensoryManager ->
+                                        sensoryManager.clearPendingAttachmentIfMatches(pendingVisual.capturedAtMs)
+                                        sensoryManager.recordVisualAnalysisSummary(
+                                            sourceType = pendingVisual.sourceType,
+                                            userPrompt = prompt,
+                                            modelSummary = ev.fullText
+                                        )
+                                    }
                                 }
                                 val elapsed = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
                                 emit(
