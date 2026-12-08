@@ -271,6 +271,7 @@ class DualBrainAndLiveStatusTest {
         withTimeout(5_000L) {
             viewModel.chatStreamState.first { it is ChatStreamUiState.Error || it is ChatStreamUiState.Idle }
         }
+        Unit
     }
 
     @Test
@@ -309,6 +310,7 @@ class DualBrainAndLiveStatusTest {
         withTimeout(5_000L) {
             viewModel.chatStreamState.first { it is ChatStreamUiState.Idle }
         }
+        Unit
     }
 
     private fun failingAuditLogDao(): AuditLogDao {
