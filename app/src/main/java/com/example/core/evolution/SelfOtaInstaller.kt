@@ -16,6 +16,7 @@ import com.example.data.local.AuditLogEntity
 import com.example.data.local.SovereignPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -355,24 +356,34 @@ class SelfOtaInstaller(
             val safeClient = redirectSafeClient(client)
             val firstResponse = safeClient.newCall(requestBuilder.get().build()).execute()
             val downloadResponse = if (firstResponse.isRedirect) {
-                val redirectUrl = firstResponse.use { response ->
+                val redirectTarget = firstResponse.use { response ->
                     val location = response.header("Location")
                         ?: error("OTA artifact redirect is missing Location")
                     val resolved = response.request.url.resolve(location)
                         ?: error("OTA artifact redirect Location is invalid")
-                    require(isSafeArtifactRedirect(resolved)) {
-                        "OTA artifact redirect must use a public HTTPS URL"
-                    }
-                    resolved
+                    val validatedAddresses = resolveSafeArtifactRedirect(resolved)
+                        ?: error("OTA artifact redirect must use a public HTTPS URL")
+                    resolved to validatedAddresses
                 }
-                // Deliberately construct a fresh request: never copy Authorization or
-                // GitHub-specific headers from the authenticated API request.
+                val (redirectUrl, validatedAddresses) = redirectTarget
+                // Pin validated DNS answers to prevent DNS rebinding between validation
+                // and the socket connection for this one-hop pre-signed download.
+                val redirectClient = safeClient.newBuilder()
+                    .dns(Dns { hostname ->
+                        if (hostname.equals(redirectUrl.host, ignoreCase = true)) {
+                            validatedAddresses
+                        } else {
+                            Dns.SYSTEM.lookup(hostname)
+                        }
+                    })
+                    .build()
+                // Never copy Authorization or GitHub-specific headers to the storage host.
                 val redirectRequest = Request.Builder()
                     .url(redirectUrl)
                     .header("User-Agent", "ATHENS-Sovereign-OS/3.0")
                     .get()
                     .build()
-                safeClient.newCall(redirectRequest).execute()
+                redirectClient.newCall(redirectRequest).execute()
             } else {
                 firstResponse
             }
@@ -396,16 +407,16 @@ class SelfOtaInstaller(
             destination
         }
 
-        internal fun isSafeArtifactRedirect(url: okhttp3.HttpUrl): Boolean = runCatching {
+        internal fun resolveSafeArtifactRedirect(url: okhttp3.HttpUrl): List<java.net.InetAddress>? = runCatching {
             if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty()) {
-                return@runCatching false
+                return@runCatching null
             }
             val host = url.host.lowercase(Locale.US)
             if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) {
-                return@runCatching false
+                return@runCatching null
             }
-            val addresses = java.net.InetAddress.getAllByName(host)
-            addresses.isNotEmpty() && addresses.all { address ->
+            val addresses = java.net.InetAddress.getAllByName(host).toList()
+            val isPublicAddress: (java.net.InetAddress) -> Boolean = { address ->
                 if (address.isAnyLocalAddress || address.isLoopbackAddress ||
                     address.isLinkLocalAddress || address.isSiteLocalAddress ||
                     address.isMulticastAddress
@@ -428,7 +439,8 @@ class SelfOtaInstaller(
                     }
                 }
             }
-        }.getOrDefault(false)
+            addresses.takeIf { it.isNotEmpty() && it.all(isPublicAddress) }
+        }.getOrNull()
 
         fun extractAndValidateApk(downloadedFile: File, outputDir: File): Result<File> =
             runCatching {
