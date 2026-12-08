@@ -32,9 +32,9 @@ class SubAgentProfileStoreTest {
         )
 
         // Built-in profiles cannot be deleted by ID or display name
-        assertFalse(store.deleteCustomProfile("researcher"))
-        assertFalse(store.deleteCustomProfile("System Ops"))
-        assertFalse(store.deleteCustomProfile("VERIFIER"))
+        assertFalse(store.deleteCustomProfile("researcher").getOrThrow())
+        assertFalse(store.deleteCustomProfile("System Ops").getOrThrow())
+        assertFalse(store.deleteCustomProfile("VERIFIER").getOrThrow())
         assertEquals(4, store.listProfiles().size)
 
         // Built-in profiles cannot be overwritten by upsertCustomProfile
@@ -85,7 +85,7 @@ class SubAgentProfileStoreTest {
         assertEquals(5, reloadedStore.listProfiles().size)
 
         // Delete custom profile and verify persistence
-        assertTrue(reloadedStore.deleteCustomProfile("LAN Debugger"))
+        assertTrue(reloadedStore.deleteCustomProfile("LAN Debugger").getOrThrow())
         assertNull(reloadedStore.findProfile("lan_debugger"))
         assertEquals(4, SubAgentProfileStore(file).listProfiles().size)
     }
@@ -134,7 +134,7 @@ class SubAgentProfileStoreTest {
         assertTrue(updateExisting.isSuccess)
 
         // Deleting one frees a slot for a new custom profile
-        assertTrue(store.deleteCustomProfile("custom_1"))
+        assertTrue(store.deleteCustomProfile("custom_1").getOrThrow())
         val afterFree = store.upsertCustomProfile(
             SubAgentProfile(
                 id = "custom_17",
@@ -192,15 +192,10 @@ class SubAgentProfileStoreTest {
         }
         val originalDeleteContent = deleteFile.readText(Charsets.UTF_8)
         val deleteStore = SubAgentProfileStore(deleteFile)
-        var deleteFailure: IllegalStateException? = null
-        try {
-            deleteStore.deleteCustomProfile("missing_profile")
-        } catch (failure: IllegalStateException) {
-            deleteFailure = failure
-        }
+        val deleteResult = deleteStore.deleteCustomProfile("missing_profile")
 
-        assertNotNull("Delete must report a clear failure", deleteFailure)
-        assertTrue(deleteFailure?.message?.contains("JSON") == true)
+        assertTrue(deleteResult.isFailure)
+        assertTrue(deleteResult.exceptionOrNull()?.message?.contains("JSON") == true)
         assertEquals(originalDeleteContent, deleteFile.readText(Charsets.UTF_8))
     }
 
