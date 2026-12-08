@@ -1,7 +1,6 @@
 package com.example.core.autonomous.subagent
 
 import android.util.Log
-import com.example.BuildConfig
 import com.example.core.ai.GeminiRestClient
 import com.example.core.ai.LocalInferenceEngine
 import com.example.core.ai.LocalStreamEvent
@@ -10,7 +9,9 @@ import com.example.core.tools.SovereignToolRegistry
 import com.example.data.local.AuditLogDao
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.BritishWitLevel
+import com.example.data.local.RoutingPolicy
 import com.example.data.local.SovereignPreferences
+import com.example.data.local.SovereignSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -794,13 +795,16 @@ class SubAgentOrchestrator(
         ""
     }
 
-    private suspend fun resolveCloudCredentials(): Pair<String, String>? {
-        val settings = preferences?.settingsFlow?.first()
-        val apiKey = settings?.customGeminiApiKey?.trim()?.ifBlank { BuildConfig.GEMINI_API_KEY.trim() }
-            ?: BuildConfig.GEMINI_API_KEY.trim()
-        if (apiKey.isBlank()) return null
-        val modelId = settings?.geminiModelId?.trim()?.ifBlank { GeminiRestClient.DEFAULT_MODEL_ID }
-            ?: GeminiRestClient.DEFAULT_MODEL_ID
+    private suspend fun resolveCloudCredentials(): Pair<String, String>? =
+        resolveCloudCredentials(preferences?.settingsFlow?.first())
+
+    internal fun resolveCloudCredentials(settings: SovereignSettings?): Pair<String, String>? {
+        val effectiveSettings = settings ?: SovereignSettings()
+        if (effectiveSettings.routingPolicy == RoutingPolicy.LOCAL_ONLY) return null
+        val apiKey = effectiveSettings.resolveEffectiveApiKey().trim()
+        if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") return null
+        val modelId = effectiveSettings.geminiModelId.trim()
+            .ifBlank { GeminiRestClient.DEFAULT_MODEL_ID }
         return apiKey to modelId
     }
 

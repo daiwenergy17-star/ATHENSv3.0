@@ -73,12 +73,28 @@ class SensoryCortexManager(
         return attachment
     }
 
+    fun peekPendingAttachment(): VisualContextAttachment? {
+        val current = _snapshot.value.pendingAttachment ?: return null
+        val isFresh = (System.currentTimeMillis() - current.capturedAtMs) <= ATTACHMENT_TTL_MS
+        return current.takeIf { isFresh }
+    }
+
+    fun clearPendingAttachmentIfMatches(capturedAtMs: Long): Boolean {
+        while (true) {
+            val current = _snapshot.value
+            if (current.pendingAttachment?.capturedAtMs != capturedAtMs) return false
+            val updated = current.copy(
+                pendingAttachment = null,
+                statusNote = "Visual attachment cleared"
+            )
+            if (_snapshot.compareAndSet(current, updated)) return true
+        }
+    }
+
     fun consumePendingAttachment(): VisualContextAttachment? {
         val current = _snapshot.value.pendingAttachment ?: return null
         val isFresh = (System.currentTimeMillis() - current.capturedAtMs) <= ATTACHMENT_TTL_MS
-        _snapshot.update {
-            it.copy(pendingAttachment = null)
-        }
+        _snapshot.update { it.copy(pendingAttachment = null) }
         return current.takeIf { isFresh }
     }
 
