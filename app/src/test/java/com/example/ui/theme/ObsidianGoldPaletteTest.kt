@@ -1,5 +1,6 @@
 package com.example.ui.theme
 
+import androidx.compose.ui.graphics.toArgb
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,9 +38,9 @@ class ObsidianGoldPaletteTest {
 
     @Test
     fun goldAliases_useTheApprovedChampagneAndBronzeValues() {
-        assertEquals(0xFFE6C687.toInt(), HolographicCyan.value.toLong().toInt())
-        assertEquals(0xFFD8B992.toInt(), CyanDim.value.toLong().toInt())
-        assertEquals(0xFFB8965A.toInt(), ElectricAzure.value.toLong().toInt())
-        assertEquals(0xFFEDE0CE.toInt(), AzureGlow.value.toLong().toInt())
+        assertEquals(0xFFE6C687.toInt(), HolographicCyan.toArgb())
+        assertEquals(0xFFD8B992.toInt(), CyanDim.toArgb())
+        assertEquals(0xFFB8965A.toInt(), ElectricAzure.toArgb())
+        assertEquals(0xFFEDE0CE.toInt(), AzureGlow.toArgb())
     }
 }
