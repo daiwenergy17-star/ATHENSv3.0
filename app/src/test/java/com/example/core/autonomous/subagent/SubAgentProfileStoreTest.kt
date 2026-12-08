@@ -32,9 +32,9 @@ class SubAgentProfileStoreTest {
         )
 
         // Built-in profiles cannot be deleted by ID or display name
-        assertFalse(store.deleteCustomProfile("researcher"))
-        assertFalse(store.deleteCustomProfile("System Ops"))
-        assertFalse(store.deleteCustomProfile("VERIFIER"))
+        assertFalse(store.deleteCustomProfile("researcher").getOrThrow())
+        assertFalse(store.deleteCustomProfile("System Ops").getOrThrow())
+        assertFalse(store.deleteCustomProfile("VERIFIER").getOrThrow())
         assertEquals(4, store.listProfiles().size)
 
         // Built-in profiles cannot be overwritten by upsertCustomProfile
@@ -85,7 +85,7 @@ class SubAgentProfileStoreTest {
         assertEquals(5, reloadedStore.listProfiles().size)
 
         // Delete custom profile and verify persistence
-        assertTrue(reloadedStore.deleteCustomProfile("LAN Debugger"))
+        assertTrue(reloadedStore.deleteCustomProfile("LAN Debugger").getOrThrow())
         assertNull(reloadedStore.findProfile("lan_debugger"))
         assertEquals(4, SubAgentProfileStore(file).listProfiles().size)
     }
@@ -134,7 +134,7 @@ class SubAgentProfileStoreTest {
         assertTrue(updateExisting.isSuccess)
 
         // Deleting one frees a slot for a new custom profile
-        assertTrue(store.deleteCustomProfile("custom_1"))
+        assertTrue(store.deleteCustomProfile("custom_1").getOrThrow())
         val afterFree = store.upsertCustomProfile(
             SubAgentProfile(
                 id = "custom_17",
@@ -145,6 +145,82 @@ class SubAgentProfileStoreTest {
             )
         )
         assertTrue(afterFree.isSuccess)
+    }
+
+
+    @Test
+    fun corruptedJson_listProfilesReturnsBuiltInsAndRecordsReadFailure() = runBlocking {
+        val file = newStoreFile().apply {
+            parentFile?.mkdirs()
+            writeText("{ this is not valid JSON", Charsets.UTF_8)
+        }
+        val store = SubAgentProfileStore(file)
+
+        val profiles = store.listProfiles()
+
+        assertEquals(4, profiles.size)
+        assertTrue(profiles.all { it.isBuiltIn })
+        assertTrue(store.lastReadError?.contains("JSON") == true)
+        assertTrue(file.readText(Charsets.UTF_8).startsWith("{ this is not valid JSON"))
+    }
+
+    @Test
+    fun corruptedJson_upsertAndDeleteFailWithoutOverwritingOriginalFile() = runBlocking {
+        val upsertFile = newStoreFile().apply {
+            parentFile?.mkdirs()
+            writeText("{ broken profile data", Charsets.UTF_8)
+        }
+        val originalUpsertContent = upsertFile.readText(Charsets.UTF_8)
+        val upsertStore = SubAgentProfileStore(upsertFile)
+
+        val upsertResult = upsertStore.upsertCustomProfile(
+            SubAgentProfile(
+                id = "safe_profile",
+                name = "Safe Profile",
+                description = "Must not overwrite corrupt data",
+                systemPrompt = "Preserve the original profile file.",
+                allowedTools = emptyList()
+            )
+        )
+
+        assertTrue(upsertResult.isFailure)
+        assertTrue(upsertResult.exceptionOrNull()?.message?.contains("JSON") == true)
+        assertEquals(originalUpsertContent, upsertFile.readText(Charsets.UTF_8))
+
+        val deleteFile = File(upsertFile.parentFile, "delete_profiles.json").apply {
+            writeText("{ broken profile data", Charsets.UTF_8)
+        }
+        val originalDeleteContent = deleteFile.readText(Charsets.UTF_8)
+        val deleteStore = SubAgentProfileStore(deleteFile)
+        val deleteResult = deleteStore.deleteCustomProfile("missing_profile")
+
+        assertTrue(deleteResult.isFailure)
+        assertTrue(deleteResult.exceptionOrNull()?.message?.contains("JSON") == true)
+        assertEquals(originalDeleteContent, deleteFile.readText(Charsets.UTF_8))
+    }
+
+    @Test
+    fun missingProfileFile_allowsCreatingAndPersistingCustomProfile() = runBlocking {
+        val file = newStoreFile()
+        assertFalse(file.exists())
+        val store = SubAgentProfileStore(file)
+
+        val result = store.upsertCustomProfile(
+            SubAgentProfile(
+                id = "first_custom",
+                name = "First Custom",
+                description = "Created when no profile file exists",
+                systemPrompt = "Persist this custom profile.",
+                allowedTools = listOf("get_device_telemetry")
+            )
+        )
+
+        assertTrue(result.isSuccess)
+        assertTrue(file.exists())
+        val reloaded = SubAgentProfileStore(file).findProfile("first_custom")
+        assertNotNull(reloaded)
+        assertEquals("First Custom", reloaded?.name)
+        assertFalse(reloaded?.isBuiltIn ?: true)
     }
 
     @Test

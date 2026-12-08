@@ -1,6 +1,7 @@
 package com.example.core.autonomous.subagent
 
 import android.content.Context
+import androidx.core.util.AtomicFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -9,7 +10,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.IOException
+import java.io.OutputStreamWriter
 import java.util.Locale
+import java.util.logging.Level
+import java.util.logging.Logger
 
 class SubAgentProfileStore(
     private val storageFile: File
@@ -19,6 +24,14 @@ class SubAgentProfileStore(
     )
 
     private val mutex = Mutex()
+
+    @Volatile
+    var lastReadError: String? = null
+        private set
+
+    @Volatile
+    var lastWriteError: String? = null
+        private set
     private val json = Json {
         prettyPrint = true
         ignoreUnknownKeys = true
@@ -33,7 +46,13 @@ class SubAgentProfileStore(
 
     suspend fun listProfiles(): List<SubAgentProfile> = withContext(Dispatchers.IO) {
         mutex.withLock {
-            BUILT_IN_PROFILES + readCustomProfilesLocked()
+            val customProfiles = try {
+                readCustomProfilesLocked()
+            } catch (failure: ProfileStoreReadException) {
+                recordReadFailure(failure)
+                emptyList()
+            }
+            BUILT_IN_PROFILES + customProfiles
         }
     }
 
@@ -42,7 +61,13 @@ class SubAgentProfileStore(
         if (needle.isBlank()) return@withContext null
         val normalizedNeedle = normalizeKey(needle)
         mutex.withLock {
-            val all = BUILT_IN_PROFILES + readCustomProfilesLocked()
+            val customProfiles = try {
+                readCustomProfilesLocked()
+            } catch (failure: ProfileStoreReadException) {
+                recordReadFailure(failure)
+                emptyList()
+            }
+            val all = BUILT_IN_PROFILES + customProfiles
             all.firstOrNull { profile ->
                 profile.id.equals(needle, ignoreCase = true) ||
                     profile.name.equals(needle, ignoreCase = true) ||
@@ -79,7 +104,12 @@ class SubAgentProfileStore(
                     )
                 }
 
-                val existing = readCustomProfilesLocked().toMutableList()
+                val existing = try {
+                    readCustomProfilesLocked().toMutableList()
+                } catch (failure: ProfileStoreReadException) {
+                    lastWriteError = failure.message
+                    return@withLock Result.failure(failure)
+                }
                 val existingIndex = existing.indexOfFirst {
                     it.id.equals(cleanId, ignoreCase = true) ||
                         it.name.equals(cleanName, ignoreCase = true)
@@ -107,14 +137,20 @@ class SubAgentProfileStore(
                     existing.add(sanitized)
                 }
 
-                writeCustomProfilesLocked(existing)
-                Result.success(sanitized)
+                try {
+                    writeCustomProfilesLocked(existing)
+                    lastWriteError = null
+                    Result.success(sanitized)
+                } catch (failure: Exception) {
+                    lastWriteError = failure.message ?: "ไม่สามารถบันทึก Custom Sub-Agent ได้"
+                    Result.failure(failure)
+                }
             }
         }
 
-    suspend fun deleteCustomProfile(idOrName: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun deleteCustomProfile(idOrName: String): Result<Boolean> = withContext(Dispatchers.IO) {
         val needle = idOrName.trim()
-        if (needle.isBlank()) return@withContext false
+        if (needle.isBlank()) return@withContext Result.success(false)
         val normalizedNeedle = normalizeKey(needle)
         mutex.withLock {
             val isBuiltInMatch = BUILT_IN_PROFILES.any { builtIn ->
@@ -124,10 +160,20 @@ class SubAgentProfileStore(
                     normalizeKey(builtIn.name) == normalizedNeedle
             }
             if (isBuiltInMatch) {
-                return@withLock false
+                return@withLock Result.success(false)
             }
 
-            val existing = readCustomProfilesLocked().toMutableList()
+            val existing = try {
+                readCustomProfilesLocked().toMutableList()
+            } catch (failure: ProfileStoreReadException) {
+                lastWriteError = failure.message
+                return@withLock Result.failure(
+                    IllegalStateException(
+                        "ไม่สามารถลบ Custom Sub-Agent ได้: ${failure.message}",
+                        failure
+                    )
+                )
+            }
             val removed = existing.removeAll { custom ->
                 custom.id.equals(needle, ignoreCase = true) ||
                     custom.name.equals(needle, ignoreCase = true) ||
@@ -135,18 +181,52 @@ class SubAgentProfileStore(
                     normalizeKey(custom.name) == normalizedNeedle
             }
             if (removed) {
-                writeCustomProfilesLocked(existing)
+                try {
+                    writeCustomProfilesLocked(existing)
+                    lastWriteError = null
+                } catch (failure: Exception) {
+                    lastWriteError = failure.message ?: "ไม่สามารถบันทึกการลบ Custom Sub-Agent ได้"
+                    return@withLock Result.failure(
+                        IllegalStateException(
+                            "ไม่สามารถลบ Custom Sub-Agent ได้: $lastWriteError",
+                            failure
+                        )
+                    )
+                }
             }
-            removed
+            Result.success(removed)
         }
     }
 
     private fun readCustomProfilesLocked(): List<SubAgentProfile> {
-        if (!storageFile.exists() || !storageFile.isFile) return emptyList()
-        val raw = runCatching { storageFile.readText(Charsets.UTF_8) }.getOrNull().orEmpty()
-        if (raw.isBlank()) return emptyList()
-        val parsed = runCatching { json.decodeFromString<PersistedProfileList>(raw) }.getOrNull()
-            ?: return emptyList()
+        if (!storageFile.exists()) {
+            lastReadError = null
+            return emptyList()
+        }
+        if (!storageFile.isFile) {
+            throw ProfileStoreReadException(
+                "ไม่สามารถอ่าน Custom Sub-Agent ได้: ตำแหน่งจัดเก็บไม่ใช่ไฟล์"
+            )
+        }
+
+        val raw = try {
+            AtomicFile(storageFile).openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (failure: Exception) {
+            throw ProfileStoreReadException(
+                "ไม่สามารถอ่านไฟล์ Custom Sub-Agent ได้: ${failure.localizedMessage ?: failure.javaClass.simpleName}",
+                failure
+            )
+        }
+
+        val parsed = try {
+            json.decodeFromString<PersistedProfileList>(raw)
+        } catch (failure: Exception) {
+            throw ProfileStoreReadException(
+                "ไฟล์ Custom Sub-Agent JSON เสียหายหรือไม่ถูกต้อง กรุณากู้คืนไฟล์ก่อนบันทึกข้อมูลใหม่",
+                failure
+            )
+        }
+        lastReadError = null
         return parsed.customProfiles
             .filter { custom ->
                 custom.name.isNotBlank() &&
@@ -160,27 +240,45 @@ class SubAgentProfileStore(
             .take(MAX_CUSTOM_PROFILES)
     }
 
+    private fun recordReadFailure(failure: ProfileStoreReadException) {
+        lastReadError = failure.message ?: "ไม่สามารถอ่าน Custom Sub-Agent ได้"
+        LOGGER.log(Level.SEVERE, lastReadError, failure)
+    }
+
     private fun writeCustomProfilesLocked(customProfiles: List<SubAgentProfile>) {
-        val parent = storageFile.parentFile
-        if (parent != null && !parent.exists()) {
-            parent.mkdirs()
+        val parent = storageFile.absoluteFile.parentFile
+            ?: throw IOException("ไม่พบโฟลเดอร์จัดเก็บ Custom Sub-Agent")
+        if (!parent.exists() && !parent.mkdirs()) {
+            throw IOException("ไม่สามารถสร้างโฟลเดอร์จัดเก็บ Custom Sub-Agent ได้")
         }
+
         val payload = json.encodeToString(
             PersistedProfileList(
                 version = 1,
                 customProfiles = customProfiles.take(MAX_CUSTOM_PROFILES).map { it.copy(isBuiltIn = false) }
             )
         )
-        val tmpFile = File(parent ?: storageFile.absoluteFile.parentFile, "${storageFile.name}.tmp")
-        tmpFile.writeText(payload, Charsets.UTF_8)
-        if (storageFile.exists()) {
-            storageFile.delete()
-        }
-        if (!tmpFile.renameTo(storageFile)) {
-            storageFile.writeText(payload, Charsets.UTF_8)
-            tmpFile.delete()
+        val atomicFile = AtomicFile(storageFile)
+        val output = atomicFile.startWrite()
+        try {
+            OutputStreamWriter(output, Charsets.UTF_8.name()).apply {
+                write(payload)
+                flush()
+            }
+            atomicFile.finishWrite(output)
+        } catch (failure: Exception) {
+            atomicFile.failWrite(output)
+            throw IOException(
+                "ไม่สามารถบันทึก Custom Sub-Agent ได้ โดยรักษาไฟล์เดิมไว้: ${failure.localizedMessage ?: failure.javaClass.simpleName}",
+                failure
+            )
         }
     }
+
+    private class ProfileStoreReadException(
+        message: String,
+        cause: Throwable? = null
+    ) : IOException(message, cause)
 
     private fun normalizeKey(raw: String): String =
         raw.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9ก-๙]+"), "_")
@@ -197,6 +295,8 @@ class SubAgentProfileStore(
         const val STORAGE_DIR_NAME = "athens_subagents"
         const val STORAGE_FILE_NAME = "profiles.json"
         const val MAX_CUSTOM_PROFILES = 16
+
+        private val LOGGER: Logger = Logger.getLogger(SubAgentProfileStore::class.java.name)
 
         val BUILT_IN_PROFILES: List<SubAgentProfile> = listOf(
             SubAgentProfile(
