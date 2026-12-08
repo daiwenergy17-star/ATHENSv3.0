@@ -2,15 +2,16 @@ package com.example.core.vision
 
 import android.graphics.Bitmap
 import android.graphics.Bitmap.CompressFormat
-import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
 import android.os.Looper
+import androidx.camera.core.ImageInfo
 import androidx.camera.core.ImageProxy
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancelAndJoin
@@ -52,8 +53,7 @@ class CameraXCaptureActivityTest {
             runCatching { controller.destroy() }
         }
         runBlocking {
-            testScope.coroutineContext[SupervisorJob]?.cancelAndJoin()
-            testScope.coroutineContext[kotlinx.coroutines.Job]?.cancelAndJoin()
+            testScope.coroutineContext[Job]?.cancelAndJoin()
         }
         testDispatcher.close()
     }
@@ -200,7 +200,7 @@ class CameraXCaptureActivityTest {
             }
         } as ImageProxy.PlaneProxy
         val imageInfo = Proxy.newProxyInstance(
-            ImageProxy.ImageInfo::class.java.classLoader,
+            ImageInfo::class.java.classLoader,
             arrayOf(ImageProxy.ImageInfo::class.java)
         ) { _, method, _ ->
             when (method.name) {
