@@ -499,8 +499,8 @@ private fun AthensGoldSwitch(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val thumb = if (checked) SettingsAmber else Color(0xFF8B9099)
-    val track = if (checked) Color(0xFF70572D) else Color(0xFF282B31)
+    val thumb = if (checked) SettingsAmber else Color(0xFF8C7E6D)
+    val track = if (checked) Color(0xFF70572D) else Color(0xFF28231D)
 
     Switch(
         checked = checked,
