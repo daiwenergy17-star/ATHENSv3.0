@@ -5,15 +5,18 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.BuildConfig
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
-private val Context.sovereignDataStore: DataStore<Preferences> by preferencesDataStore(
+internal val Context.sovereignDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "athens_sovereign_prefs"
 )
 
@@ -126,7 +129,11 @@ class SovereignPreferences(private val context: Context) {
         val GITHUB_REPO = stringPreferencesKey("github_repo")
     }
 
-    val settingsFlow: Flow<SovereignSettings> = context.sovereignDataStore.data.map { prefs ->
+    val settingsFlow: Flow<SovereignSettings> = context.sovereignDataStore.data
+        .catch { error ->
+            if (error is IOException) emit(emptyPreferences()) else throw error
+        }
+        .map { prefs ->
         SovereignSettings(
             routingPolicy = prefs[Keys.ROUTING_POLICY]?.let { raw ->
                 RoutingPolicy.entries.firstOrNull { it.name == raw }

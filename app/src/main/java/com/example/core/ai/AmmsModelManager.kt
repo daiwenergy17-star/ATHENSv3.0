@@ -20,6 +20,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -61,6 +64,8 @@ class AmmsModelManager(
             .readTimeout(120, TimeUnit.SECONDS)
             .build()
     }
+
+    internal var httpClientOverrideForTests: OkHttpClient? = null
 
     private val _downloadProgress = MutableStateFlow<ModelDownloadProgress?>(null)
     val downloadProgress: StateFlow<ModelDownloadProgress?> = _downloadProgress.asStateFlow()
@@ -212,10 +217,11 @@ class AmmsModelManager(
 
         val safeFileName = "${modelId.replace(Regex("[^a-zA-Z0-9_-]"), "_")}.litertlm"
         val destFile = File(modelsDir, safeFileName)
+        val tempFile = File(modelsDir, ".$safeFileName.${UUID.randomUUID()}.part")
 
         try {
             val request = Request.Builder().url(downloadUrl.trim()).build()
-            httpClient.newCall(request).execute().use { response ->
+            val updated = (httpClientOverrideForTests ?: httpClient).newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     throw IllegalStateException("HTTP ${response.code} while downloading model")
                 }
@@ -225,55 +231,65 @@ class AmmsModelManager(
                 var bytesRead = 0L
 
                 body.byteStream().use { input ->
-                    FileOutputStream(destFile).use { output ->
+                    FileOutputStream(tempFile).use { output ->
                         val buf = ByteArray(64 * 1024)
-                        var n: Int
-                        while (input.read(buf).also { n = it } != -1) {
-                            output.write(buf, 0, n)
-                            digest.update(buf, 0, n)
-                            bytesRead += n
+                        var count: Int
+                        while (input.read(buf).also { count = it } != -1) {
+                            output.write(buf, 0, count)
+                            digest.update(buf, 0, count)
+                            bytesRead += count
                             _downloadProgress.value = ModelDownloadProgress(modelId, bytesRead, total)
                         }
+                        output.flush()
+                        output.fd.sync()
                     }
                 }
 
                 val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-                val verified = Sha256Verifier.matches(actualSha, expectedSha256)
-                val updated = downloadingEntity.copy(
+                if (!Sha256Verifier.matches(actualSha, expectedSha256)) {
+                    throw IllegalStateException("SHA-256 mismatch")
+                }
+
+                moveVerifiedModelFile(tempFile, destFile)
+                downloadingEntity.copy(
                     filePath = destFile.absolutePath,
                     fileSizeBytes = bytesRead,
                     actualSha256 = actualSha,
-                    status = if (verified) "VERIFIED" else "ERROR",
-                    errorMessage = if (verified) "" else "SHA-256 mismatch",
+                    status = "VERIFIED",
+                    isActive = existing?.isActive ?: false,
+                    errorMessage = "",
                     updatedAt = System.currentTimeMillis()
                 )
-                localModelDao.upsertModel(updated)
-
-                val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
-                auditLogDao.insertLog(
-                    AuditLogEntity(
-                        category = "AMMS",
-                        actionName = "download_model",
-                        inputPayload = downloadUrl.take(220),
-                        outputPayload = if (verified) "Verified ($bytesRead bytes, SHA256=${actualSha.take(16)}...)" else updated.errorMessage,
-                        success = verified,
-                        durationMs = duration
-                    )
-                )
-
-                _downloadProgress.value = null
-                if (verified) Result.success(updated) else Result.failure(IllegalStateException(updated.errorMessage))
             }
+
+            localModelDao.upsertModel(updated)
+            val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "AMMS",
+                    actionName = "download_model",
+                    inputPayload = downloadUrl.take(220),
+                    outputPayload = "Verified (${updated.fileSizeBytes} bytes, SHA256=${updated.actualSha256.take(16)}...)",
+                    success = true,
+                    durationMs = duration
+                )
+            )
+            Result.success(updated)
         } catch (e: CancellationException) {
-            _downloadProgress.value = null
-            destFile.delete()
-            localModelDao.upsertModel(downloadingEntity.copy(status = "CATALOG", errorMessage = "Cancelled"))
+            val previous = existing
+            if (previous != null) {
+                localModelDao.upsertModel(previous)
+            } else {
+                localModelDao.upsertModel(downloadingEntity.copy(status = "CATALOG", errorMessage = "Cancelled"))
+            }
             throw e
         } catch (e: Exception) {
-            _downloadProgress.value = null
-            destFile.delete()
             val errMsg = e.localizedMessage ?: "Download failed"
-            localModelDao.upsertModel(downloadingEntity.copy(status = "ERROR", errorMessage = errMsg))
+            if (existing != null) {
+                localModelDao.upsertModel(existing.copy(errorMessage = errMsg))
+            } else {
+                localModelDao.upsertModel(downloadingEntity.copy(status = "ERROR", errorMessage = errMsg))
+            }
             val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
             auditLogDao.insertLog(
                 AuditLogEntity(
@@ -286,6 +302,32 @@ class AmmsModelManager(
                 )
             )
             Result.failure(e)
+        } finally {
+            runCatching { tempFile.delete() }
+            _downloadProgress.value = null
+        }
+    }
+
+    private fun moveVerifiedModelFile(tempFile: File, destFile: File) {
+        try {
+            Files.move(
+                tempFile.toPath(),
+                destFile.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE
+            )
+        } catch (unsupported: AtomicMoveNotSupportedException) {
+            Files.move(
+                tempFile.toPath(),
+                destFile.toPath(),
+                StandardCopyOption.REPLACE_EXISTING
+            )
+        } catch (unsupported: UnsupportedOperationException) {
+            Files.move(
+                tempFile.toPath(),
+                destFile.toPath(),
+                StandardCopyOption.REPLACE_EXISTING
+            )
         }
     }
 
@@ -303,8 +345,7 @@ class AmmsModelManager(
         val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
 
         result.onSuccess { guardMsg ->
-            localModelDao.clearActiveFlags()
-            localModelDao.upsertModel(
+            localModelDao.setActiveModel(
                 model.copy(
                     backend = backend,
                     status = "LOADED",

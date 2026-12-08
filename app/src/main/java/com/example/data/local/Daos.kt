@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RawQuery
+import androidx.room.Transaction
 import androidx.room.Update
 import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
@@ -46,6 +47,12 @@ interface LocalModelDao {
 
     @Query("UPDATE local_models SET isActive = 0, status = CASE WHEN status = 'LOADED' THEN 'VERIFIED' ELSE status END")
     suspend fun clearActiveFlags()
+
+    @Transaction
+    suspend fun setActiveModel(model: LocalModelEntity) {
+        clearActiveFlags()
+        upsertModel(model)
+    }
 
     @Query("DELETE FROM local_models WHERE id = :id")
     suspend fun deleteModel(id: String)
@@ -160,11 +167,32 @@ interface ProtocolDao {
 
 @Dao
 interface KnowledgeGraphDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertEntity(entity: KnowledgeEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertEntityIfAbsent(entity: KnowledgeEntity): Long
+
+    @Update
+    suspend fun updateEntity(entity: KnowledgeEntity)
+
+    @Transaction
+    suspend fun upsertEntity(entity: KnowledgeEntity) {
+        if (insertEntityIfAbsent(entity) == -1L) {
+            updateEntity(entity)
+        }
+    }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertEdge(edge: KnowledgeEdgeEntity): Long
+
+    @Transaction
+    suspend fun upsertRelation(
+        fromEntity: KnowledgeEntity,
+        toEntity: KnowledgeEntity,
+        edge: KnowledgeEdgeEntity
+    ) {
+        upsertEntity(fromEntity)
+        upsertEntity(toEntity)
+        upsertEdge(edge)
+    }
 
     @Query("SELECT * FROM knowledge_entities WHERE normalizedName = :normalizedName LIMIT 1")
     suspend fun findEntity(normalizedName: String): KnowledgeEntity?
