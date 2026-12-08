@@ -8,7 +8,6 @@ import androidx.camera.core.ImageInfo
 import androidx.camera.core.ImageProxy
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
@@ -201,14 +200,14 @@ class CameraXCaptureActivityTest {
         } as ImageProxy.PlaneProxy
         val imageInfo = Proxy.newProxyInstance(
             ImageInfo::class.java.classLoader,
-            arrayOf(ImageProxy.ImageInfo::class.java)
+            arrayOf(ImageInfo::class.java)
         ) { _, method, _ ->
             when (method.name) {
                 "getRotationDegrees" -> rotationDegrees
                 "getTimestamp" -> 1L
                 else -> null
             }
-        } as ImageProxy.ImageInfo
+        } as ImageInfo
         val image = Proxy.newProxyInstance(
             ImageProxy::class.java.classLoader,
             arrayOf(ImageProxy::class.java)
