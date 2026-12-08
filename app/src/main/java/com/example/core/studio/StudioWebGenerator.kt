@@ -430,17 +430,26 @@ class StudioWebGenerator(
                 }
             }
 
-            // Keep the legacy best-effort history recovery behavior.
+            // Preserve the established load-failure signal for an invalid history path,
+            // while retaining legacy best-effort recovery for individual unreadable entries.
             val historyDir = File(projectDir, HISTORY_DIR_NAME)
-            val history = historyDir.listFiles()
-                ?.filter { it.isFile && it.name.endsWith(".html") }
-                ?.sortedBy { it.name }
-                ?.mapNotNull { file ->
-                    runCatching { file.readText(StandardCharsets.UTF_8) }.getOrNull()
-                        ?.let { extractCleanHtml(it) }
-                        ?.takeIf { it.isNotBlank() }
+            val history = if (!historyDir.exists()) {
+                emptyList()
+            } else {
+                if (!historyDir.isDirectory) {
+                    throw IOException("Studio history path ไม่ใช่ directory")
                 }
-                .orEmpty()
+                val historyFiles = historyDir.listFiles()
+                    ?: throw IOException("ไม่สามารถอ่านรายการ Studio history files ได้")
+                historyFiles
+                    .filter { it.isFile && it.name.endsWith(".html") }
+                    .sortedBy { it.name }
+                    .mapNotNull { file ->
+                        runCatching { file.readText(StandardCharsets.UTF_8) }.getOrNull()
+                            ?.let { extractCleanHtml(it) }
+                            ?.takeIf { it.isNotBlank() }
+                    }
+            }
             StudioProjectLoadResult.Loaded(
                 StudioProjectSnapshot(safeId, sanitizedHtml, history, history.size + 1, indexFile)
             )
