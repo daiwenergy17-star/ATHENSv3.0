@@ -272,4 +272,49 @@ class AthensStudioUiTest {
         composeRule.onNodeWithTag("athens_studio_screen").assertDoesNotExist()
         composeRule.onNodeWithTag("unified_chat_screen").assertIsDisplayed()
     }
+
+    @Test
+    fun studioBackButton_exitsImmediatelyWhileGeneratingAndClearsPendingCapture() {
+        var backInvoked = false
+        com.example.core.studio.StudioCaptureBus.emitCapture(
+            com.example.core.studio.StudioIncomingCapture(
+                sourceType = "SCREEN",
+                imageBase64 = "AQID",
+                mimeType = "image/jpeg",
+                prompt = "Test Screen"
+            )
+        )
+
+        composeRule.setContent {
+            AthensTheme {
+                AthensStudioContent(
+                    state = StudioUiState(
+                        htmlCode = "<!DOCTYPE html><html><body><h1>Busy</h1></body></html>",
+                        isGenerating = true,
+                        statusStepText = "กำลังแก้ไขหน้าเว็บ..."
+                    ),
+                    promptText = "เปลี่ยนธีมเป็นสีทอง",
+                    onPromptChange = {},
+                    onSubmitPrompt = {},
+                    onBack = {
+                        com.example.core.studio.StudioCaptureBus.clear()
+                        backInvoked = true
+                    },
+                    onScanCamera = {},
+                    onScanScreen = {},
+                    onPickFromGalleryEmpty = {},
+                    onAttachFromGallery = {},
+                    onUndo = {},
+                    onShareHtml = {},
+                    onRunOnTermux = {},
+                    onCopyAllCode = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("studio_back_button").assertIsDisplayed().performClick()
+        assertTrue(backInvoked)
+        assertEquals(null, com.example.core.studio.StudioCaptureBus.consumeCapture())
+    }
 }

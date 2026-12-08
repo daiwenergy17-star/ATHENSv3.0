@@ -1238,6 +1238,21 @@ class AthensViewModel(
         _currentDestination.value = AthensScreenDestination.ATHENS_STUDIO
     }
 
+    fun exitStudio() {
+        _currentDestination.value = AthensScreenDestination.UNIFIED_CHAT
+        StudioCaptureBus.clear()
+        studioGenerationJob?.cancel()
+        studioGenerationJob = null
+        _studioState.value = _studioState.value.copy(
+            isGenerating = false,
+            statusStepText = "",
+            pendingVisualAttachment = null,
+            pendingAttachmentLabel = "",
+            feedbackMessage = null,
+            isFeedbackError = false
+        )
+    }
+
     fun triggerStudioCameraCapture() {
         _uiEvents.tryEmit(AthensUiEvent.LaunchStudioCameraCapture)
     }

@@ -50,6 +50,10 @@ object StudioCaptureBus {
         }
         return if (_pendingCapture.compareAndSet(current, null)) current else null
     }
+
+    fun clear() {
+        _pendingCapture.value = null
+    }
 }
 
 data class StudioProjectSnapshot(

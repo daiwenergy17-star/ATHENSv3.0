@@ -115,7 +115,11 @@ class MainActivity : ComponentActivity() {
                 AthensCommandShell(
                     viewModel = viewModel,
                     openStudioPending = openStudioPending,
-                    onConsumeOpenStudio = { _openStudioPending.value = false }
+                    onConsumeOpenStudio = { _openStudioPending.value = false },
+                    onClearStudioLaunchIntent = {
+                        _openStudioPending.value = false
+                        intent?.removeExtra(EXTRA_OPEN_STUDIO)
+                    }
                 )
             }
         }
@@ -148,7 +152,8 @@ class MainActivity : ComponentActivity() {
 fun AthensCommandShell(
     viewModel: AthensViewModel,
     openStudioPending: StateFlow<Boolean> = remember { MutableStateFlow(false) },
-    onConsumeOpenStudio: () -> Unit = {}
+    onConsumeOpenStudio: () -> Unit = {},
+    onClearStudioLaunchIntent: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -382,7 +387,10 @@ fun AthensCommandShell(
             AthensStudioScreen(
                 viewModel = viewModel,
                 onToggleDictation = ::triggerDictationWithPermission,
-                onBack = viewModel::navigateBackToChat
+                onBack = {
+                    onClearStudioLaunchIntent()
+                    viewModel.exitStudio()
+                }
             )
         } else {
             Crossfade(

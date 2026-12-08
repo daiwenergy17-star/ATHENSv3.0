@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -69,8 +70,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,6 +98,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.studio.StudioWebGenerator
@@ -106,7 +110,9 @@ import com.example.ui.StudioUiState
 import com.example.ui.components.AthensWireframeMonogramCanvas
 import com.example.ui.components.BrainDotsThinkingIndicator
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 enum class StudioViewMode {
     PREVIEW,
@@ -137,7 +143,7 @@ fun AthensStudioScreen(
     val studioState by viewModel.studioState.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
 
-    var promptText by rememberSaveable { mutableStateOf("") }
+    var promptText by remember { mutableStateOf("") }
     var galleryAutoGenerate by remember { mutableStateOf(true) }
 
     val isDictating = voiceState.phase == VoicePhase.LISTENING
@@ -258,18 +264,25 @@ fun AthensStudioContent(
     onDismissFeedback: () -> Unit = {},
     initialViewMode: StudioViewMode = StudioViewMode.PREVIEW
 ) {
-    var viewMode by rememberSaveable { mutableStateOf(initialViewMode) }
+    var viewMode by remember(initialViewMode) { mutableStateOf(initialViewMode) }
     var exportMenuExpanded by remember { mutableStateOf(false) }
     var attachMenuExpanded by remember { mutableStateOf(false) }
+    val activeWebViewRef = remember { arrayOfNulls<WebView>(1) }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
     fun handleNavigateBack() {
+        activeWebViewRef[0]?.let { webView ->
+            runCatching {
+                webView.stopLoading()
+                webView.onPause()
+            }
+        }
         exportMenuExpanded = false
         attachMenuExpanded = false
+        onBack()
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        onBack()
     }
 
     BackHandler(enabled = true) {
@@ -280,17 +293,15 @@ fun AthensStudioContent(
         modifier = Modifier
             .fillMaxSize()
             .background(StudioPureBlack)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
             .testTag("athens_studio_screen")
     ) {
         // ==================== TOP BAR ====================
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .zIndex(2f)
+                .zIndex(3f)
                 .background(StudioPureBlack)
+                .statusBarsPadding()
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -513,6 +524,7 @@ fun AthensStudioContent(
                     StudioViewMode.PREVIEW -> {
                         StudioLiveWebPreview(
                             htmlCode = state.htmlCode,
+                            onWebViewReady = { webView -> activeWebViewRef[0] = webView },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("studio_webview_preview")
@@ -535,7 +547,10 @@ fun AthensStudioContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .zIndex(3f)
                 .background(StudioPureBlack)
+                .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -1023,67 +1038,113 @@ private fun StudioEmptyActionButton(
     }
 }
 
+private const val WEBVIEW_DESTROYED_TAG = "athens_studio_webview_destroyed"
+
+private fun releaseWebViewSafely(webView: WebView) {
+    if (webView.tag == WEBVIEW_DESTROYED_TAG) return
+    webView.tag = WEBVIEW_DESTROYED_TAG
+    runCatching {
+        webView.stopLoading()
+        webView.onPause()
+        webView.webChromeClient = null
+        webView.webViewClient = WebViewClient()
+        webView.clearHistory()
+        webView.removeAllViews()
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        webView.destroy()
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun StudioLiveWebPreview(
     htmlCode: String,
+    onWebViewReady: (WebView?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val sanitizedHtml = remember(htmlCode) {
-        StudioWebGenerator.extractCleanHtml(htmlCode).ifBlank { htmlCode }
-    }
-    val webView = remember(context) {
-        WebView(context).apply {
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            setBackgroundColor(AndroidColor.BLACK)
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.useWideViewPort = true
-            settings.loadWithOverviewMode = true
-            settings.allowFileAccess = false
-            settings.allowContentAccess = false
-            settings.builtInZoomControls = false
-            settings.displayZoomControls = false
-            webViewClient = WebViewClient()
-            webChromeClient = WebChromeClient()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val preparedHtml by produceState(initialValue = "", key1 = htmlCode) {
+        value = withContext(Dispatchers.Default) {
+            StudioWebGenerator.extractCleanHtml(htmlCode).ifBlank { htmlCode }
         }
     }
 
-    var lastLoadedHtml by remember(webView) { mutableStateOf<String?>(null) }
+    val webViewHolder = remember { arrayOfNulls<WebView>(1) }
+    var lastLoadedHtml by remember { mutableStateOf<String?>(null) }
 
-    DisposableEffect(webView) {
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            val current = webViewHolder[0] ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> runCatching { current.onPause() }
+                Lifecycle.Event.ON_RESUME -> runCatching { current.onResume() }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            runCatching {
-                webView.stopLoading()
-                webView.loadUrl("about:blank")
-                webView.clearHistory()
-                (webView.parent as? ViewGroup)?.removeView(webView)
-                webView.removeAllViews()
-                webView.destroy()
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            onWebViewReady(null)
+            webViewHolder[0]?.let { view ->
+                webViewHolder[0] = null
+                releaseWebViewSafely(view)
             }
         }
     }
 
-    AndroidView(
-        factory = { webView },
-        update = { view ->
-            if (lastLoadedHtml != sanitizedHtml) {
-                lastLoadedHtml = sanitizedHtml
-                view.loadDataWithBaseURL(
-                    "https://athens.local/",
-                    sanitizedHtml,
-                    "text/html",
-                    "UTF-8",
-                    null
-                )
-            }
-        },
+    Box(
         modifier = modifier
-    )
+            .background(StudioPureBlack)
+            .clipToBounds()
+    ) {
+        if (preparedHtml.isNotBlank()) {
+            AndroidView(
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        setBackgroundColor(AndroidColor.BLACK)
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.builtInZoomControls = false
+                        settings.displayZoomControls = false
+                        settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                        webViewClient = WebViewClient()
+                        webChromeClient = WebChromeClient()
+                    }.also { created ->
+                        webViewHolder[0] = created
+                        onWebViewReady(created)
+                    }
+                },
+                update = { view ->
+                    if (view.tag != WEBVIEW_DESTROYED_TAG && lastLoadedHtml != preparedHtml) {
+                        lastLoadedHtml = preparedHtml
+                        view.loadDataWithBaseURL(
+                            "https://athens.local/",
+                            preparedHtml,
+                            "text/html",
+                            "UTF-8",
+                            null
+                        )
+                    }
+                },
+                onRelease = { view ->
+                    onWebViewReady(null)
+                    if (webViewHolder[0] === view) {
+                        webViewHolder[0] = null
+                    }
+                    releaseWebViewSafely(view)
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
 }
 
 @Composable
