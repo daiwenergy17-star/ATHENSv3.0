@@ -335,13 +335,15 @@ class GeminiLiveWebSocketClientTest {
         }
     }
 
-    private fun switchingProtocols(socket: FakeWebSocket): Response =
-        Response.Builder()
-            .request(socket.request!!)
-            .protocol(Protocol.HTTP_1_1)
-            .code(101)
-            .message("Switching Protocols")
-            .build()
+    private companion object {
+        fun switchingProtocols(socket: FakeWebSocket): Response =
+            Response.Builder()
+                .request(socket.request!!)
+                .protocol(Protocol.HTTP_1_1)
+                .code(101)
+                .message("Switching Protocols")
+                .build()
+    }
 
     private class FakeWebSocket : WebSocket {
         var request: Request? = null
