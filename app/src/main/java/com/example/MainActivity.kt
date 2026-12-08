@@ -217,7 +217,7 @@ fun AthensCommandShell(
     var pendingOverlayShowHud by remember { mutableStateOf(false) }
 
     fun refreshPermissionSnapshot(
-        onRefreshed: (PermissionSnapshot) -> Unit = {}
+        onUpdated: ((PermissionSnapshot) -> Unit)? = null
     ) {
         lifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             val snapshot = runCatching {
@@ -227,7 +227,7 @@ fun AthensCommandShell(
             }
             withContext(Dispatchers.Main.immediate) {
                 permissionSnapshot = snapshot
-                onRefreshed(snapshot)
+                onUpdated?.invoke(snapshot)
             }
         }
     }
@@ -250,43 +250,41 @@ fun AthensCommandShell(
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        permissionSnapshot = PermissionHelper.capture(context)
-        if (granted && pendingMicStartVoice) {
-            viewModel.toggleVoiceInput()
+        refreshPermissionSnapshot { snapshot ->
+            if (granted && snapshot.hasRecordAudio && pendingMicStartVoice) viewModel.toggleVoiceInput()
+            if (granted && snapshot.hasRecordAudio && pendingLiveSessionStart) viewModel.startLiveSession(context)
+            pendingMicStartVoice = false
+            pendingLiveSessionStart = false
         }
-        if (granted && pendingLiveSessionStart) {
-            viewModel.startLiveSession(context)
-        }
-        pendingMicStartVoice = false
-        pendingLiveSessionStart = false
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
-        permissionSnapshot = PermissionHelper.capture(context)
+        refreshPermissionSnapshot { _ -> }
     }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
-        permissionSnapshot = PermissionHelper.capture(context)
+        refreshPermissionSnapshot { _ -> }
     }
 
     val contextPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        permissionSnapshot = PermissionHelper.capture(context)
+        refreshPermissionSnapshot { _ -> }
     }
 
     val overlaySettingsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
-        permissionSnapshot = PermissionHelper.capture(context)
-        if (pendingOverlayShowHud && PermissionHelper.hasOverlayPermission(context)) {
-            AthensAmbientService.startAmbient(context, showHud = true)
+        refreshPermissionSnapshot { snapshot ->
+            if (pendingOverlayShowHud && snapshot.hasOverlay) {
+                AthensAmbientService.startAmbient(context, showHud = true)
+            }
+            pendingOverlayShowHud = false
         }
-        pendingOverlayShowHud = false
     }
 
     fun requestNotificationIfNeeded() {

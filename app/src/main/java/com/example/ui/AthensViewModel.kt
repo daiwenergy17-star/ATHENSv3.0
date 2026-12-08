@@ -30,6 +30,7 @@ import com.example.core.studio.StudioIncomingCapture
 import com.example.core.studio.StudioWebGenerator
 import com.example.core.studio.StudioProjectLoadResult
 import com.example.core.studio.StudioProjectLoadGate
+import com.example.core.studio.StudioGenerationResult
 import com.example.core.telemetry.DeviceTelemetrySnapshot
 import com.example.core.tools.ToolExecutionEvent
 import com.example.core.vision.SensoryCortexSnapshot
@@ -55,6 +56,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -106,7 +108,8 @@ data class StudioUiState(
     val pendingAttachmentLabel: String = "",
     val savedFilePath: String = "",
     val feedbackMessage: String? = null,
-    val isFeedbackError: Boolean = false
+    val isFeedbackError: Boolean = false,
+    val lastError: String? = null
 ) {
     val canUndo: Boolean get() = versionHistory.isNotEmpty() && !isGenerating
 }
@@ -197,6 +200,7 @@ class AthensViewModel(
     private var activeGenerationJob: Job? = null
     private var activeDownloadJob: Job? = null
     private var memorySearchJob: Job? = null
+    @Volatile
     private var studioGenerationJob: Job? = null
     private var studioLoadJob: Job? = null
     private val studioProjectLoadGate = StudioProjectLoadGate { repository.loadStudioProjectResult() }
@@ -271,6 +275,8 @@ class AthensViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _chatStreamState = MutableStateFlow<ChatStreamUiState>(ChatStreamUiState.Idle)
+    internal var chatStreamOverrideForTests: (suspend (String) -> Flow<RouterStreamEvent>)? = null
+    internal var studioGenerationOverrideForTests: (suspend (StudioUiState) -> StudioGenerationResult)? = null
     val chatStreamState: StateFlow<ChatStreamUiState> = _chatStreamState.asStateFlow()
 
     private val _connectionTestState = MutableStateFlow<ConnectionTestState>(ConnectionTestState.Idle)
@@ -543,7 +549,6 @@ class AthensViewModel(
     fun sendPrompt(prompt: String) {
         val trimmed = prompt.trim()
         if (trimmed.isEmpty()) return
-
         val current = _chatStreamState.value
         val alreadyBusy = activeGenerationJob?.isActive == true ||
             current is ChatStreamUiState.Routing ||
@@ -555,41 +560,40 @@ class AthensViewModel(
         val effectivePrompt = if (attachedFile != null) {
             _pendingFileAttachment.value = null
             "$trimmed\n\n[Attached File: ${attachedFile.fileName} (${attachedFile.mimeType})]\n${attachedFile.summaryContext}"
-        } else {
-            trimmed
-        }
+        } else trimmed
 
         voiceCortexCoordinator.stopSpeakingOnly()
-        _chatStreamState.value = ChatStreamUiState.Routing("กำลังคิดและวิเคราะห์...", badge = "ATHENS THINKING")
-        activeGenerationJob = viewModelScope.launch(Dispatchers.IO) {
+        lateinit var ownerJob: Job
+        ownerJob = viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             val toolsUsed = mutableListOf<ToolExecutionEvent>()
             val accumulatedText = StringBuilder()
             var resolvedEngine = ResolvedEngine.CLOUD_GEMINI
+            var terminalStateWritten = false
+
+            fun finish(state: ChatStreamUiState) {
+                if (activeGenerationJob === ownerJob) {
+                    activeGenerationJob = null
+                    _chatStreamState.value = state
+                }
+            }
 
             try {
-                repository.sendUserMessageAndStream(effectivePrompt).collect { event ->
+                val stream = chatStreamOverrideForTests?.invoke(effectivePrompt)
+                    ?: repository.sendUserMessageAndStream(effectivePrompt)
+                stream.collect { event ->
+                    if (activeGenerationJob !== ownerJob) return@collect
                     when (event) {
                         is RouterStreamEvent.RouteSelected -> {
                             resolvedEngine = event.engine
                             val badge = if (event.engine == ResolvedEngine.CLOUD_GEMINI) "GEMINI ANALYST" else "QWEN CODER"
-                            val friendly = if (event.engine == ResolvedEngine.CLOUD_GEMINI) {
-                                "กำลังวิเคราะห์ด้วย Gemini Cloud..."
-                            } else {
-                                "กำลังประมวลผลด้วย Local Qwen..."
-                            }
+                            val friendly = if (event.engine == ResolvedEngine.CLOUD_GEMINI) "กำลังวิเคราะห์ด้วย Gemini Cloud..." else "กำลังประมวลผลด้วย Local Qwen..."
                             _chatStreamState.value = ChatStreamUiState.Routing(friendly, badge = badge)
                         }
                         is RouterStreamEvent.StatusPhase -> {
-                            _chatStreamState.value = ChatStreamUiState.Routing(
-                                message = event.message,
-                                badge = event.badge
-                            )
+                            _chatStreamState.value = ChatStreamUiState.Routing(message = event.message, badge = event.badge)
                         }
                         is RouterStreamEvent.Retrying -> {
-                            _chatStreamState.value = ChatStreamUiState.Routing(
-                                message = event.message,
-                                badge = "RETRYING"
-                            )
+                            _chatStreamState.value = ChatStreamUiState.Routing(message = event.message, badge = "RETRYING")
                         }
                         is RouterStreamEvent.ToolExecuted -> {
                             toolsUsed.add(event.event)
@@ -607,38 +611,49 @@ class AthensViewModel(
                             )
                         }
                         is RouterStreamEvent.Completed -> {
-                            val summaryJson = if (event.toolsUsed.isEmpty()) {
-                                ""
-                            } else {
+                            val summaryJson = if (event.toolsUsed.isEmpty()) "" else
                                 Json.encodeToString(event.toolsUsed.map { "${it.toolName} (${it.durationMs}ms)" })
-                            }
                             repository.persistModelResponse(
                                 content = event.fullText,
                                 engineSource = event.engine.name,
                                 toolCallsJson = summaryJson,
                                 latencyMs = event.latencyMs
                             )
-                            _chatStreamState.value = ChatStreamUiState.Idle
+                            finish(ChatStreamUiState.Idle)
+                            terminalStateWritten = true
                         }
                         is RouterStreamEvent.Failed -> {
-                            _chatStreamState.value = ChatStreamUiState.Error(event.errorMessage)
+                            finish(ChatStreamUiState.Error(event.errorMessage))
+                            terminalStateWritten = true
                         }
                     }
                 }
-            } catch (e: CancellationException) {
-                _chatStreamState.value = ChatStreamUiState.Idle
-                throw e
-            } catch (e: Exception) {
-                _chatStreamState.value = ChatStreamUiState.Error(
-                    e.localizedMessage ?: "เกิดข้อผิดพลาดในการประมวลผลครับนายท่าน"
-                )
+            } catch (cancelled: CancellationException) {
+                finish(ChatStreamUiState.Idle)
+                terminalStateWritten = true
+                throw cancelled
+            } catch (error: Exception) {
+                finish(ChatStreamUiState.Error(
+                    error.localizedMessage ?: "เกิดข้อผิดพลาดในการประมวลผลครับนายท่าน"
+                ))
+                terminalStateWritten = true
+            } finally {
+                if (activeGenerationJob === ownerJob) {
+                    activeGenerationJob = null
+                    if (!terminalStateWritten) _chatStreamState.value = ChatStreamUiState.Idle
+                }
             }
         }
+
+        activeGenerationJob = ownerJob
+        _chatStreamState.value = ChatStreamUiState.Routing("กำลังคิดและวิเคราะห์...", badge = "ATHENS THINKING")
+        ownerJob.start()
     }
 
     fun stopGeneration() {
-        activeGenerationJob?.cancel()
+        val ownerJob = activeGenerationJob
         activeGenerationJob = null
+        ownerJob?.cancel()
         repository.cancelSubAgents()
         _chatStreamState.value = ChatStreamUiState.Idle
     }
@@ -983,11 +998,13 @@ class AthensViewModel(
     }
 
     fun cancelAutonomousWork() {
-        val result = repository.cancelAutonomousWork()
-        _ammsFeedback.value = result.fold(
-            onSuccess = { AmmsFeedback("ยกเลิกคิวงาน Autonomous R&D ใน WorkManager แล้วครับนายท่าน", false) },
-            onFailure = { err -> AmmsFeedback(err.localizedMessage ?: "ยกเลิกงานเบื้องหลังไม่สำเร็จ", true) }
-        )
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = repository.cancelAutonomousWork()
+            _ammsFeedback.value = result.fold(
+                onSuccess = { AmmsFeedback("ยกเลิกคิวงาน Autonomous R&D ใน WorkManager แล้วครับนายท่าน", false) },
+                onFailure = { err -> AmmsFeedback(err.localizedMessage ?: "ยกเลิกงานเบื้องหลังไม่สำเร็จ", true) }
+            )
+        }
     }
 
     fun runSandboxScript(
@@ -1456,9 +1473,17 @@ class AthensViewModel(
         sourceLabel: String
     ) {
         studioGenerationJob?.cancel()
-        studioGenerationJob = viewModelScope.launch(Dispatchers.IO) {
+        lateinit var ownerJob: Job
+        ownerJob = viewModelScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            fun finish(state: StudioUiState) {
+                if (studioGenerationJob === ownerJob) {
+                    studioGenerationJob = null
+                    _studioState.value = state
+                }
+            }
+
             try {
-                if (!ensureStudioProjectLoaded()) return@launch
+                if (!ensureStudioProjectLoaded() || studioGenerationJob !== ownerJob) return@launch
                 val snapshot = _studioState.value
                 val initialStep = when {
                     isRefine -> "กำลังปรับแก้หน้าเว็บ..."
@@ -1468,10 +1493,12 @@ class AthensViewModel(
                 _studioState.value = snapshot.copy(
                     isGenerating = true,
                     statusStepText = initialStep,
-                    feedbackMessage = null
+                    feedbackMessage = null,
+                    isFeedbackError = false,
+                    lastError = null
                 )
 
-                val result = if (isRefine) {
+                val result = studioGenerationOverrideForTests?.invoke(snapshot) ?: if (isRefine) {
                     repository.refineStudioWeb(
                         projectId = snapshot.projectId,
                         currentHtml = snapshot.htmlCode,
@@ -1479,9 +1506,9 @@ class AthensViewModel(
                         existingHistory = snapshot.versionHistory,
                         visualAttachment = visualAttachment,
                         onStatusStep = { step ->
-                            if (isActive && _currentDestination.value == AthensScreenDestination.ATHENS_STUDIO) {
-                                _studioState.value = _studioState.value.copy(statusStepText = step)
-                            }
+                            if (studioGenerationJob === ownerJob && isActive &&
+                                _currentDestination.value == AthensScreenDestination.ATHENS_STUDIO
+                            ) _studioState.value = _studioState.value.copy(statusStepText = step)
                         }
                     )
                 } else {
@@ -1492,26 +1519,23 @@ class AthensViewModel(
                         existingHistory = snapshot.versionHistory,
                         previousHtml = snapshot.htmlCode,
                         onStatusStep = { step ->
-                            if (isActive && _currentDestination.value == AthensScreenDestination.ATHENS_STUDIO) {
-                                _studioState.value = _studioState.value.copy(statusStepText = step)
-                            }
+                            if (studioGenerationJob === ownerJob && isActive &&
+                                _currentDestination.value == AthensScreenDestination.ATHENS_STUDIO
+                            ) _studioState.value = _studioState.value.copy(statusStepText = step)
                         }
                     )
                 }
 
-                if (!isActive || _currentDestination.value != AthensScreenDestination.ATHENS_STUDIO) {
-                    return@launch
-                }
+                if (!isActive || studioGenerationJob !== ownerJob ||
+                    _currentDestination.value != AthensScreenDestination.ATHENS_STUDIO
+                ) return@launch
 
                 if (result.success && result.project != null) {
                     val proj = result.project
                     val sec = String.format(java.util.Locale.US, "%.1fs", result.durationMs / 1000.0)
-                    val summary = if (isRefine) {
-                        "ปรับแก้ v${proj.versionNumber} สำเร็จ ($sec)"
-                    } else {
-                        "สร้างจาก $sourceLabel • v${proj.versionNumber} ($sec)"
-                    }
-                    _studioState.value = _studioState.value.copy(
+                    val summary = if (isRefine) "ปรับแก้ v${proj.versionNumber} สำเร็จ ($sec)"
+                        else "สร้างจาก $sourceLabel • v${proj.versionNumber} ($sec)"
+                    finish(_studioState.value.copy(
                         projectId = proj.projectId,
                         htmlCode = proj.htmlCode,
                         versionHistory = proj.versionHistory,
@@ -1521,20 +1545,48 @@ class AthensViewModel(
                         statusStepText = "",
                         lastSummaryChip = summary,
                         feedbackMessage = null,
-                        isFeedbackError = false
-                    )
+                        isFeedbackError = false,
+                        lastError = null
+                    ))
                 } else {
-                    _studioState.value = _studioState.value.copy(
+                    val message = result.errorMessage.ifBlank { "สร้างหน้าเว็บไม่สำเร็จครับนายท่าน" }
+                    finish(_studioState.value.copy(
                         isGenerating = false,
                         statusStepText = "",
-                        feedbackMessage = result.errorMessage.ifBlank { "สร้างหน้าเว็บไม่สำเร็จครับนายท่าน" },
-                        isFeedbackError = true
-                    )
+                        feedbackMessage = message,
+                        isFeedbackError = true,
+                        lastError = message
+                    ))
                 }
-            } catch (e: CancellationException) {
-                throw e
+            } catch (cancelled: CancellationException) {
+                finish(_studioState.value.copy(
+                    isGenerating = false,
+                    statusStepText = "",
+                    feedbackMessage = null,
+                    isFeedbackError = false,
+                    lastError = null
+                ))
+                throw cancelled
+            } catch (error: Exception) {
+                val message = error.localizedMessage ?: "เกิดข้อผิดพลาดในการสร้าง ATHENS Studio"
+                finish(_studioState.value.copy(
+                    isGenerating = false,
+                    statusStepText = "",
+                    feedbackMessage = message,
+                    isFeedbackError = true,
+                    lastError = message
+                ))
+            } finally {
+                if (studioGenerationJob === ownerJob) {
+                    studioGenerationJob = null
+                    if (_studioState.value.isGenerating) {
+                        _studioState.value = _studioState.value.copy(isGenerating = false, statusStepText = "")
+                    }
+                }
             }
         }
+        studioGenerationJob = ownerJob
+        ownerJob.start()
     }
 
     fun undoStudioVersion() {
