@@ -11,8 +11,8 @@ import androidx.room.Room
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.example.AthensApplication
-import import com.example.core.ai.AmmsModelManager
-import import com.example.core.ai.IntelligenceRouter
+import com.example.core.ai.AmmsModelManager
+import com.example.core.ai.IntelligenceRouter
 import com.example.core.autonomous.DynamicScriptSandbox
 import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.proactive.ProactiveAlertBus
@@ -31,6 +31,7 @@ import com.example.core.voice.VoiceCortexCoordinator
 import com.example.ui.AthensViewModel
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
+import java.util.concurrent.atomic.AtomicInteger
 import com.example.ui.ChatStatusFormatter
 import com.example.ui.ChatStreamUiState
 import com.example.ui.components.BrainDotsLoader
