@@ -72,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,6 +113,7 @@ import com.example.ui.components.BrainDotsThinkingIndicator
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 enum class StudioViewMode {
@@ -140,6 +142,7 @@ fun AthensStudioScreen(
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    val coroutineScope = rememberCoroutineScope()
     val studioState by viewModel.studioState.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
 
@@ -182,32 +185,48 @@ fun AthensStudioScreen(
     }
 
     fun shareGeneratedHtml() {
-        val file = viewModel.studioProjectFile()
-        if (file == null || !file.exists() || studioState.htmlCode.isBlank()) {
+        if (studioState.htmlCode.isBlank()) {
             viewModel.showStudioFeedback("ยังไม่มีไฟล์ index.html ให้แชร์ครับนายท่าน", isError = true)
             return
         }
-        runCatching {
-            val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                file
-            )
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/html"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "ATHENS Studio • ${studioState.projectId}.html")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val projectId = studioState.projectId
+        coroutineScope.launch(Dispatchers.IO) {
+            val file = viewModel.studioProjectFile()
+            if (file == null || !file.exists()) {
+                viewModel.showStudioFeedback("ยังไม่มีไฟล์ index.html ให้แชร์ครับนายท่าน", isError = true)
+                return@launch
             }
-            val chooser = Intent.createChooser(sendIntent, "แชร์ไฟล์ HTML จาก ATHENS Studio").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val chooserIntent = runCatching {
+                val uri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    file
+                )
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/html"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "ATHENS Studio • $projectId.html")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                Intent.createChooser(sendIntent, "แชร์ไฟล์ HTML จาก ATHENS Studio").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
-            context.startActivity(chooser)
-        }.onFailure { err ->
-            viewModel.showStudioFeedback(
-                "แชร์ไฟล์ไม่สำเร็จ: ${err.localizedMessage ?: "เกิดข้อผิดพลาด"}",
-                isError = true
-            )
+            withContext(Dispatchers.Main) {
+                chooserIntent.onSuccess { chooser ->
+                    runCatching { context.startActivity(chooser) }.onFailure { err ->
+                        viewModel.showStudioFeedback(
+                            "แชร์ไฟล์ไม่สำเร็จ: ${err.localizedMessage ?: "เกิดข้อผิดพลาด"}",
+                            isError = true
+                        )
+                    }
+                }.onFailure { err ->
+                    viewModel.showStudioFeedback(
+                        "แชร์ไฟล์ไม่สำเร็จ: ${err.localizedMessage ?: "เกิดข้อผิดพลาด"}",
+                        isError = true
+                    )
+                }
+            }
         }
     }
 
@@ -322,7 +341,17 @@ fun AthensStudioContent(
             // Center capsule toggle [ Preview | Code ]
             StudioModeToggleCapsule(
                 selectedMode = viewMode,
-                onSelectMode = { viewMode = it }
+                onSelectMode = { targetMode ->
+                    if (targetMode != StudioViewMode.PREVIEW) {
+                        activeWebViewRef[0]?.let { webView ->
+                            runCatching {
+                                webView.stopLoading()
+                                webView.onPause()
+                            }
+                        }
+                    }
+                    viewMode = targetMode
+                }
             )
 
             // Right action cluster: Undo + Export/Share menu
@@ -1064,7 +1093,7 @@ private fun StudioLiveWebPreview(
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val preparedHtml by produceState(initialValue = "", key1 = htmlCode) {
-        value = withContext(Dispatchers.Default) {
+        value = withContext(Dispatchers.IO) {
             StudioWebGenerator.extractCleanHtml(htmlCode).ifBlank { htmlCode }
         }
     }
@@ -1105,6 +1134,10 @@ private fun StudioLiveWebPreview(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
+                        clipToOutline = true
+                        overScrollMode = WebView.OVER_SCROLL_NEVER
+                        isVerticalScrollBarEnabled = false
+                        isHorizontalScrollBarEnabled = false
                         setBackgroundColor(AndroidColor.BLACK)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
@@ -1141,7 +1174,9 @@ private fun StudioLiveWebPreview(
                     }
                     releaseWebViewSafely(view)
                 },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
             )
         }
     }

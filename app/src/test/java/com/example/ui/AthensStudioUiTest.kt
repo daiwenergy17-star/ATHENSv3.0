@@ -1,6 +1,9 @@
 package com.example.ui
 
 import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,6 +16,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.AthensApplication
+import com.example.MainActivity
 import com.example.core.voice.GeminiLiveSessionState
 import com.example.core.voice.VoiceCortexState
 import com.example.ui.screens.AthensStudioContent
@@ -22,6 +26,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -316,5 +321,96 @@ class AthensStudioUiTest {
         composeRule.onNodeWithTag("studio_back_button").assertIsDisplayed().performClick()
         assertTrue(backInvoked)
         assertEquals(null, com.example.core.studio.StudioCaptureBus.consumeCapture())
+    }
+
+    @Test
+    fun coldStartIntentGuard_ignoresLauncherRecentsAndRestoredStateButAllowsLiveCapture() {
+        val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
+            putExtra(MainActivity.EXTRA_OPEN_STUDIO, true)
+        }
+        val recentsIntent = Intent().apply {
+            putExtra(MainActivity.EXTRA_OPEN_STUDIO, true)
+            addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
+        }
+        val liveCaptureIntent = Intent().apply {
+            putExtra(MainActivity.EXTRA_OPEN_STUDIO, true)
+        }
+
+        assertFalse(MainActivity.shouldConsumeStudioLaunchIntent(null, null))
+        assertFalse(MainActivity.shouldConsumeStudioLaunchIntent(launcherIntent, null))
+        assertFalse(MainActivity.shouldConsumeStudioLaunchIntent(recentsIntent, null))
+        assertFalse(MainActivity.shouldConsumeStudioLaunchIntent(liveCaptureIntent, Bundle()))
+        assertTrue(MainActivity.shouldConsumeStudioLaunchIntent(liveCaptureIntent, null))
+    }
+
+    @Test
+    fun studioViewModel_coldStartOpensMainChatAndExitStudioReturnsSynchronously() {
+        val app = ApplicationProvider.getApplicationContext<Context>() as AthensApplication
+        val viewModel = AthensViewModel(
+            repository = app.container.repository,
+            voiceCortexCoordinator = app.container.voiceCortexCoordinator
+        )
+
+        assertEquals(AthensScreenDestination.UNIFIED_CHAT, viewModel.currentDestination.value)
+
+        viewModel.openStudio()
+        assertEquals(AthensScreenDestination.ATHENS_STUDIO, viewModel.currentDestination.value)
+
+        viewModel.exitStudio()
+        assertEquals(AthensScreenDestination.UNIFIED_CHAT, viewModel.currentDestination.value)
+        assertFalse(viewModel.studioState.value.isGenerating)
+        assertEquals(null, com.example.core.studio.StudioCaptureBus.consumeCapture())
+    }
+
+    @Test
+    fun studioSystemBackHandler_exitsPopulatedWebViewImmediately() {
+        var currentDestination by mutableStateOf(AthensScreenDestination.ATHENS_STUDIO)
+        var backDispatcher: androidx.activity.OnBackPressedDispatcher? = null
+
+        composeRule.setContent {
+            AthensTheme {
+                backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+                if (currentDestination == AthensScreenDestination.ATHENS_STUDIO) {
+                    AthensStudioContent(
+                        state = StudioUiState(
+                            htmlCode = "<!DOCTYPE html><html><body><h1>System Back</h1></body></html>",
+                            versionNumber = 1
+                        ),
+                        promptText = "",
+                        onPromptChange = {},
+                        onSubmitPrompt = {},
+                        onBack = { currentDestination = AthensScreenDestination.UNIFIED_CHAT },
+                        onScanCamera = {},
+                        onScanScreen = {},
+                        onPickFromGalleryEmpty = {},
+                        onAttachFromGallery = {},
+                        onUndo = {},
+                        onShareHtml = {},
+                        onRunOnTermux = {},
+                        onCopyAllCode = {}
+                    )
+                } else {
+                    UnifiedAthensChatContent(
+                        messages = emptyList(),
+                        streamState = ChatStreamUiState.Idle,
+                        voiceState = VoiceCortexState(),
+                        liveSessionState = GeminiLiveSessionState(),
+                        onSendPrompt = {},
+                        onStopGeneration = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("athens_studio_screen").assertIsDisplayed()
+        composeRule.runOnUiThread {
+            backDispatcher?.onBackPressed()
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(AthensScreenDestination.UNIFIED_CHAT, currentDestination)
+        composeRule.onNodeWithTag("athens_studio_screen").assertDoesNotExist()
+        composeRule.onNodeWithTag("unified_chat_screen").assertIsDisplayed()
     }
 }

@@ -193,6 +193,8 @@ class AthensViewModel(
     private var activeDownloadJob: Job? = null
     private var memorySearchJob: Job? = null
     private var studioGenerationJob: Job? = null
+    private var studioLoadJob: Job? = null
+    private var studioProjectLoaded: Boolean = false
 
     private val _telemetry = MutableStateFlow(
         DeviceTelemetrySnapshot(
@@ -310,20 +312,6 @@ class AthensViewModel(
                 }
                 delay(4000L)
             }
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { repository.loadStudioProject() }
-                .getOrNull()
-                ?.let { snapshot ->
-                    _studioState.value = _studioState.value.copy(
-                        projectId = snapshot.projectId,
-                        htmlCode = snapshot.htmlCode,
-                        versionHistory = snapshot.versionHistory,
-                        versionNumber = snapshot.versionNumber,
-                        savedFilePath = snapshot.savedFile.absolutePath,
-                        lastSummaryChip = "โหลดโปรเจกต์ v${snapshot.versionNumber}"
-                    )
-                }
         }
         viewModelScope.launch(Dispatchers.IO) {
             StudioCaptureBus.pendingCapture.collect { pending ->
@@ -1236,11 +1224,35 @@ class AthensViewModel(
 
     fun openStudio() {
         _currentDestination.value = AthensScreenDestination.ATHENS_STUDIO
+        ensureStudioProjectLoaded()
+    }
+
+    private fun ensureStudioProjectLoaded() {
+        if (studioProjectLoaded || studioLoadJob?.isActive == true) return
+        studioLoadJob = viewModelScope.launch(Dispatchers.IO) {
+            val snapshot = runCatching { repository.loadStudioProject() }.getOrNull()
+            if (!isActive || _currentDestination.value != AthensScreenDestination.ATHENS_STUDIO) {
+                return@launch
+            }
+            studioProjectLoaded = true
+            if (snapshot != null && _studioState.value.htmlCode.isBlank()) {
+                _studioState.value = _studioState.value.copy(
+                    projectId = snapshot.projectId,
+                    htmlCode = snapshot.htmlCode,
+                    versionHistory = snapshot.versionHistory,
+                    versionNumber = snapshot.versionNumber,
+                    savedFilePath = snapshot.savedFile.absolutePath,
+                    lastSummaryChip = "โหลดโปรเจกต์ v${snapshot.versionNumber}"
+                )
+            }
+        }
     }
 
     fun exitStudio() {
         _currentDestination.value = AthensScreenDestination.UNIFIED_CHAT
         StudioCaptureBus.clear()
+        studioLoadJob?.cancel()
+        studioLoadJob = null
         studioGenerationJob?.cancel()
         studioGenerationJob = null
         _studioState.value = _studioState.value.copy(
@@ -1385,69 +1397,82 @@ class AthensViewModel(
     ) {
         studioGenerationJob?.cancel()
         studioGenerationJob = viewModelScope.launch(Dispatchers.IO) {
-            val snapshot = _studioState.value
-            val initialStep = when {
-                isRefine -> "กำลังปรับแก้หน้าเว็บ..."
-                visualAttachment != null -> "กำลังวิเคราะห์ภาพ..."
-                else -> "กำลังสร้างเว็บ..."
-            }
-            _studioState.value = snapshot.copy(
-                isGenerating = true,
-                statusStepText = initialStep,
-                feedbackMessage = null
-            )
-
-            val result = if (isRefine) {
-                repository.refineStudioWeb(
-                    projectId = snapshot.projectId,
-                    currentHtml = snapshot.htmlCode,
-                    refineInstruction = userPrompt.ifBlank { "ปรับปรุงและอัปเดตหน้าเว็บตามภาพที่แนบให้สวยงามและโต้ตอบได้ดีขึ้น" },
-                    existingHistory = snapshot.versionHistory,
-                    visualAttachment = visualAttachment,
-                    onStatusStep = { step ->
-                        _studioState.value = _studioState.value.copy(statusStepText = step)
-                    }
-                )
-            } else {
-                repository.generateStudioWeb(
-                    projectId = snapshot.projectId,
-                    userPrompt = userPrompt,
-                    visualAttachment = visualAttachment,
-                    existingHistory = snapshot.versionHistory,
-                    previousHtml = snapshot.htmlCode,
-                    onStatusStep = { step ->
-                        _studioState.value = _studioState.value.copy(statusStepText = step)
-                    }
-                )
-            }
-
-            if (result.success && result.project != null) {
-                val proj = result.project
-                val sec = String.format(java.util.Locale.US, "%.1fs", result.durationMs / 1000.0)
-                val summary = if (isRefine) {
-                    "ปรับแก้ v${proj.versionNumber} สำเร็จ ($sec)"
-                } else {
-                    "สร้างจาก $sourceLabel • v${proj.versionNumber} ($sec)"
+            try {
+                val snapshot = _studioState.value
+                val initialStep = when {
+                    isRefine -> "กำลังปรับแก้หน้าเว็บ..."
+                    visualAttachment != null -> "กำลังวิเคราะห์ภาพ..."
+                    else -> "กำลังสร้างเว็บ..."
                 }
-                _studioState.value = _studioState.value.copy(
-                    projectId = proj.projectId,
-                    htmlCode = proj.htmlCode,
-                    versionHistory = proj.versionHistory,
-                    versionNumber = proj.versionNumber,
-                    savedFilePath = proj.savedFile.absolutePath,
-                    isGenerating = false,
-                    statusStepText = "",
-                    lastSummaryChip = summary,
-                    feedbackMessage = null,
-                    isFeedbackError = false
+                _studioState.value = snapshot.copy(
+                    isGenerating = true,
+                    statusStepText = initialStep,
+                    feedbackMessage = null
                 )
-            } else {
-                _studioState.value = _studioState.value.copy(
-                    isGenerating = false,
-                    statusStepText = "",
-                    feedbackMessage = result.errorMessage.ifBlank { "สร้างหน้าเว็บไม่สำเร็จครับนายท่าน" },
-                    isFeedbackError = true
-                )
+
+                val result = if (isRefine) {
+                    repository.refineStudioWeb(
+                        projectId = snapshot.projectId,
+                        currentHtml = snapshot.htmlCode,
+                        refineInstruction = userPrompt.ifBlank { "ปรับปรุงและอัปเดตหน้าเว็บตามภาพที่แนบให้สวยงามและโต้ตอบได้ดีขึ้น" },
+                        existingHistory = snapshot.versionHistory,
+                        visualAttachment = visualAttachment,
+                        onStatusStep = { step ->
+                            if (isActive && _currentDestination.value == AthensScreenDestination.ATHENS_STUDIO) {
+                                _studioState.value = _studioState.value.copy(statusStepText = step)
+                            }
+                        }
+                    )
+                } else {
+                    repository.generateStudioWeb(
+                        projectId = snapshot.projectId,
+                        userPrompt = userPrompt,
+                        visualAttachment = visualAttachment,
+                        existingHistory = snapshot.versionHistory,
+                        previousHtml = snapshot.htmlCode,
+                        onStatusStep = { step ->
+                            if (isActive && _currentDestination.value == AthensScreenDestination.ATHENS_STUDIO) {
+                                _studioState.value = _studioState.value.copy(statusStepText = step)
+                            }
+                        }
+                    )
+                }
+
+                if (!isActive || _currentDestination.value != AthensScreenDestination.ATHENS_STUDIO) {
+                    return@launch
+                }
+
+                if (result.success && result.project != null) {
+                    val proj = result.project
+                    val sec = String.format(java.util.Locale.US, "%.1fs", result.durationMs / 1000.0)
+                    val summary = if (isRefine) {
+                        "ปรับแก้ v${proj.versionNumber} สำเร็จ ($sec)"
+                    } else {
+                        "สร้างจาก $sourceLabel • v${proj.versionNumber} ($sec)"
+                    }
+                    studioProjectLoaded = true
+                    _studioState.value = _studioState.value.copy(
+                        projectId = proj.projectId,
+                        htmlCode = proj.htmlCode,
+                        versionHistory = proj.versionHistory,
+                        versionNumber = proj.versionNumber,
+                        savedFilePath = proj.savedFile.absolutePath,
+                        isGenerating = false,
+                        statusStepText = "",
+                        lastSummaryChip = summary,
+                        feedbackMessage = null,
+                        isFeedbackError = false
+                    )
+                } else {
+                    _studioState.value = _studioState.value.copy(
+                        isGenerating = false,
+                        statusStepText = "",
+                        feedbackMessage = result.errorMessage.ifBlank { "สร้างหน้าเว็บไม่สำเร็จครับนายท่าน" },
+                        isFeedbackError = true
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
             }
         }
     }

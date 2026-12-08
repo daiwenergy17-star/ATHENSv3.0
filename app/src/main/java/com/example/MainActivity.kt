@@ -49,6 +49,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.omni.ShizukuUid2000Bridge
 import com.example.core.permissions.PermissionHelper
 import com.example.core.permissions.PermissionSnapshot
+import com.example.core.studio.StudioCaptureBus
 import com.example.core.vision.CameraXCaptureActivity
 import com.example.service.AthensAccessibilityService
 import com.example.service.AthensAmbientService
@@ -94,9 +95,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (intent?.getBooleanExtra(EXTRA_OPEN_STUDIO, false) == true) {
-            intent.removeExtra(EXTRA_OPEN_STUDIO)
+        val shouldOpenStudio = shouldConsumeStudioLaunchIntent(intent, savedInstanceState)
+        intent?.removeExtra(EXTRA_OPEN_STUDIO)
+        if (shouldOpenStudio) {
             _openStudioPending.value = true
+        } else {
+            _openStudioPending.value = false
+            StudioCaptureBus.clear()
         }
         ShizukuUid2000Bridge.init(applicationContext)
         runCatching {
@@ -128,8 +133,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_OPEN_STUDIO, false)) {
-            intent.removeExtra(EXTRA_OPEN_STUDIO)
+        val shouldOpenStudio = shouldConsumeStudioLaunchIntent(intent, savedInstanceState = null)
+        intent.removeExtra(EXTRA_OPEN_STUDIO)
+        if (shouldOpenStudio) {
             _openStudioPending.value = true
         }
     }
@@ -144,6 +150,19 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_STUDIO = "extra_open_studio"
+
+        internal fun shouldConsumeStudioLaunchIntent(
+            intent: Intent?,
+            savedInstanceState: Bundle?
+        ): Boolean {
+            if (intent == null) return false
+            if (!intent.getBooleanExtra(EXTRA_OPEN_STUDIO, false)) return false
+            if (savedInstanceState != null) return false
+            val launchedFromHistory = (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+            if (launchedFromHistory) return false
+            if (intent.action == Intent.ACTION_MAIN) return false
+            return true
+        }
     }
 }
 
