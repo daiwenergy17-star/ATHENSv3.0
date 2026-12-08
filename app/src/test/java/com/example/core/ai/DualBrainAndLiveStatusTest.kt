@@ -28,7 +28,6 @@ import com.example.ui.components.BrainDotsLoader
 import com.example.ui.components.CollapsibleToolSummaryPill
 import com.example.ui.components.LiveStatusPill
 import com.example.ui.screens.ChatScreen
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,10 +37,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertFalse
-import org.junit.Assert.fail
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.After

@@ -193,6 +193,7 @@ class AthensViewModel(
     val liveSessionState: StateFlow<GeminiLiveSessionState> = AthensAmbientService.liveSessionState
     val liveMicAmplitude: StateFlow<Float> = AthensAmbientService.liveMicAmplitude
 
+    @Volatile
     private var activeGenerationJob: Job? = null
     private var activeDownloadJob: Job? = null
     private var memorySearchJob: Job? = null
