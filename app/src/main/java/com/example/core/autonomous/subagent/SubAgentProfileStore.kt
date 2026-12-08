@@ -148,9 +148,9 @@ class SubAgentProfileStore(
             }
         }
 
-    suspend fun deleteCustomProfile(idOrName: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun deleteCustomProfile(idOrName: String): Result<Boolean> = withContext(Dispatchers.IO) {
         val needle = idOrName.trim()
-        if (needle.isBlank()) return@withContext false
+        if (needle.isBlank()) return@withContext Result.success(false)
         val normalizedNeedle = normalizeKey(needle)
         mutex.withLock {
             val isBuiltInMatch = BUILT_IN_PROFILES.any { builtIn ->
@@ -160,16 +160,18 @@ class SubAgentProfileStore(
                     normalizeKey(builtIn.name) == normalizedNeedle
             }
             if (isBuiltInMatch) {
-                return@withLock false
+                return@withLock Result.success(false)
             }
 
             val existing = try {
                 readCustomProfilesLocked().toMutableList()
             } catch (failure: ProfileStoreReadException) {
                 lastWriteError = failure.message
-                throw IllegalStateException(
-                    "ไม่สามารถลบ Custom Sub-Agent ได้: ${failure.message}",
-                    failure
+                return@withLock Result.failure(
+                    IllegalStateException(
+                        "ไม่สามารถลบ Custom Sub-Agent ได้: ${failure.message}",
+                        failure
+                    )
                 )
             }
             val removed = existing.removeAll { custom ->
@@ -184,18 +186,23 @@ class SubAgentProfileStore(
                     lastWriteError = null
                 } catch (failure: Exception) {
                     lastWriteError = failure.message ?: "ไม่สามารถบันทึกการลบ Custom Sub-Agent ได้"
-                    throw IllegalStateException(
-                        "ไม่สามารถลบ Custom Sub-Agent ได้: $lastWriteError",
-                        failure
+                    return@withLock Result.failure(
+                        IllegalStateException(
+                            "ไม่สามารถลบ Custom Sub-Agent ได้: $lastWriteError",
+                            failure
+                        )
                     )
                 }
             }
-            removed
+            Result.success(removed)
         }
     }
 
     private fun readCustomProfilesLocked(): List<SubAgentProfile> {
-        if (!storageFile.exists()) return emptyList()
+        if (!storageFile.exists()) {
+            lastReadError = null
+            return emptyList()
+        }
         if (!storageFile.isFile) {
             throw ProfileStoreReadException(
                 "ไม่สามารถอ่าน Custom Sub-Agent ได้: ตำแหน่งจัดเก็บไม่ใช่ไฟล์"
