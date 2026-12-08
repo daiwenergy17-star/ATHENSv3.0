@@ -58,6 +58,8 @@ import com.example.core.plugins.UniversalPluginManager
 import com.example.core.plugins.UniversalPluginState
 import com.example.core.protocol.ProtocolEngine
 import com.example.core.protocol.ProtocolExecutionReport
+import com.example.core.autonomous.subagent.SubAgentOrchestrator
+import com.example.core.autonomous.subagent.SubAgentRunState
 import com.example.core.studio.StudioGenerationResult
 import com.example.core.studio.StudioProjectSnapshot
 import com.example.core.studio.StudioWebGenerator
@@ -109,7 +111,8 @@ class AthensRepository(
     private val selfOtaInstaller: SelfOtaInstaller? = null,
     private val universalPluginManager: UniversalPluginManager? = null,
     private val dualBrainOrchestrator: DualBrainOrchestrator? = null,
-    private val studioWebGenerator: StudioWebGenerator? = null
+    private val studioWebGenerator: StudioWebGenerator? = null,
+    private val subAgentOrchestrator: SubAgentOrchestrator? = null
 ) {
     val settingsFlow: Flow<SovereignSettings> = preferences.settingsFlow
     val chatMessagesFlow: Flow<List<ChatMessageEntity>> = database.chatDao().observeMessages()
@@ -129,6 +132,8 @@ class AthensRepository(
         ?: MutableStateFlow(UniversalPluginState()).asStateFlow()
     val dualBrainState: StateFlow<DualBrainStatus> = dualBrainOrchestrator?.status
         ?: MutableStateFlow(DualBrainStatus()).asStateFlow()
+    val subAgentRunState: StateFlow<SubAgentRunState> = subAgentOrchestrator?.runState
+        ?: MutableStateFlow(SubAgentRunState()).asStateFlow()
     val sensorySnapshot: StateFlow<SensoryCortexSnapshot> = sensoryCortexManager?.snapshot
         ?: MutableStateFlow(SensoryCortexSnapshot()).asStateFlow()
     val localEngineState: StateFlow<LocalEngineState> = localInferenceEngine.state
@@ -741,6 +746,8 @@ class AthensRepository(
     fun studioProjectIndexFile(
         projectId: String = StudioWebGenerator.DEFAULT_PROJECT_ID
     ): File? = studioWebGenerator?.projectIndexFile(projectId)
+
+    fun cancelSubAgents(): Boolean = subAgentOrchestrator?.cancelCurrentMission() ?: false
 
     suspend fun clearAuditLogs() = database.auditLogDao().clearLogs()
 }

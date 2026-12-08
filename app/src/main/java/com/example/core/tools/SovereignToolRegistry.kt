@@ -9,6 +9,8 @@ import com.example.core.autonomous.AutonomousWorkScheduler
 import com.example.core.autonomous.DynamicScriptSandbox
 import com.example.core.autonomous.SandboxExecutionRequest
 import com.example.core.autonomous.SandboxLanguage
+import com.example.core.autonomous.subagent.SubAgentOrchestrator
+import com.example.core.autonomous.subagent.SubAgentToolValidator
 import com.example.core.bridge.HttpWebhookBridge
 import com.example.core.bridge.MqttIoTBridge
 import com.example.core.bridge.MqttPublishRequest
@@ -53,6 +55,8 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -119,10 +123,15 @@ class SovereignToolRegistry(
     private val ciBuildMonitor: CiBuildMonitor? = null,
     private val selfOtaInstaller: SelfOtaInstaller? = null,
     private val universalPluginManager: UniversalPluginManager? = null,
-    private var dualBrainOrchestrator: DualBrainOrchestrator? = null
+    private var dualBrainOrchestrator: DualBrainOrchestrator? = null,
+    private var subAgentOrchestrator: SubAgentOrchestrator? = null
 ) {
     fun attachDualBrainOrchestrator(orchestrator: DualBrainOrchestrator) {
         dualBrainOrchestrator = orchestrator
+    }
+
+    fun attachSubAgentOrchestrator(orchestrator: SubAgentOrchestrator) {
+        subAgentOrchestrator = orchestrator
     }
     private val effectiveGitHubClient: GitHubEvolutionClient by lazy {
         gitHubEvolutionClient ?: GitHubEvolutionClient(
@@ -801,6 +810,46 @@ class SovereignToolRegistry(
                     ),
                     required = listOf("tool_or_plugin_id")
                 ))
+                add(functionTool(
+                    name = "delegate_to_sub_agents",
+                    description = "Orchestrate up to 4 specialist ATHENS sub-agents (existing or newly conjured ephemeral specialists) for complex multi-discipline missions. Do NOT call for simple Q&A or 1-2 step fast-path actions.",
+                    properties = listOf(
+                        Triple("goal", "STRING", "Complex mission goal requiring multi-specialist collaboration."),
+                        Triple("preferredAgents", "STRING", "Optional comma-separated preferred sub-agent IDs or names (e.g. 'Researcher, Builder, Verifier').")
+                    ),
+                    required = listOf("goal")
+                ))
+                add(functionTool(
+                    name = "create_sub_agent",
+                    description = "Create or update a persistent Custom Sub-Agent profile (max 16 custom profiles) with validated non-recursive allowedTools.",
+                    properties = listOf(
+                        Triple("name", "STRING", "Distinct display name for the new specialist sub-agent (cannot collide with built-ins)."),
+                        Triple("description", "STRING", "Short summary of the sub-agent's specialty."),
+                        Triple("systemPrompt", "STRING", "Focused system instruction defining the sub-agent's role and output discipline."),
+                        Triple("allowedTools", "STRING", "Comma-separated list of allowed Sovereign tool names (unknown and recursive delegation tools are automatically filtered).")
+                    ),
+                    required = listOf("name", "description", "systemPrompt", "allowedTools")
+                ))
+                add(functionTool(
+                    name = "list_sub_agents",
+                    description = "List all Built-in (Researcher, Builder, System Ops, Verifier) and persistent Custom Sub-Agent profiles with their allowed tools.",
+                    properties = emptyList(),
+                    required = emptyList()
+                ))
+                add(functionTool(
+                    name = "delete_sub_agent",
+                    description = "Delete a persistent Custom Sub-Agent profile by ID or name. Built-in profiles cannot be deleted.",
+                    properties = listOf(
+                        Triple("idOrName", "STRING", "ID or display name of the Custom Sub-Agent to delete.")
+                    ),
+                    required = listOf("idOrName")
+                ))
+                add(functionTool(
+                    name = "cancel_sub_agents",
+                    description = "Immediately cancel any currently running Sub-Agent mission and reset active sub-agent status.",
+                    properties = emptyList(),
+                    required = emptyList()
+                ))
                 universalPluginManager?.dynamicGeminiFunctionDeclarations()?.forEach { dynamicDecl ->
                     val sanitizedDecl = PluginSchemaSanitizer.sanitizeFunctionDeclaration(dynamicDecl)
                     if (PluginSchemaSanitizer.validateToolSchema(sanitizedDecl).isValid) {
@@ -809,6 +858,38 @@ class SovereignToolRegistry(
                 }
             }
         })
+    }
+
+    fun registeredToolNames(): Set<String> {
+        val declarations = geminiToolDeclarations()
+            .firstOrNull()?.jsonObject
+            ?.get("functionDeclarations")?.jsonArray
+            .orEmpty()
+        return declarations
+            .mapNotNull { it.jsonObject["name"]?.jsonPrimitive?.contentOrNull?.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+    }
+
+    fun geminiToolDeclarations(allowedToolNames: Set<String>?): JsonArray {
+        val full = geminiToolDeclarations()
+        if (allowedToolNames == null) return full
+        val declarations = full
+            .firstOrNull()?.jsonObject
+            ?.get("functionDeclarations")?.jsonArray
+            .orEmpty()
+        val filtered = declarations.filter { decl ->
+            val toolName = decl.jsonObject["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            toolName in allowedToolNames && toolName !in SubAgentToolValidator.FORBIDDEN_RECURSIVE_TOOLS
+        }
+        if (filtered.isEmpty()) return buildJsonArray { }
+        return buildJsonArray {
+            add(buildJsonObject {
+                putJsonArray("functionDeclarations") {
+                    filtered.forEach { add(it) }
+                }
+            })
+        }
     }
 
     private fun functionTool(
@@ -1133,6 +1214,25 @@ class SovereignToolRegistry(
                     directArgs = args,
                     offlineOnly = false
                 )
+                "delegate_to_sub_agents" -> SubAgentToolHandlers.handleDelegateToSubAgents(
+                    orchestrator = subAgentOrchestrator,
+                    args = args
+                )
+                "create_sub_agent" -> SubAgentToolHandlers.handleCreateSubAgent(
+                    orchestrator = subAgentOrchestrator,
+                    registeredTools = registeredToolNames(),
+                    args = args
+                )
+                "list_sub_agents" -> SubAgentToolHandlers.handleListSubAgents(
+                    orchestrator = subAgentOrchestrator
+                )
+                "delete_sub_agent" -> SubAgentToolHandlers.handleDeleteSubAgent(
+                    orchestrator = subAgentOrchestrator,
+                    args = args
+                )
+                "cancel_sub_agents" -> SubAgentToolHandlers.handleCancelSubAgents(
+                    orchestrator = subAgentOrchestrator
+                )
                 else -> {
                     if (universalPluginManager?.hasDynamicTool(name) == true) {
                         DualBrainAndPluginToolHandlers.handleExecuteDynamicPluginTool(
@@ -1173,7 +1273,12 @@ class SovereignToolRegistry(
             "install_universal_plugin",
             "list_installed_plugins",
             "remove_or_toggle_plugin",
-            "execute_dynamic_plugin_tool"
+            "execute_dynamic_plugin_tool",
+            "delegate_to_sub_agents",
+            "create_sub_agent",
+            "list_sub_agents",
+            "delete_sub_agent",
+            "cancel_sub_agents"
         )
         if (name in setOf("read_screen_ui", "click_ui_element", "input_ui_text", "scroll_screen", "global_nav_action", "open_app",
                 "dial_phone", "send_sms", "open_navigation", "set_alarm", "create_calendar_event", "publish_mqtt_message",
@@ -1250,6 +1355,11 @@ class SovereignToolRegistry(
         - list_installed_plugins()
         - remove_or_toggle_plugin(plugin_id, action, enabled)
         - execute_dynamic_plugin_tool(tool_or_plugin_id, action_name, arguments_json)
+        - delegate_to_sub_agents(goal, preferredAgents)
+        - create_sub_agent(name, description, systemPrompt, allowedTools)
+        - list_sub_agents()
+        - delete_sub_agent(idOrName)
+        - cancel_sub_agents()
     """.trimIndent()
 
     suspend fun executeOfflineTool(name: String, args: JsonObject): ToolExecutionEvent {
@@ -3033,7 +3143,9 @@ class SovereignToolRegistry(
                 "list_remote_cameras", "execute_system_shell", "tap_screen_coordinates", "swipe_screen_gesture",
                 "probe_system_access_tiers", "execute_with_escalation",
                 "delegate_to_qwen_coder", "list_installed_plugins",
-                "remove_or_toggle_plugin", "execute_dynamic_plugin_tool"
+                "remove_or_toggle_plugin", "execute_dynamic_plugin_tool",
+                "delegate_to_sub_agents", "create_sub_agent", "list_sub_agents",
+                "delete_sub_agent", "cancel_sub_agents"
             )
     }
 

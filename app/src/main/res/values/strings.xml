@@ -37,5 +37,6 @@
     <string name="cd_studio_attach">Attach or scan new visual source</string>
     <string name="cd_studio_send">Send web build or refine instruction</string>
     <string name="cd_studio_copy_all">Copy all generated HTML code</string>
+    <string name="cd_cancel_sub_agents">Cancel active sub-agents</string>
 </resources>
 

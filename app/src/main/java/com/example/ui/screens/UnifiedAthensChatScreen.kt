@@ -125,6 +125,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.core.autonomous.subagent.SubAgentRunState
 import com.example.core.omni.OmniSuiteState
 import com.example.core.vision.SensoryCortexSnapshot
 import com.example.core.voice.GeminiLiveConnectionStatus
@@ -144,6 +145,7 @@ import com.example.ui.components.AthensLiveVoiceOverlay
 import com.example.ui.components.AthensMessageItem
 import com.example.ui.components.AthensWireframeMonogramCanvas
 import com.example.ui.components.BrainDotsThinkingIndicator
+import com.example.ui.components.SubAgentStatusStrip
 import com.example.ui.components.formatConciseThinkingStatus
 import com.example.ui.components.GoldenWaveformBars
 import com.example.ui.components.MarkdownText
@@ -191,6 +193,7 @@ fun UnifiedAthensChatScreen(
     val feedback by viewModel.ammsFeedback.collectAsStateWithLifecycle()
     val showTerminalConsole by viewModel.showTerminalConsole.collectAsStateWithLifecycle()
     val omniState by viewModel.omniState.collectAsStateWithLifecycle()
+    val subAgentRunState by viewModel.subAgentRunState.collectAsStateWithLifecycle()
     val isShizukuConnected by viewModel.isShizukuConnected.collectAsStateWithLifecycle()
     val memoryCount by viewModel.memoryCount.collectAsStateWithLifecycle()
 
@@ -229,12 +232,14 @@ fun UnifiedAthensChatScreen(
         pendingFileAttachment = pendingFileAttachment,
         feedback = feedback,
         omniState = omniState,
+        subAgentRunState = subAgentRunState,
         showTerminalConsole = showTerminalConsole,
         isShizukuConnected = isShizukuConnected,
         readinessLabel = readinessLabel,
         memoryCount = memoryCount,
         onSendPrompt = viewModel::sendPrompt,
         onStopGeneration = viewModel::stopGeneration,
+        onCancelSubAgents = viewModel::cancelSubAgents,
         onToggleRoutingMode = viewModel::toggleQuickRoutingMode,
         onToggleDictation = onToggleDictation,
         onStartLiveVoice = onStartLiveVoice,
@@ -284,12 +289,14 @@ fun UnifiedAthensChatContent(
     pendingFileAttachment: AttachedFileContext? = null,
     feedback: AmmsFeedback? = null,
     omniState: OmniSuiteState = OmniSuiteState(),
+    subAgentRunState: SubAgentRunState = SubAgentRunState(),
     showTerminalConsole: Boolean = false,
     isShizukuConnected: Boolean = false,
     readinessLabel: String = "Local Ready",
     memoryCount: Int = 0,
     onSendPrompt: (String) -> Unit,
     onStopGeneration: () -> Unit,
+    onCancelSubAgents: () -> Unit = {},
     onToggleRoutingMode: () -> RoutingPolicy = { RoutingPolicy.AUTO },
     onToggleDictation: () -> Unit = {},
     onStartLiveVoice: () -> Unit = {},
@@ -786,6 +793,13 @@ fun UnifiedAthensChatContent(
                             }
                         }
                     }
+                }
+
+                if (subAgentRunState.isRunning) {
+                    SubAgentStatusStrip(
+                        runState = subAgentRunState,
+                        onCancel = onCancelSubAgents
+                    )
                 }
 
                 // State 1 Unified Composer Card with exclusive dual opposite-corner counterclockwise champagne gold sweep

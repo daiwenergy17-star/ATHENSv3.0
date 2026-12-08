@@ -23,12 +23,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +54,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.autonomous.subagent.SubAgentRunState
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -381,6 +385,93 @@ fun BrainDotsThinkingIndicator(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.testTag("brain_thinking_status_text")
         )
+    }
+}
+
+@Composable
+fun SubAgentStatusStrip(
+    runState: SubAgentRunState,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (!runState.isRunning) return
+
+    val infiniteTransition = rememberInfiniteTransition(label = "athens_sub_agent_dots")
+    val wavePhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "sub_agent_wave_phase"
+    )
+    val label = runState.statusLine.ifBlank {
+        val progress = if (runState.totalCount > 0) "${runState.completedCount}/${runState.totalCount}" else "..."
+        val agents = runState.activeAgentNames.distinct().take(2).joinToString(" & ")
+        if (agents.isNotBlank()) "Sub-Agents $progress • $agents" else "Sub-Agents $progress"
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color.Transparent)
+            .padding(horizontal = 20.dp, vertical = 2.dp)
+            .testTag("sub_agent_status_strip"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Canvas(
+            modifier = Modifier
+                .size(16.dp)
+                .testTag("sub_agent_brain_dots")
+        ) {
+            val w = size.width
+            val h = size.height
+            val baseRadius = (size.minDimension * 0.056f).coerceAtLeast(1.0f)
+            val pulseSpan = size.minDimension * 0.036f
+
+            for ((nx, ny, offset) in BrainSilhouetteDots) {
+                val delta = (wavePhase - offset + 1f) % 1f
+                val intensity = ((cos(delta * 2.0 * PI) + 1.0) * 0.5).toFloat()
+                val alpha = 0.25f + 0.75f * intensity
+                val radius = baseRadius + pulseSpan * intensity
+                drawCircle(
+                    color = AthensChampagneBright.copy(alpha = alpha),
+                    radius = radius,
+                    center = Offset(w * nx, h * ny)
+                )
+            }
+        }
+
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            color = ObsidianTextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("sub_agent_status_text")
+        )
+
+        IconButton(
+            onClick = onCancel,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(32.dp)
+                .testTag("sub_agent_cancel_button")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = stringResource(R.string.cd_cancel_sub_agents),
+                tint = ObsidianGoldPrimary,
+                modifier = Modifier.size(15.dp)
+            )
+        }
     }
 }
 

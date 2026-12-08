@@ -16,6 +16,7 @@ import com.example.core.ai.RouterStreamEvent
 import com.example.core.autonomous.AutonomousEngineState
 import com.example.core.autonomous.SandboxExecutionRequest
 import com.example.core.autonomous.SandboxLanguage
+import com.example.core.autonomous.subagent.SubAgentRunState
 import com.example.core.evolution.EvolutionSuiteState
 import com.example.core.omni.OmniSuiteState
 import com.example.core.plugins.UniversalPluginState
@@ -251,6 +252,7 @@ class AthensViewModel(
     val evolutionState: StateFlow<EvolutionSuiteState> = repository.evolutionState
     val pluginState: StateFlow<UniversalPluginState> = repository.pluginState
     val dualBrainState: StateFlow<DualBrainStatus> = repository.dualBrainState
+    val subAgentRunState: StateFlow<SubAgentRunState> = repository.subAgentRunState
 
     val sensorySnapshot: StateFlow<SensoryCortexSnapshot> = repository.sensorySnapshot
 
@@ -636,7 +638,12 @@ class AthensViewModel(
     fun stopGeneration() {
         activeGenerationJob?.cancel()
         activeGenerationJob = null
+        repository.cancelSubAgents()
         _chatStreamState.value = ChatStreamUiState.Idle
+    }
+
+    fun cancelSubAgents() {
+        repository.cancelSubAgents()
     }
 
     fun dismissChatError() {

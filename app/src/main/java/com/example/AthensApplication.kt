@@ -10,6 +10,8 @@ import com.example.core.ai.LocalInferenceEngine
 import com.example.core.autonomous.AutonomousTaskPlanner
 import com.example.core.autonomous.AutonomousWorkScheduler
 import com.example.core.autonomous.DynamicScriptSandbox
+import com.example.core.autonomous.subagent.SubAgentOrchestrator
+import com.example.core.autonomous.subagent.SubAgentProfileStore
 import com.example.core.bridge.HttpWebhookBridge
 import com.example.core.bridge.MqttIoTBridge
 import com.example.core.automation.SystemIntentController
@@ -300,6 +302,23 @@ class AthensServiceContainer(application: Application) {
         }
     }
 
+    val subAgentProfileStore: SubAgentProfileStore by lazy {
+        SubAgentProfileStore(context = application)
+    }
+
+    private val subAgentOrchestratorDelegate = lazy {
+        SubAgentOrchestrator(
+            profileStore = subAgentProfileStore,
+            toolRegistry = toolRegistry,
+            preferences = preferences,
+            localInferenceEngine = localInferenceEngine,
+            auditLogDao = database.auditLogDao()
+        ).also { orchestrator ->
+            toolRegistry.attachSubAgentOrchestrator(orchestrator)
+        }
+    }
+    val subAgentOrchestrator: SubAgentOrchestrator by subAgentOrchestratorDelegate
+
     val geminiRestClient: GeminiRestClient by lazy {
         GeminiRestClient(
             toolRegistry = toolRegistry,
@@ -374,7 +393,8 @@ class AthensServiceContainer(application: Application) {
             selfOtaInstaller = selfOtaInstaller,
             universalPluginManager = universalPluginManager,
             dualBrainOrchestrator = dualBrainOrchestrator,
-            studioWebGenerator = studioWebGenerator
+            studioWebGenerator = studioWebGenerator,
+            subAgentOrchestrator = subAgentOrchestrator
         )
     }
 
@@ -389,6 +409,9 @@ class AthensServiceContainer(application: Application) {
     val voiceCortexCoordinator: VoiceCortexCoordinator by voiceCortexCoordinatorDelegate
 
     internal fun closeForTests() {
+        if (subAgentOrchestratorDelegate.isInitialized()) {
+            runCatching { subAgentOrchestrator.cancelCurrentMission() }
+        }
         if (voiceCortexCoordinatorDelegate.isInitialized()) {
             runCatching { voiceCortexCoordinator.shutdownForTests() }
         }
