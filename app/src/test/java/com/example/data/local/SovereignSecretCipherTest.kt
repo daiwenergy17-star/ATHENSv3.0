@@ -1,6 +1,8 @@
 package com.example.data.local
 
 import androidx.test.core.app.ApplicationProvider
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import android.content.Context
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -10,6 +12,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -51,6 +54,26 @@ class SovereignSecretCipherTest {
             preferences.setWebhookBridgeConfig("", "")
             preferences.setSshBridgeConfig("", 8022, "", "", "")
         }
+    }
+
+    @Test
+    fun corruptedEncryptedPreferenceDoesNotCrashCurrentSettings() = runBlocking {
+        val preferences = SovereignPreferences(context)
+        withTimeout(5_000L) {
+            context.sovereignDataStore.edit { values ->
+                values[stringPreferencesKey("custom_gemini_api_key")] = "enc:v1:corrupted..."
+            }
+            assertEquals("", preferences.currentSettings().customGeminiApiKey)
+            preferences.setCustomGeminiApiKey("")
+        }
+    }
+
+    @Test
+    fun corruptedCiphertextReturnsEmptyAndLegacyPlaintextRemainsReadable() {
+        val cipher = SovereignSecretCipher(context)
+        assertEquals("", cipher.decrypt("enc:v1:corrupted..."))
+        assertEquals("legacy-github-pat", cipher.decrypt("legacy-github-pat"))
+        assertEquals("", cipher.decrypt(""))
     }
 
     @Test

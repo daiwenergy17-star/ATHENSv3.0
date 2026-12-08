@@ -242,10 +242,10 @@ class TotalRecallMemoryManager(
         }
         val from = knowledgeEntity(cleanSubject)
         val to = knowledgeEntity(cleanTarget)
-        dao.upsertEntity(from)
-        dao.upsertEntity(to)
-        dao.upsertEdge(
-            KnowledgeEdgeEntity(
+        dao.upsertRelation(
+            fromEntity = from,
+            toEntity = to,
+            edge = KnowledgeEdgeEntity(
                 fromEntityId = from.id,
                 toEntityId = to.id,
                 relationType = cleanRelation,
