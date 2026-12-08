@@ -20,9 +20,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.IOException
+import java.util.UUID
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.charset.StandardCharsets
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.Locale
 import kotlin.math.max
 
@@ -66,6 +74,26 @@ data class StudioProjectSnapshot(
     val canUndo: Boolean get() = versionHistory.isNotEmpty()
 }
 
+sealed interface StudioProjectLoadResult {
+    data class Loaded(val snapshot: StudioProjectSnapshot) : StudioProjectLoadResult
+    data object NotFound : StudioProjectLoadResult
+    data class LoadFailed(val errorMessage: String, val cause: Throwable? = null) : StudioProjectLoadResult
+}
+
+class StudioProjectLoadGate(
+    private val loader: suspend () -> StudioProjectLoadResult
+) {
+    private val mutex = Mutex()
+    private var completedResult: StudioProjectLoadResult? = null
+
+    suspend fun ensureLoaded(): StudioProjectLoadResult = mutex.withLock {
+        completedResult?.let { return@withLock it }
+        val result = loader()
+        if (result !is StudioProjectLoadResult.LoadFailed) completedResult = result
+        result
+    }
+}
+
 data class StudioGenerationResult(
     val success: Boolean,
     val project: StudioProjectSnapshot? = null,
@@ -80,6 +108,45 @@ data class StudioGenerationRequest(
     val systemPrompt: String,
     val visualAttachment: VisualContextAttachment?
 )
+
+private fun replaceFileWithNio(tempFile: File, targetFile: File) {
+    val tempPath = tempFile.toPath()
+    val targetPath = targetFile.toPath()
+    try {
+        Files.move(tempPath, targetPath, ATOMIC_MOVE, REPLACE_EXISTING)
+    } catch (unsupported: AtomicMoveNotSupportedException) {
+        val parent = targetFile.parentFile
+            ?: throw IOException("ไม่พบ parent directory สำหรับแทนที่ไฟล์")
+        val backupFile = if (targetFile.exists()) {
+            Files.createTempFile(parent.toPath(), "index-backup-", ".tmp").toFile()
+        } else {
+            null
+        }
+        var keepBackupForRecovery = false
+        try {
+            if (backupFile != null) {
+                Files.copy(targetPath, backupFile.toPath(), REPLACE_EXISTING)
+            }
+            try {
+                Files.move(tempPath, targetPath, REPLACE_EXISTING)
+            } catch (moveFailure: Exception) {
+                if (backupFile != null) {
+                    try {
+                        Files.move(backupFile.toPath(), targetPath, REPLACE_EXISTING)
+                    } catch (restoreFailure: Exception) {
+                        keepBackupForRecovery = true
+                        moveFailure.addSuppressed(restoreFailure)
+                    }
+                }
+                throw moveFailure
+            }
+        } finally {
+            if (backupFile != null && !keepBackupForRecovery && backupFile.exists()) {
+                Files.deleteIfExists(backupFile.toPath())
+            }
+        }
+    }
+}
 
 class StudioWebGenerator(
     private val storageRootDir: File,
@@ -324,19 +391,45 @@ class StudioWebGenerator(
     ): StudioProjectSnapshot = withContext(Dispatchers.IO) {
         val safeId = sanitizeProjectId(projectId)
         val cleanHtml = extractCleanHtml(htmlCode).ifBlank { htmlCode.trim() }
-        val projectDir = File(storageRootDir, safeId).apply { mkdirs() }
-        val indexFile = File(projectDir, INDEX_FILE_NAME)
-        indexFile.writeText(cleanHtml, StandardCharsets.UTF_8)
+        require(cleanHtml.isNotBlank()) { "ไม่สามารถบันทึกโปรเจกต์ที่ไม่มี HTML ได้" }
+        if (!storageRootDir.exists() && !storageRootDir.mkdirs()) {
+            throw IOException("ไม่สามารถสร้าง Studio storage directory ได้")
+        }
+        if (!storageRootDir.isDirectory) throw IOException("Studio storage path ไม่ใช่ directory")
 
+        val projectDir = File(storageRootDir, safeId)
+        val stagingDir = File(storageRootDir, ".$safeId.tmp-${UUID.randomUUID()}")
+        val backupDir = File(storageRootDir, ".$safeId.backup-${UUID.randomUUID()}")
         val trimmedHistory = previousHistory
             .map { old -> extractCleanHtml(old).ifBlank { old.trim() } }
             .filter { it.isNotBlank() }
             .takeLast(MAX_HISTORY_DEPTH)
-        val historyDir = File(projectDir, HISTORY_DIR_NAME).apply { mkdirs() }
-        historyDir.listFiles()?.forEach { it.delete() }
-        trimmedHistory.forEachIndexed { idx, oldHtml ->
-            val name = String.format(Locale.US, "v%03d.html", idx + 1)
-            File(historyDir, name).writeText(oldHtml, StandardCharsets.UTF_8)
+
+        try {
+            if (!stagingDir.mkdirs()) throw IOException("ไม่สามารถสร้าง staging directory สำหรับ Studio project ได้")
+            File(stagingDir, INDEX_FILE_NAME).writeText(cleanHtml, StandardCharsets.UTF_8)
+            val stagedHistory = File(stagingDir, HISTORY_DIR_NAME)
+            if (!stagedHistory.mkdirs()) throw IOException("ไม่สามารถสร้าง Studio history staging directory ได้")
+            trimmedHistory.forEachIndexed { idx, oldHtml ->
+                val name = String.format(Locale.US, "v%03d.html", idx + 1)
+                File(stagedHistory, name).writeText(oldHtml, StandardCharsets.UTF_8)
+            }
+
+            val hadPreviousProject = projectDir.exists()
+            if (hadPreviousProject && !projectDir.renameTo(backupDir)) {
+                throw IOException("ไม่สามารถสำรอง Studio project เดิมก่อนบันทึกได้")
+            }
+            if (!stagingDir.renameTo(projectDir)) {
+                if (hadPreviousProject && !backupDir.renameTo(projectDir)) {
+                    throw IOException("บันทึก Studio project ไม่สำเร็จและกู้คืนไฟล์เดิมไม่สำเร็จ")
+                }
+                throw IOException("ไม่สามารถยืนยันไฟล์ Studio project ชุดใหม่ได้")
+            }
+            if (hadPreviousProject) backupDir.deleteRecursively()
+        } catch (t: Throwable) {
+            stagingDir.deleteRecursively()
+            if (!projectDir.exists() && backupDir.exists()) backupDir.renameTo(projectDir)
+            throw t
         }
 
         StudioProjectSnapshot(
@@ -344,42 +437,79 @@ class StudioWebGenerator(
             htmlCode = cleanHtml,
             versionHistory = trimmedHistory,
             versionNumber = trimmedHistory.size + 1,
-            savedFile = indexFile
+            savedFile = File(projectDir, INDEX_FILE_NAME)
         )
     }
 
-    suspend fun loadProject(projectId: String = DEFAULT_PROJECT_ID): StudioProjectSnapshot? =
-        withContext(Dispatchers.IO) {
+    suspend fun loadProjectResult(
+        projectId: String = DEFAULT_PROJECT_ID
+    ): StudioProjectLoadResult = withContext(Dispatchers.IO) {
+        try {
             val safeId = sanitizeProjectId(projectId)
             val projectDir = File(storageRootDir, safeId)
             val indexFile = File(projectDir, INDEX_FILE_NAME)
-            if (!indexFile.exists()) return@withContext null
+            if (!indexFile.exists()) return@withContext StudioProjectLoadResult.NotFound
 
-            val rawHtml = runCatching { indexFile.readText(StandardCharsets.UTF_8) }.getOrDefault("")
-            val html = extractCleanHtml(rawHtml)
-            if (html.isBlank()) return@withContext null
-            if (html != rawHtml) {
-                runCatching { indexFile.writeText(html, StandardCharsets.UTF_8) }
+            val rawHtml = indexFile.readText(StandardCharsets.UTF_8)
+            val sanitizedHtml = extractCleanHtml(rawHtml)
+            if (sanitizedHtml.isBlank()) {
+                throw IOException("ไฟล์ Studio project มีอยู่แต่ไม่มี HTML ที่อ่านได้")
             }
 
-            val historyDir = File(projectDir, HISTORY_DIR_NAME)
-            val history = historyDir.listFiles()
-                ?.filter { it.isFile && it.name.endsWith(".html") }
-                ?.sortedBy { it.name }
-                ?.mapNotNull { file ->
-                    runCatching { file.readText(StandardCharsets.UTF_8) }.getOrNull()
-                        ?.let { extractCleanHtml(it) }
-                        ?.takeIf { it.isNotBlank() }
+            // Preserve legacy self-healing, writing only when sanitization changes the file.
+            if (sanitizedHtml != rawHtml) {
+                val temporaryFile = File.createTempFile("index-", ".tmp", projectDir)
+                try {
+                    temporaryFile.outputStream().use { output ->
+                        output.write(sanitizedHtml.toByteArray(StandardCharsets.UTF_8))
+                        output.fd.sync()
+                    }
+                    // Same-filesystem POSIX rename atomically replaces index.html.
+                    // A failed rename leaves the original index.html intact.
+                    replaceFileWithNio(temporaryFile, indexFile)
+                } finally {
+                    if (temporaryFile.exists()) temporaryFile.delete()
                 }
-                .orEmpty()
+            }
 
-            StudioProjectSnapshot(
-                projectId = safeId,
-                htmlCode = html,
-                versionHistory = history,
-                versionNumber = history.size + 1,
-                savedFile = indexFile
+            // Preserve the established load-failure signal for an invalid history path,
+            // while retaining legacy best-effort recovery for individual unreadable entries.
+            val historyDir = File(projectDir, HISTORY_DIR_NAME)
+            val history = if (!historyDir.exists()) {
+                emptyList()
+            } else {
+                if (!historyDir.isDirectory) {
+                    throw IOException("Studio history path ไม่ใช่ directory")
+                }
+                val historyFiles = historyDir.listFiles()
+                    ?: throw IOException("ไม่สามารถอ่านรายการ Studio history files ได้")
+                historyFiles
+                    .filter { it.isFile && it.name.endsWith(".html") }
+                    .sortedBy { it.name }
+                    .mapNotNull { file ->
+                        runCatching { file.readText(StandardCharsets.UTF_8) }.getOrNull()
+                            ?.let { extractCleanHtml(it) }
+                            ?.takeIf { it.isNotBlank() }
+                    }
+            }
+            StudioProjectLoadResult.Loaded(
+                StudioProjectSnapshot(safeId, sanitizedHtml, history, history.size + 1, indexFile)
             )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (t: Exception) {
+            StudioProjectLoadResult.LoadFailed(
+                t.localizedMessage ?: "เกิดข้อผิดพลาดในการโหลด Studio project",
+                t
+            )
+        }
+    }
+
+    suspend fun loadProject(projectId: String = DEFAULT_PROJECT_ID): StudioProjectSnapshot? =
+        when (val result = loadProjectResult(projectId)) {
+            is StudioProjectLoadResult.Loaded -> result.snapshot
+            StudioProjectLoadResult.NotFound -> null
+            is StudioProjectLoadResult.LoadFailed -> throw IOException(result.errorMessage, result.cause)
         }
 
     suspend fun undoVersion(projectId: String = DEFAULT_PROJECT_ID): StudioProjectSnapshot? =

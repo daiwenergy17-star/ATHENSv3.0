@@ -62,6 +62,7 @@ import com.example.core.autonomous.subagent.SubAgentOrchestrator
 import com.example.core.autonomous.subagent.SubAgentRunState
 import com.example.core.studio.StudioGenerationResult
 import com.example.core.studio.StudioProjectSnapshot
+import com.example.core.studio.StudioProjectLoadResult
 import com.example.core.studio.StudioWebGenerator
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.telemetry.DeviceTelemetrySnapshot
@@ -672,6 +673,14 @@ class AthensRepository(
     suspend fun loadStudioProject(
         projectId: String = StudioWebGenerator.DEFAULT_PROJECT_ID
     ): StudioProjectSnapshot? = studioWebGenerator?.loadProject(projectId)
+
+    suspend fun loadStudioProjectResult(
+        projectId: String = StudioWebGenerator.DEFAULT_PROJECT_ID
+    ): StudioProjectLoadResult {
+        val generator = studioWebGenerator
+            ?: return StudioProjectLoadResult.LoadFailed("ATHENS Studio Engine ยังไม่พร้อมใช้งาน")
+        return generator.loadProjectResult(projectId)
+    }
 
     suspend fun generateStudioWeb(
         projectId: String = StudioWebGenerator.DEFAULT_PROJECT_ID,

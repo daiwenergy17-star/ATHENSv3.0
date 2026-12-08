@@ -253,4 +253,72 @@ class StudioWebGeneratorTest {
         assertEquals("SCREEN", first!!.sourceType)
         assertNull(StudioCaptureBus.consumeCapture(99887766L))
     }
+    @Test
+    fun coldStartCapture_waitsForProjectLoad_andPreservesUndoHistory() = runBlocking {
+        val rootDir = tempFolder.newFolder("studio_cold_start_capture")
+        val generator = StudioWebGenerator(storageRootDir = rootDir, multimodalExecutor = {
+            "<!DOCTYPE html><html><body><h1>Captured Version</h1></body></html>"
+        })
+        val v1 = "<!DOCTYPE html><html><body><h1>Version 1</h1></body></html>"
+        val v2 = "<!DOCTYPE html><html><body><h1>Version 2</h1></body></html>"
+        generator.saveProjectVersion("cold_start", v1)
+        generator.saveProjectVersion("cold_start", v2, listOf(v1))
+
+        StudioCaptureBus.clear()
+        val capture = StudioIncomingCapture("SCREEN", "ZmFrZQ==", prompt = "Rebuild this screen")
+        StudioCaptureBus.emitCapture(capture)
+
+        val gate = StudioProjectLoadGate { generator.loadProjectResult("cold_start") }
+        val loaded = gate.ensureLoaded() as StudioProjectLoadResult.Loaded
+        assertEquals(v2, loaded.snapshot.htmlCode)
+        assertEquals(listOf(v1), loaded.snapshot.versionHistory)
+
+        val consumed = StudioCaptureBus.consumeCapture(capture.capturedAtMs)
+        assertNotNull(consumed)
+        val generated = generator.generateFromVisionOrPrompt(
+            projectId = loaded.snapshot.projectId,
+            userPrompt = consumed!!.prompt,
+            visualAttachment = VisualContextAttachment(consumed.sourceType, consumed.imageBase64, consumed.mimeType),
+            existingHistory = loaded.snapshot.versionHistory,
+            previousHtml = loaded.snapshot.htmlCode
+        )
+        assertTrue(generated.success)
+        assertEquals(3, generated.project!!.versionNumber)
+        assertEquals(v2, generator.undoVersion("cold_start")!!.htmlCode)
+        assertEquals(v1, generator.undoVersion("cold_start")!!.htmlCode)
+        StudioCaptureBus.clear()
+    }
+
+    @Test
+    fun loadProjectIoFailure_isNotCached_andNextCallRetriesSuccessfully() = runBlocking {
+        val rootDir = tempFolder.newFolder("studio_load_retry")
+        val projectDir = java.io.File(rootDir, "retry_project")
+        assertTrue(projectDir.mkdirs())
+        java.io.File(projectDir, "index.html").writeText(
+            "<!DOCTYPE html><html><body><h1>Retry</h1></body></html>"
+        )
+        val historyPath = java.io.File(projectDir, "history")
+        historyPath.writeText("not a directory")
+
+        val generator = StudioWebGenerator(storageRootDir = rootDir)
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        val gate = StudioProjectLoadGate {
+            attempts.incrementAndGet()
+            generator.loadProjectResult("retry_project")
+        }
+
+        assertTrue(gate.ensureLoaded() is StudioProjectLoadResult.LoadFailed)
+        assertEquals(1, attempts.get())
+        assertTrue(historyPath.delete())
+        assertTrue(historyPath.mkdir())
+        java.io.File(historyPath, "v001.html").writeText(
+            "<!DOCTYPE html><html><body><h1>Older</h1></body></html>"
+        )
+
+        val retried = gate.ensureLoaded()
+        assertTrue(retried is StudioProjectLoadResult.Loaded)
+        assertEquals(2, attempts.get())
+        assertEquals(1, (retried as StudioProjectLoadResult.Loaded).snapshot.versionHistory.size)
+    }
+
 }

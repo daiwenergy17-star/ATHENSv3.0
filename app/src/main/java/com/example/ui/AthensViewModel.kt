@@ -28,6 +28,8 @@ import android.graphics.BitmapFactory
 import com.example.core.studio.StudioCaptureBus
 import com.example.core.studio.StudioIncomingCapture
 import com.example.core.studio.StudioWebGenerator
+import com.example.core.studio.StudioProjectLoadResult
+import com.example.core.studio.StudioProjectLoadGate
 import com.example.core.telemetry.DeviceTelemetrySnapshot
 import com.example.core.tools.ToolExecutionEvent
 import com.example.core.vision.SensoryCortexSnapshot
@@ -195,7 +197,7 @@ class AthensViewModel(
     private var memorySearchJob: Job? = null
     private var studioGenerationJob: Job? = null
     private var studioLoadJob: Job? = null
-    private var studioProjectLoaded: Boolean = false
+    private val studioProjectLoadGate = StudioProjectLoadGate { repository.loadStudioProjectResult() }
 
     private val _telemetry = MutableStateFlow(
         DeviceTelemetrySnapshot(
@@ -318,11 +320,8 @@ class AthensViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             StudioCaptureBus.pendingCapture.collect { pending ->
                 if (pending != null) {
-                    val consumed = StudioCaptureBus.consumeCapture(pending.capturedAtMs)
-                    if (consumed != null) {
-                        _currentDestination.value = AthensScreenDestination.ATHENS_STUDIO
-                        generateStudioFromCapture(consumed)
-                    }
+                    _currentDestination.value = AthensScreenDestination.ATHENS_STUDIO
+                    processPendingStudioCapture()
                 }
             }
         }
@@ -1231,28 +1230,44 @@ class AthensViewModel(
 
     fun openStudio() {
         _currentDestination.value = AthensScreenDestination.ATHENS_STUDIO
-        ensureStudioProjectLoaded()
+        studioLoadJob?.cancel()
+        studioLoadJob = viewModelScope.launch(Dispatchers.IO) {
+            if (ensureStudioProjectLoaded()) processPendingStudioCapture()
+        }
     }
 
-    private fun ensureStudioProjectLoaded() {
-        if (studioProjectLoaded || studioLoadJob?.isActive == true) return
-        studioLoadJob = viewModelScope.launch(Dispatchers.IO) {
-            val snapshot = runCatching { repository.loadStudioProject() }.getOrNull()
-            if (!isActive || _currentDestination.value != AthensScreenDestination.ATHENS_STUDIO) {
-                return@launch
+    private suspend fun ensureStudioProjectLoaded(): Boolean {
+        return when (val result = studioProjectLoadGate.ensureLoaded()) {
+            is StudioProjectLoadResult.Loaded -> {
+                val snapshot = result.snapshot
+                if (_studioState.value.htmlCode.isBlank()) {
+                    _studioState.value = _studioState.value.copy(
+                        projectId = snapshot.projectId,
+                        htmlCode = snapshot.htmlCode,
+                        versionHistory = snapshot.versionHistory,
+                        versionNumber = snapshot.versionNumber,
+                        savedFilePath = snapshot.savedFile.absolutePath,
+                        lastSummaryChip = "โหลดโปรเจกต์ v${snapshot.versionNumber}"
+                    )
+                }
+                true
             }
-            studioProjectLoaded = true
-            if (snapshot != null && _studioState.value.htmlCode.isBlank()) {
-                _studioState.value = _studioState.value.copy(
-                    projectId = snapshot.projectId,
-                    htmlCode = snapshot.htmlCode,
-                    versionHistory = snapshot.versionHistory,
-                    versionNumber = snapshot.versionNumber,
-                    savedFilePath = snapshot.savedFile.absolutePath,
-                    lastSummaryChip = "โหลดโปรเจกต์ v${snapshot.versionNumber}"
+            StudioProjectLoadResult.NotFound -> true
+            is StudioProjectLoadResult.LoadFailed -> {
+                showStudioFeedback(
+                    "โหลดโปรเจกต์ไม่สำเร็จ: ${result.errorMessage} (ระบบจะลองใหม่เมื่อมีคำสั่งถัดไป)",
+                    isError = true
                 )
+                false
             }
         }
+    }
+
+    private suspend fun processPendingStudioCapture() {
+        val pending = StudioCaptureBus.pendingCapture.value ?: return
+        if (!ensureStudioProjectLoaded()) return
+        val consumed = StudioCaptureBus.consumeCapture(pending.capturedAtMs) ?: return
+        generateStudioFromCapture(consumed)
     }
 
     fun exitStudio() {
@@ -1405,6 +1420,7 @@ class AthensViewModel(
         studioGenerationJob?.cancel()
         studioGenerationJob = viewModelScope.launch(Dispatchers.IO) {
             try {
+                if (!ensureStudioProjectLoaded()) return@launch
                 val snapshot = _studioState.value
                 val initialStep = when {
                     isRefine -> "กำลังปรับแก้หน้าเว็บ..."
@@ -1457,7 +1473,6 @@ class AthensViewModel(
                     } else {
                         "สร้างจาก $sourceLabel • v${proj.versionNumber} ($sec)"
                     }
-                    studioProjectLoaded = true
                     _studioState.value = _studioState.value.copy(
                         projectId = proj.projectId,
                         htmlCode = proj.htmlCode,
