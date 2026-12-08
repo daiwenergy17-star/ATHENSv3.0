@@ -261,7 +261,7 @@ class SubAgentProfileStore(
         val atomicFile = AtomicFile(storageFile)
         val output = atomicFile.startWrite()
         try {
-            OutputStreamWriter(output, Charsets.UTF_8).apply {
+            OutputStreamWriter(output, Charsets.UTF_8.name()).apply {
                 write(payload)
                 flush()
             }
