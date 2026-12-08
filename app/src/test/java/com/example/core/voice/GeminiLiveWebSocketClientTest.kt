@@ -323,7 +323,8 @@ class GeminiLiveWebSocketClientTest {
         val socket: FakeWebSocket get() = connections.last().first
 
         override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket {
-            val socket = FakeWebSocket().apply { this.request = request }
+            val socket = FakeWebSocket()
+            socket.request = request
             connections += socket to listener
             return socket
         }
