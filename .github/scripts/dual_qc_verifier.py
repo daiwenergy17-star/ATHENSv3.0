@@ -24,7 +24,7 @@ SKIP_TOKENS = ("@Ignore", "test.skip(", "it.skip(", "xit(", "xdescribe(")
 SELF_PATH = ".github/scripts/dual_qc_verifier.py"
 COMMENT_MARKER = "<!-- ATHENS-DUAL-QC -->"
 PROTECTED_FILES = {"SystemShellBridge.kt", "GeminiRestClient.kt"}
-PROTECTED_CHANGE = re.compile(r"(?i)\\btimeout\\b|\\bcoerceIn\\s*\\(")
+PROTECTED_CHANGE = re.compile(r"(?i)\btimeout\b|\bcoerceIn\s*\(")
 
 
 def run_git(args):
