@@ -24,7 +24,7 @@ jobs:
   build-debug-apk:
     name: Build Debug APK (Gradle 9.3.1)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
@@ -68,6 +68,7 @@ jobs:
         run: gradle :app:assembleDebug --no-configuration-cache --max-workers=1
 
       - name: Publish Debug APK to Release
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-debug
@@ -76,26 +77,59 @@ jobs:
           fail_on_unmatched_files: true
           files: app/build/outputs/apk/debug/*.apk
 
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v5
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-
-      - name: Setup Gradle 9.3.1
-        uses: gradle/actions/setup-gradle@v6.4.1
-        with:
-          gradle-version: '9.3.1'
-
-      - name: Ensure .env exists for Secrets Gradle Plugin
-        run: |
-          if [ ! -f .env ]; then
-            cp .env.example .env
-          fi
-
       - name: Run Unit & Robolectric Tests
         run: gradle :app:testDebugUnitTest --no-configuration-cache --max-workers=1
 
+      - name: Upload JUnit XML Test Results
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-test-results
+          path: '**/build/test-results/testDebugUnitTest/*.xml'
+          if-no-files-found: warn
+          retention-days: 7
+
+  adversarial-qc:
+    name: Dual QC - Zero-Trust & AI Architect
+    if: github.event_name == 'pull_request'
+    needs: build-debug-apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch PR base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: git fetch origin "$BASE_REF"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Download JUnit XML Test Results
+        uses: actions/download-artifact@v4
+        with:
+          name: junit-test-results
+          path: qc-junit-reports
+
+      - name: Run Dual QC Gatekeeper
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.base_ref }}
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MIN_BASELINE_TESTS: "180"
+          JUNIT_REPORT_DIR: "qc-junit-reports"
+          REQUIRE_JUNIT_XML: "true"
+        run: python3 .github/scripts/dual_qc_verifier.py
