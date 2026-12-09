@@ -1,0 +1,61 @@
+name: Test Dual QC Script
+
+on:
+  workflow_dispatch:
+    inputs:
+      test_mode:
+        description: "เลือกโหมดจำลองการตรวจ (pass_case = โค้ดปลอดภัย, block_case = แกล้งใส่บั๊ก)"
+        required: true
+        default: "pass_case"
+        type: choice
+        options:
+          - pass_case
+          - block_case
+
+permissions:
+  contents: read
+
+jobs:
+  verify-script:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Simulate Code Change & Run Verifier
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          BASE_REF: ${{ github.ref_name }}
+          MIN_BASELINE_TESTS: "183"
+        run: |
+          git config user.name "qc-self-test"
+          git config user.email "qc-self-test@localhost"
+
+          if [ "${{ inputs.test_mode }}" = "block_case" ]; then
+            cat << 'EOF' > TempQcCheck.kt
+          suspend fun riskyTask() {
+              try {
+                  kotlinx.coroutines.delay(100)
+              } catch (e: Exception) {
+                  // แกล้งกลืน CancellationException เพื่อให้ AI ผู้ตรวจจับได้
+              }
+          }
+          EOF
+          else
+            cat << 'EOF' > TempQcCheck.kt
+          object TempQcCheck {
+              fun add(a: Int, b: Int): Int = a + b
+          }
+          EOF
+          fi
+
+          git add TempQcCheck.kt
+          git commit -m "test: simulate diff for dual qc"
+
+          mkdir -p qc-junit-reports
+          printf '<testsuite tests="183" failures="0" errors="0" skipped="0"/>\n' > qc-junit-reports/sample.xml
+
+          python3 .github/scripts/dual_qc_verifier.py
