@@ -83,6 +83,7 @@ jobs:
       - name: Upload JUnit XML Test Results
         if: always() && github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: junit-test-results
           path: '**/build/test-results/testDebugUnitTest/*.xml'
@@ -116,10 +117,42 @@ jobs:
           python-version: '3.x'
 
       - name: Download JUnit XML Test Results
+        id: download-junit
         uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: junit-test-results
           path: qc-junit-reports
+
+      - name: Set up JDK 21 for JUnit fallback
+        if: steps.download-junit.outcome != 'success'
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Gradle 9.3.1 for JUnit fallback
+        if: steps.download-junit.outcome != 'success'
+        uses: gradle/actions/setup-gradle@v6.4.1
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Ensure .env exists for JUnit fallback
+        if: steps.download-junit.outcome != 'success'
+        run: |
+          if [ ! -f .env ]; then
+            cp .env.example .env
+          fi
+
+      - name: Re-run Unit & Robolectric Tests when artifact storage is unavailable
+        if: steps.download-junit.outcome != 'success'
+        run: gradle :app:testDebugUnitTest --no-configuration-cache --max-workers=1
+
+      - name: Collect fallback JUnit XML
+        if: steps.download-junit.outcome != 'success'
+        run: |
+          mkdir -p qc-junit-reports
+          find app/build/test-results/testDebugUnitTest -maxdepth 1 -type f -name '*.xml' -exec cp {} qc-junit-reports/ \\;
 
       - name: Run Dual QC Gatekeeper
         env:
