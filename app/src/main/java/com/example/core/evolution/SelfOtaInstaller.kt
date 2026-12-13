@@ -105,53 +105,61 @@ class SelfOtaInstaller(
 
         // 2) Download artifact archive or APK into app cache/athens_ota
         val otaDir = File(context.cacheDir, "athens_ota").apply { mkdirs() }
+        runCatching {
+            otaDir.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".download", ignoreCase = true) }
+                ?.forEach { it.delete() }
+        }
         val archiveFile = File(otaDir, "athens_ota_${System.currentTimeMillis()}.download")
+        try {
+            val downloadRes = downloadArtifact(targetUrl, pat, archiveFile)
+            if (downloadRes.isFailure) {
+                val err = downloadRes.exceptionOrNull()?.localizedMessage ?: "Artifact download failed"
+                val dur = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+                val fail = OtaUpdateReport(
+                    success = false,
+                    methodUsed = OtaInstallMethod.FAILED,
+                    artifactUrl = targetUrl,
+                    durationMs = dur,
+                    errorMessage = err
+                )
+                recordTelemetry(fail)
+                return@withContext fail
+            }
 
-        val downloadRes = downloadArtifact(targetUrl, pat, archiveFile)
-        if (downloadRes.isFailure) {
-            val err = downloadRes.exceptionOrNull()?.localizedMessage ?: "Artifact download failed"
-            val dur = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
-            val fail = OtaUpdateReport(
-                success = false,
-                methodUsed = OtaInstallMethod.FAILED,
+            // 3) Extract .apk cleanly from Zip artifact (or validate direct .apk download)
+            val apkRes = extractAndValidateApk(archiveFile, otaDir)
+            if (apkRes.isFailure) {
+                val err = apkRes.exceptionOrNull()?.localizedMessage ?: "Failed to extract valid APK"
+                val dur = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+                val fail = OtaUpdateReport(
+                    success = false,
+                    methodUsed = OtaInstallMethod.FAILED,
+                    artifactUrl = targetUrl,
+                    downloadedArchivePath = archiveFile.absolutePath,
+                    durationMs = dur,
+                    errorMessage = err
+                )
+                recordTelemetry(fail)
+                return@withContext fail
+            }
+
+            val apkFile = apkRes.getOrThrow()
+            val apkSize = apkFile.length()
+
+            // 4) Install using 2-tier strategy via RootEscalationEngine
+            val report = installExtractedApk(
+                apkFile = apkFile,
+                apkSize = apkSize,
                 artifactUrl = targetUrl,
-                durationMs = dur,
-                errorMessage = err
+                archivePath = archiveFile.absolutePath,
+                startMs = start
             )
-            recordTelemetry(fail)
-            return@withContext fail
+            recordTelemetry(report)
+            report
+        } finally {
+            runCatching { archiveFile.delete() }
         }
-
-        // 3) Extract .apk cleanly from Zip artifact (or validate direct .apk download)
-        val apkRes = extractAndValidateApk(archiveFile, otaDir)
-        if (apkRes.isFailure) {
-            val err = apkRes.exceptionOrNull()?.localizedMessage ?: "Failed to extract valid APK"
-            val dur = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
-            val fail = OtaUpdateReport(
-                success = false,
-                methodUsed = OtaInstallMethod.FAILED,
-                artifactUrl = targetUrl,
-                downloadedArchivePath = archiveFile.absolutePath,
-                durationMs = dur,
-                errorMessage = err
-            )
-            recordTelemetry(fail)
-            return@withContext fail
-        }
-
-        val apkFile = apkRes.getOrThrow()
-        val apkSize = apkFile.length()
-
-        // 4) Install using 2-tier strategy via RootEscalationEngine
-        val report = installExtractedApk(
-            apkFile = apkFile,
-            apkSize = apkSize,
-            artifactUrl = targetUrl,
-            archivePath = archiveFile.absolutePath,
-            startMs = start
-        )
-        recordTelemetry(report)
-        report
     }
 
     internal suspend fun installExtractedApk(

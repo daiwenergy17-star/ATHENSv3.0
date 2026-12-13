@@ -12,10 +12,15 @@ import com.example.core.persona.AthensPersona
 import com.example.core.proactive.ProactiveAlertBus
 import com.example.core.protocol.ProtocolActionType
 import com.example.core.protocol.ProtocolEngine
+import com.example.core.protocol.serializeProtocolAutomationError
 import com.example.core.tools.SovereignToolRegistry
 import com.example.data.local.BritishWitLevel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.ByteArrayInputStream
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -42,6 +47,18 @@ class Phase1Phase4CloseoutTest {
             }
         }
         ShadowLooper.idleMainLooper()
+    }
+
+    @Test
+    fun protocolAutomationError_withQuotesBackslashesAndNewlinesProducesValidJson() {
+        val originalMessage = """Automation failed for "ATHENS": C:\\cache
+second line"""
+        val result = Json.parseToJsonElement(
+            serializeProtocolAutomationError(IllegalStateException(originalMessage))
+        ).jsonObject
+
+        assertEquals(false, result["success"]?.jsonPrimitive?.booleanOrNull)
+        assertEquals(originalMessage, result["error"]?.jsonPrimitive?.content)
     }
 
     @Test

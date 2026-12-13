@@ -1775,7 +1775,7 @@ class SovereignToolRegistry(
 
         private fun executeSync(name: String, argsJson: String, block: suspend () -> String): String = runBlocking {
             val start = SystemClock.elapsedRealtime()
-            val output = runCatching { block() }.getOrElse { """{"success":false,"error":"${it.localizedMessage ?: "Execution error"}"}""" }
+            val output = runCatching { block() }.getOrElse { serializeToolExecutionError(it) }
             val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
             val ok = !output.contains("\"success\":false") && !output.contains("\"available\":false")
             auditLogDao.insertLog(AuditLogEntity(
@@ -2112,7 +2112,7 @@ class SovereignToolRegistry(
                     (sanitizePayload(rawOutput) as? String) ?: rawOutput
                 } catch (e: Exception) {
                     success = false
-                    """{"error":"${e.localizedMessage ?: "Execution error"}"}"""
+                    serializeToolExecutionError(e)
                 }
                 val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
                 auditLogDao.insertLog(

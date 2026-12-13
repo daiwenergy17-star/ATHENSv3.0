@@ -36,6 +36,11 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
+internal fun serializeProtocolAutomationError(error: Throwable): String = buildJsonObject {
+    put("success", false)
+    put("error", error.localizedMessage ?: "Automation failed")
+}.toString()
+
 class ProtocolEngine(
     private val context: Context,
     private val protocolDao: ProtocolDao,
@@ -413,7 +418,7 @@ class ProtocolEngine(
                             text = step.automationText,
                             packageName = step.automationPackageName
                         )
-                        val output = result.getOrElse { """{"success":false,"error":"${it.localizedMessage ?: "Automation failed"}"}""" }
+                        val output = result.getOrElse { serializeProtocolAutomationError(it) }
                         val ok = result.isSuccess && !output.contains("\"success\":false") && !output.contains("\"available\":false")
                         ProtocolStepResult(step.type, label, ok, if (ok) "ดำเนินการข้ามแอปแล้ว" else "คำสั่งข้ามแอปไม่สำเร็จ", output.take(900), (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L))
                     }

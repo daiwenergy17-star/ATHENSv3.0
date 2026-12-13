@@ -6,6 +6,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.AthensApplication
 import com.example.core.automation.CrossAppAutomationController
+import com.example.core.bridge.TermuxSshBridge
+import com.example.core.bridge.effectiveSshTimeoutMs
 import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.persona.AthensPersona
 import com.example.core.proactive.ProactiveAlertBus
@@ -97,6 +99,14 @@ class OmniPenetrationAndEyeTest {
             }
         }
         ShadowLooper.idleMainLooper()
+    }
+
+    @Test
+    fun sshTimeout_defaultIsThreeSeconds_andExplicitLongerTimeoutIsAccepted() {
+        assertEquals(3_000L, TermuxSshBridge.DEFAULT_TIMEOUT_MS)
+        assertEquals(5_000L, effectiveSshTimeoutMs(5_000L))
+        assertEquals(60_000L, effectiveSshTimeoutMs(90_000L))
+        assertEquals(250L, effectiveSshTimeoutMs(10L))
     }
 
     @Test

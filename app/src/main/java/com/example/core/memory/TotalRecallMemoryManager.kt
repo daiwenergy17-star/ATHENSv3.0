@@ -285,7 +285,7 @@ class TotalRecallMemoryManager(
             entitySummaries += "${entity.name} [${entity.entityType}]" +
                 if (edges.isEmpty()) "" else ": " + edges.joinToString("; ")
         }
-        return entitySummaries.joinToString("\\n").take(2400)
+        return entitySummaries.joinToString("\n").take(2400)
     }
 
     private fun knowledgeEntity(name: String): KnowledgeEntity {

@@ -16,6 +16,9 @@ import java.io.ByteArrayOutputStream
 import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 
+internal fun effectiveSshTimeoutMs(timeoutMs: Long): Long =
+    timeoutMs.coerceIn(250L, 60_000L)
+
 data class SshExecutionResult(
     val success: Boolean,
     val host: String,
@@ -50,7 +53,7 @@ class TermuxSshBridge(
         val effectivePass = password.ifBlank { settings.defaultSshPassword }
         val effectiveKey = privateKey.trim().ifBlank { settings.defaultSshPrivateKey.trim() }
         val cleanCmd = command.trim()
-        val effectiveTimeout = timeoutMs.coerceIn(250L, 3_000L)
+        val effectiveTimeout = effectiveSshTimeoutMs(timeoutMs)
 
         if (effectiveHost.isBlank() || effectiveUser.isBlank() || cleanCmd.isBlank()) {
             val duration = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
