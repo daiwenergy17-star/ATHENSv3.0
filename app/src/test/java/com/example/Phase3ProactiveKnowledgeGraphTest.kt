@@ -106,6 +106,41 @@ class Phase3ProactiveKnowledgeGraphTest {
     }
 
     @Test
+    fun knowledgeGraph_multipleEntitySummaries_useRealNewlineSeparators() = runTest(StandardTestDispatcher()) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AthensDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
+            .addMigrations(AthensDatabase.MIGRATION_1_2, AthensDatabase.MIGRATION_2_3, AthensDatabase.MIGRATION_3_4, AthensDatabase.MIGRATION_4_5)
+            .addCallback(AthensDatabase.TOTAL_RECALL_CALLBACK)
+            .build()
+        activeDb = db
+        try {
+            val manager = TotalRecallMemoryManager(
+                memoryDao = db.memoryDao(),
+                auditLogDao = db.auditLogDao(),
+                selfPackageName = context.packageName,
+                knowledgeGraphDao = db.knowledgeGraphDao()
+            )
+            manager.upsertKnowledgeRelation("ATHENS", "USES", "ATHENS Studio", 0.9f)
+            manager.upsertKnowledgeRelation("ATHENS Studio", "RUNS_ON", "Android 17", 0.8f)
+
+            val graph = withTimeout(5_000L) {
+                manager.queryKnowledgeGraph("ATHENS", limit = 10)
+            }
+
+            assertTrue("Expected distinct entity summaries", graph.contains("\n"))
+            assertFalse("Graph output must contain real line breaks, not escaped slash-n text", graph.contains("\\n"))
+            assertTrue(graph.contains("ATHENS Studio"))
+            assertTrue(graph.contains("Android 17"))
+        } finally {
+            runCatching { db.close() }
+            activeDb = null
+        }
+    }
+
+    @Test
     fun calendarAndLocationPermissionDenied_returnsGuidanceWithoutCrash() = runTest(StandardTestDispatcher()) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, AthensDatabase::class.java)

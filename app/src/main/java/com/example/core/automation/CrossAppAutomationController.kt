@@ -11,6 +11,8 @@ import com.example.service.AthensAccessibilityService
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal fun isSafeUiNode(isPassword: Boolean): Boolean = !isPassword
 
@@ -187,7 +189,7 @@ class CrossAppAutomationController(
             """{"success":$ok,"action":"swipe_screen_gesture","startX":$startX,"startY":$startY,"endX":$endX,"endY":$endY}"""
         }
 
-    private fun openApp(packageOrLabel: String): String {
+    private suspend fun openApp(packageOrLabel: String): String {
         require(packageOrLabel.isNotBlank()) { "App package/name is required" }
         val requested = packageOrLabel.trim()
         val normalized = requested.lowercase(java.util.Locale.ROOT)
@@ -219,17 +221,20 @@ class CrossAppAutomationController(
         )
         val aliasPackages = aliases[normalized].orEmpty()
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val launchables = runCatching { context.packageManager.queryIntentActivities(launcherIntent, 0) }
-            .getOrDefault(emptyList())
-
-        val match = launchables.firstOrNull { resolveInfo ->
-            val activity = resolveInfo.activityInfo ?: return@firstOrNull false
-            val pkg = activity.packageName
-            val label = runCatching { resolveInfo.loadLabel(context.packageManager).toString() }
-                .getOrDefault("")
-            pkg.equals(requested, ignoreCase = true) ||
-                label.equals(requested, ignoreCase = true) ||
-                pkg in aliasPackages
+        val match = withContext(Dispatchers.IO) {
+            val launchables = runCatching {
+                context.packageManager.queryIntentActivities(launcherIntent, 0)
+            }.getOrDefault(emptyList())
+            launchables.firstOrNull { resolveInfo ->
+                val activity = resolveInfo.activityInfo ?: return@firstOrNull false
+                val pkg = activity.packageName
+                val label = runCatching {
+                    resolveInfo.loadLabel(context.packageManager).toString()
+                }.getOrDefault("")
+                pkg.equals(requested, ignoreCase = true) ||
+                    label.equals(requested, ignoreCase = true) ||
+                    pkg in aliasPackages
+            }
         } ?: return """{"success":false,"message":"App not found"}"""
 
         val activity = match.activityInfo

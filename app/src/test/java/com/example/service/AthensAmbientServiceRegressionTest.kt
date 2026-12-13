@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import com.example.core.voice.LiveAudioPlayback
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -17,6 +18,26 @@ import java.util.concurrent.atomic.AtomicBoolean
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class AthensAmbientServiceRegressionTest {
+
+    @Test
+    fun cancelledPreviousLiveStartup_cannotResetNewStartupState() {
+        val previousStartup = Job()
+        val currentStartup = Job()
+        var liveSessionRequested = true
+
+        previousStartup.cancel()
+
+        if (isCurrentLiveStartupJob(currentStartup, previousStartup)) {
+            liveSessionRequested = false
+        }
+
+        assertFalse(previousStartup.isActive)
+        assertTrue(currentStartup.isActive)
+        assertTrue("A stale startup cleanup must not clear the newer request", liveSessionRequested)
+        assertFalse(isCurrentLiveStartupJob(currentStartup, previousStartup))
+
+        currentStartup.cancel()
+    }
 
     @Test
     fun projectionGrant_invalidResultCode_doesNotRequestMediaProjectionForegroundType() {

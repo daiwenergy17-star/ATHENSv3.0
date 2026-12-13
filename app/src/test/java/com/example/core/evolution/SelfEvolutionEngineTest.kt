@@ -402,6 +402,15 @@ class SelfEvolutionEngineTest {
                 assertEquals(OtaInstallStatus.INSTALLER_LAUNCHED, fullReport.status)
                 assertEquals(fakeInnerApkBytes.size.toLong(), fullReport.apkSizeBytes)
                 assertTrue(launchedUri.toString().contains(".fileprovider/"))
+                assertTrue(
+                    "The downloaded archive must be deleted after extraction and install handoff",
+                    File(context.cacheDir, "athens_ota").listFiles().orEmpty()
+                        .none { it.isFile && it.name.endsWith(".download", ignoreCase = true) }
+                )
+                assertTrue(
+                    "The extracted APK must remain available for the installer",
+                    File(fullReport.extractedApkPath).exists()
+                )
 
                 val evoLogs = db.auditLogDao().getLatestLogs(10).filter { it.category == "EVOLUTION" }
                 assertTrue(evoLogs.any { it.actionName == "self_ota_installer_launched" && it.success })

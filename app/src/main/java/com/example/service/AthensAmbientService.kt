@@ -43,6 +43,7 @@ import com.example.core.voice.LiveAudioRecordManager
 import com.example.core.voice.LiveAudioPlayback
 import com.example.core.voice.LiveAudioTrackPlayer
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -54,6 +55,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class AthensAmbientService : Service() {
 
@@ -138,9 +140,15 @@ class AthensAmbientService : Service() {
         voiceCortex.setServiceRunning(true)
         serviceScope.launch {
             ProactiveAlertBus.events.collectLatest { alert ->
-                val settings = runCatching {
-                    (application as AthensApplication).container.preferences.currentSettings()
-                }.getOrNull() ?: return@collectLatest
+                val settings = try {
+                    withContext(Dispatchers.IO) {
+                        (application as AthensApplication).container.preferences.currentSettings()
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    null
+                } ?: return@collectLatest
                 if (settings.proactiveAlertsEnabled) {
                     proactiveAlertText.value = alert.message
                     proactiveAlertRevision.value = proactiveAlertRevision.value + 1L
@@ -483,43 +491,60 @@ class AthensAmbientService : Service() {
             return
         }
 
-        liveStartupJob = serviceScope.launch {
+        // LAZY ensures the job reference is assigned before Main.immediate can run the body.
+        var startupJob: Job? = null
+        startupJob = serviceScope.launch(start = CoroutineStart.LAZY) {
+            var startupClient: GeminiLiveWebSocketClient? = null
             try {
                 val app = application as AthensApplication
-                val settings = app.container.preferences.currentSettings()
-                val apiKey = settings.resolveEffectiveApiKey()
-                check(apiKey.isNotBlank()) { "Gemini API key is not configured." }
-
-                val liveContext = runCatching {
-                    app.container.totalRecallMemoryManager.buildLiveSessionContextBlock(
-                        limit = 5,
-                        activeVisualSummary = app.container.sensoryCortexManager.snapshot.value.lastVisualSummary
+                val startupData = withContext(Dispatchers.IO) {
+                    val settings = app.container.preferences.currentSettings()
+                    val apiKey = settings.resolveEffectiveApiKey()
+                    check(apiKey.isNotBlank()) { "Gemini API key is not configured." }
+                    val liveContext = try {
+                        app.container.totalRecallMemoryManager.buildLiveSessionContextBlock(
+                            limit = 5,
+                            activeVisualSummary = app.container.sensoryCortexManager.snapshot.value.lastVisualSummary
+                        )
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        ""
+                    }
+                    val liveInstruction = AthensPersona.buildLiveSystemInstruction(
+                        witLevel = settings.witLevel,
+                        memoryContext = liveContext
                     )
-                }.getOrDefault("")
-                val liveInstruction = AthensPersona.buildLiveSystemInstruction(
-                    witLevel = settings.witLevel,
-                    memoryContext = liveContext
-                )
+                    Triple(settings, apiKey, liveInstruction to LiveAudioTrackPlayer())
+                }
+                val settings = startupData.first
+                val apiKey = startupData.second
+                val liveInstruction = startupData.third.first
+                val playback = startupData.third.second
 
-                // Promote with the microphone type before opening AudioRecord.
+                // Service state and foreground promotion remain on Main.immediate.
                 liveSessionRequested = true
                 promoteToForeground(voiceCortex.state.value, liveMicActive = true)
                 val client = withLiveAudioPlaybackOwnership(
-                    playback = LiveAudioTrackPlayer(),
+                    playback = playback,
                     onTransferFailure = {
-                        liveSessionRequested = false
-                        promoteToForeground(voiceCortex.state.value, liveMicActive = false)
+                        if (isCurrentLiveStartupJob(liveStartupJob, startupJob)) {
+                            liveSessionRequested = false
+                            promoteToForeground(voiceCortex.state.value, liveMicActive = false)
+                        }
                     }
-                ) { playback ->
+                ) { ownedPlayback ->
                     GeminiLiveWebSocketClient(
                         apiKey = apiKey,
-                        audioPlayback = playback,
+                        audioPlayback = ownedPlayback,
                         model = settings.liveModelId,
                         systemInstruction = liveInstruction,
                         toolRegistry = if (settings.automaticToolCalling) app.container.toolRegistry else null
-                    ).also { liveClient = it }
+                    )
                 }
-                liveStateObserverJob = launch {
+                startupClient = client
+                liveClient = client
+                liveStateObserverJob = serviceScope.launch {
                     client.state.collect { state -> _liveSessionState.value = state }
                 }
                 client.connect()
@@ -533,36 +558,52 @@ class AthensAmbientService : Service() {
                     readyState.errorMessage ?: "Gemini Live setup did not complete."
                 }
 
-                liveAudioJob = launch {
+                liveAudioJob = serviceScope.launch(Dispatchers.IO) {
                     LiveAudioRecordManager().audioChunks().collect { pcmChunk ->
                         _liveMicAmplitude.value = calculateNormalizedRms(pcmChunk)
                         client.sendAudioChunk(pcmChunk)
                     }
                 }
             } catch (cancelled: CancellationException) {
-                if (liveClient == null) {
+                if (isCurrentLiveStartupJob(liveStartupJob, startupJob)) {
+                    if (liveClient === startupClient) {
+                        liveClient = null
+                        startupClient?.release()
+                    }
                     liveSessionRequested = false
                     _liveMicAmplitude.value = 0f
                     runCatching {
                         promoteToForeground(voiceCortex.state.value, liveMicActive = false)
                     }
+                } else if (startupClient != null && liveClient !== startupClient) {
+                    startupClient?.release()
                 }
                 throw cancelled
             } catch (error: Throwable) {
-                _liveSessionState.value = GeminiLiveSessionState(
-                    status = GeminiLiveConnectionStatus.Error,
-                    errorMessage = error.message ?: "Unable to start Live Mode."
-                )
-                liveAudioJob?.cancel()
-                liveClient?.release()
-                liveClient = null
-                liveSessionRequested = false
-                liveStateObserverJob?.cancel()
-                liveStateObserverJob = null
-                _liveMicAmplitude.value = 0f
-                promoteToForeground(voiceCortex.state.value, liveMicActive = false)
+                if (isCurrentLiveStartupJob(liveStartupJob, startupJob)) {
+                    _liveSessionState.value = GeminiLiveSessionState(
+                        status = GeminiLiveConnectionStatus.Error,
+                        errorMessage = error.message ?: "Unable to start Live Mode."
+                    )
+                    liveAudioJob?.cancel()
+                    if (liveClient === startupClient) liveClient = null
+                    startupClient?.release()
+                    liveSessionRequested = false
+                    liveStateObserverJob?.cancel()
+                    liveStateObserverJob = null
+                    _liveMicAmplitude.value = 0f
+                    promoteToForeground(voiceCortex.state.value, liveMicActive = false)
+                } else if (startupClient != null && liveClient !== startupClient) {
+                    startupClient?.release()
+                }
+            } finally {
+                if (isCurrentLiveStartupJob(liveStartupJob, startupJob)) {
+                    liveStartupJob = null
+                }
             }
         }
+        liveStartupJob = startupJob
+        startupJob?.start()
     }
 
     private fun stopLiveSession(updateForeground: Boolean = true) {
@@ -719,6 +760,9 @@ class AthensAmbientService : Service() {
     }
 }
 
+
+internal fun isCurrentLiveStartupJob(currentJob: Job?, startupJob: Job?): Boolean =
+    startupJob != null && currentJob === startupJob
 
 internal fun attachProjectionWithForegroundGuard(
     resultCode: Int,
