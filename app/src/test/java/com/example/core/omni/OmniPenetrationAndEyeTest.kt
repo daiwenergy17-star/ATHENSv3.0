@@ -115,7 +115,7 @@ class OmniPenetrationAndEyeTest {
                 socket.connect(InetSocketAddress("127.0.0.1", server.port), 2_000)
                 socket.soTimeout = 2_000
                 socket.getOutputStream().write(
-                    "GET /health HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n"
+                    "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
                         .toByteArray(StandardCharsets.US_ASCII)
                 )
                 val response = socket.getInputStream()
