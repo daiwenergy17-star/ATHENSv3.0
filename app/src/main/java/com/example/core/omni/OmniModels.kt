@@ -29,6 +29,28 @@ data class GlobalWeatherReport(
 )
 
 @Serializable
+enum class RemoteCameraKind(val displayLabel: String) {
+    HTTP_SNAPSHOT("HTTP Snapshot"),
+    MJPEG_STREAM("MJPEG Stream"),
+    PUBLIC_WEBCAM("Public Webcam"),
+    RTSP_GATEWAY("RTSP / Gateway");
+
+    companion object {
+        fun infer(url: String, explicit: String = ""): RemoteCameraKind {
+            val cleanExplicit = explicit.trim().uppercase()
+            entries.firstOrNull { it.name == cleanExplicit }?.let { return it }
+            val lower = url.trim().lowercase()
+            return when {
+                lower.startsWith("rtsp://") || lower.startsWith("rtsps://") -> RTSP_GATEWAY
+                lower.contains("mjpeg") || lower.contains("mjpg") || lower.contains("video") -> MJPEG_STREAM
+                else -> HTTP_SNAPSHOT
+            }
+        }
+    }
+}
+
+
+@Serializable
 data class RemoteCameraNode(
     val id: String,
     val name: String,
