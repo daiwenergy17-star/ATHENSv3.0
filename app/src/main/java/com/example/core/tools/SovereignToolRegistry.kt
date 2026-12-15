@@ -594,18 +594,7 @@ class SovereignToolRegistry(
                     description = "Fetch real-time global weather telemetry (temperature, feels-like, wind speed/gusts, humidity, cloud cover, pressure, precipitation, visibility) for any city or 'lat,lon' coordinates worldwide.",
                     properties = listOf(
                         Triple("location", "STRING", "City name (e.g. 'Bangkok', 'Tokyo', 'London') or 'lat,lon' coordinates."),
-                        Triple("timeout_ms", "INTEGER", "Optional request timeout in milliseconds (1500-25000).")
-                    ),
-                    required = listOf("location")
-                ))
-                add(functionTool(
-                    name = "fetch_satellite_layer",
-                    description = "Fetch atmospheric cloud layer breakdown (low/mid/high %), solar radiation, and RainViewer radar/infrared satellite tile coordinates for any city or 'lat,lon'. Optionally attaches the live radar/IR tile to Multimodal Vision.",
-                    properties = listOf(
-                        Triple("location", "STRING", "City name or 'lat,lon' coordinates."),
-                        Triple("layer_type", "STRING", "Layer focus: 'radar_cloud', 'infrared', or 'solar_cloud'."),
-                        Triple("attach_to_vision", "BOOLEAN", "True to download and attach the live radar/infrared PNG tile to SensoryCortexManager."),
-                        Triple("timeout_ms", "INTEGER", "Optional request timeout in milliseconds (1500-25000).")
+                        Triple("timeout_ms", "INTEGER", "Optional request timeout in milliseconds (250-15000).")
                     ),
                     required = listOf("location")
                 ))
@@ -623,10 +612,9 @@ class SovereignToolRegistry(
                 ))
                 add(functionTool(
                     name = "capture_stream_feed",
-                    description = "Capture a live image frame from a saved remote camera node or direct HTTP snapshot / MJPEG / RTSP URL and attach the compressed frame to ATHENS Multimodal Vision ('ตาเทพ').",
+                    description = "Capture remote camera frame metadata only; OMNI does not attach remote images to chat or SensoryCortexManager.",
                     properties = listOf(
                         Triple("camera_id_or_url", "STRING", "Saved camera ID/name, or a direct http:// / https:// / rtsp:// stream URL."),
-                        Triple("attach_to_vision", "BOOLEAN", "True (default) to inject the captured frame into SensoryCortexManager for immediate visual Q&A."),
                         Triple("label", "STRING", "Optional display label for this capture."),
                         Triple("timeout_ms", "INTEGER", "Optional capture timeout in milliseconds (1500-25000).")
                     ),
@@ -1095,12 +1083,6 @@ class SovereignToolRegistry(
                     location = args["location"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: GlobalWeatherClient.DEFAULT_TIMEOUT_MS
                 )
-                "fetch_satellite_layer" -> handleFetchSatelliteLayer(
-                    location = args["location"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    layerType = args["layer_type"]?.jsonPrimitive?.contentOrNull ?: "radar_cloud",
-                    attachToVision = args["attach_to_vision"]?.jsonPrimitive?.booleanOrNull ?: false,
-                    timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: GlobalWeatherClient.DEFAULT_TIMEOUT_MS
-                )
                 "list_remote_cameras" -> handleRemoteCamerasAction(
                     action = args["action"]?.jsonPrimitive?.contentOrNull ?: "list",
                     name = args["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
@@ -1110,7 +1092,7 @@ class SovereignToolRegistry(
                 )
                 "capture_stream_feed" -> handleCaptureStreamFeed(
                     cameraIdOrUrl = args["camera_id_or_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    attachToVision = args["attach_to_vision"]?.jsonPrimitive?.booleanOrNull ?: true,
+                    attachToVision = false,
                     label = args["label"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     timeoutMs = args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: OmniStreamHarvester.DEFAULT_TIMEOUT_MS
                 )
@@ -1286,7 +1268,7 @@ class SovereignToolRegistry(
         )
         if (name in setOf("read_screen_ui", "click_ui_element", "input_ui_text", "scroll_screen", "global_nav_action", "open_app",
                 "dial_phone", "send_sms", "open_navigation", "set_alarm", "create_calendar_event", "publish_mqtt_message",
-                "run_autonomous_task", "execute_sandbox_script", "get_global_weather", "fetch_satellite_layer",
+                "run_autonomous_task", "execute_sandbox_script", "get_global_weather",
                 "list_remote_cameras", "capture_stream_feed", "scan_local_network", "send_raw_socket_command",
                 "execute_system_shell", "tap_screen_coordinates", "swipe_screen_gesture",
                 "probe_system_access_tiers") || name in topLevelOnlyTools) {
@@ -1969,15 +1951,6 @@ class SovereignToolRegistry(
                 handleGetGlobalWeather(location, GlobalWeatherClient.DEFAULT_TIMEOUT_MS)
             }
 
-        @Tool(description = "Fetch atmospheric cloud/radar satellite telemetry for any city or 'lat,lon'.")
-        fun fetch_satellite_layer(
-            @ToolParam(description = "City name or lat,lon.") location: String,
-            @ToolParam(description = "radar_cloud, infrared, or solar_cloud.") layer_type: String,
-            @ToolParam(description = "True to attach radar tile to Vision.") attach_to_vision: Boolean
-        ): String = executeSync("fetch_satellite_layer", """{"location":"$location","layer":"$layer_type"}""") {
-            handleFetchSatelliteLayer(location, layer_type, attach_to_vision, GlobalWeatherClient.DEFAULT_TIMEOUT_MS)
-        }
-
         @Tool(description = "List, add, or remove configured remote CCTV / IP cameras.")
         fun list_remote_cameras(
             @ToolParam(description = "list, add, or remove.") action: String,
@@ -1987,12 +1960,11 @@ class SovereignToolRegistry(
             handleRemoteCamerasAction(action, name, url, "", "")
         }
 
-        @Tool(description = "Capture a frame from a saved camera or stream URL into Multimodal Vision.")
+        @Tool(description = "Capture remote camera frame metadata without attaching images to chat or SensoryCortexManager.")
         fun capture_stream_feed(
-            @ToolParam(description = "Saved camera ID/name or direct http/rtsp URL.") camera_id_or_url: String,
-            @ToolParam(description = "True to attach frame to Vision.") attach_to_vision: Boolean
+            @ToolParam(description = "Saved camera ID/name or direct http/rtsp URL.") camera_id_or_url: String
         ): String = executeSync("capture_stream_feed", """{"camera_id_or_url":"${camera_id_or_url.take(120)}"}""") {
-            handleCaptureStreamFeed(camera_id_or_url, attach_to_vision, "", OmniStreamHarvester.DEFAULT_TIMEOUT_MS)
+            handleCaptureStreamFeed(camera_id_or_url, false, "", OmniStreamHarvester.DEFAULT_TIMEOUT_MS)
         }
 
         @Tool(description = "Scan local Wi-Fi/LAN network, ARP cache, mDNS, and TCP ports.")
@@ -2671,36 +2643,6 @@ class SovereignToolRegistry(
             put("condition", r.conditionLabel)
             put("visibilityMeters", r.visibilityMeters)
             put("source", r.source)
-            put("durationMs", r.durationMs)
-            if (r.errorMessage.isNotBlank()) put("error", r.errorMessage)
-        }.toString()
-    }
-
-    private suspend fun handleFetchSatelliteLayer(
-        location: String,
-        layerType: String,
-        attachToVision: Boolean,
-        timeoutMs: Long
-    ): String {
-        val r = effectiveWeatherClient.fetchSatelliteLayer(location, layerType, attachToVision, timeoutMs)
-        return buildJsonObject {
-            put("success", r.success)
-            put("location", r.locationName)
-            put("latitude", r.latitude)
-            put("longitude", r.longitude)
-            put("layerType", r.layerType)
-            put("cloudTotalPercent", r.cloudTotalPercent)
-            put("cloudLowPercent", r.cloudLowPercent)
-            put("cloudMidPercent", r.cloudMidPercent)
-            put("cloudHighPercent", r.cloudHighPercent)
-            put("shortwaveRadiationWm2", r.shortwaveRadiationWm2)
-            put("directNormalIrradianceWm2", r.directNormalIrradianceWm2)
-            put("tileZoom", r.tileZoom)
-            put("tileX", r.tileX)
-            put("tileY", r.tileY)
-            put("radarTileUrl", r.radarTileUrl)
-            put("infraredTileUrl", r.infraredTileUrl)
-            put("attachedToVision", r.attachedToVision)
             put("durationMs", r.durationMs)
             if (r.errorMessage.isNotBlank()) put("error", r.errorMessage)
         }.toString()

@@ -60,6 +60,7 @@ class OmniPenetrationAndEyeTest {
     private lateinit var db: AthensDatabase
     private lateinit var preferences: SovereignPreferences
     private lateinit var sensoryCortexManager: SensoryCortexManager
+    private val loopbackServers = mutableListOf<LoopbackHttpServer>()
 
     @Before
     fun setUp() {
@@ -90,6 +91,8 @@ class OmniPenetrationAndEyeTest {
 
     @After
     fun tearDown() {
+        loopbackServers.toList().forEach { runCatching { it.close() } }
+        loopbackServers.clear()
         runCatching { db.close() }
         runBlocking {
             ProactiveAlertBus.resetForTests()
@@ -110,7 +113,7 @@ class OmniPenetrationAndEyeTest {
     }
 
     @Test
-    fun globalWeatherAndSatellite_parseAndLoopbackHttpWithVisionAttachment() = runBlocking {
+    fun globalWeather_parsesLoopbackHttpWithoutSatelliteTelemetry() = runBlocking {
         val sampleForecastJson = """
             {
               "latitude": 13.75,
@@ -128,82 +131,47 @@ class OmniPenetrationAndEyeTest {
                 "wind_direction_10m": 195,
                 "wind_gusts_10m": 23.0
               },
-              "hourly": {
-                "visibility": [10000.0],
-                "cloud_cover_low": [20],
-                "cloud_cover_mid": [30],
-                "cloud_cover_high": [15],
-                "shortwave_radiation": [612.5],
-                "direct_normal_irradiance": [480.0]
-              }
+              "hourly": { "visibility": [10000.0] }
             }
         """.trimIndent()
-
         val parsed = GlobalWeatherClient.parseWeatherForecastResponse(sampleForecastJson, "Bangkok, Thailand")
         assertTrue(parsed.success)
         assertEquals(32.4, parsed.temperatureC, 0.01)
         assertEquals(68, parsed.humidityPercent)
+        assertEquals(14.5, parsed.windSpeedKmh, 0.01)
+        assertEquals(45, parsed.cloudCoverPercent)
         assertEquals("Partly cloudy", parsed.conditionLabel)
 
-        val (z, x, y) = GlobalWeatherClient.latLonToSlippyTile(13.75, 100.5, 6)
-        assertEquals(6, z)
-        assertTrue(x in 0..63 && y in 0..63)
-
-        val radarPng = createBitmapBytes(Bitmap.CompressFormat.PNG)
-        lateinit var baseUrl: String
         val liveServer = startLoopbackHttpServer { path ->
             when {
-                path.startsWith("/v1/search") -> HttpFixture(
-                    200,
-                    "application/json",
-                    """{"results":[{"name":"Bangkok","country":"Thailand","latitude":13.75,"longitude":100.5}]}""".toByteArray()
-                )
-                path.startsWith("/v1/forecast") -> HttpFixture(
-                    200,
-                    "application/json",
-                    sampleForecastJson.toByteArray()
-                )
-                path.startsWith("/public/weather-maps.json") -> HttpFixture(
-                    200,
-                    "application/json",
-                    """{"host":"$baseUrl","radar":{"past":[{"time":1700000000,"path":"/radar/tile"}]},"satellite":{"infrared":[{"time":1700000000,"path":"/sat/tile"}]}}""".toByteArray()
-                )
-                path.endsWith(".png") -> HttpFixture(200, "image/png", radarPng)
-                else -> HttpFixture(500, "text/plain", "err".toByteArray())
+                path.startsWith("/v1/search") -> HttpFixture(200, "application/json",
+                    """{"results":[{"name":"Bangkok","country":"Thailand","latitude":13.75,"longitude":100.5}]}""".toByteArray())
+                path.startsWith("/v1/forecast") -> HttpFixture(200, "application/json", sampleForecastJson.toByteArray())
+                else -> HttpFixture(404, "text/plain", "not found".toByteArray())
             }
         }
-        baseUrl = "http://127.0.0.1:${liveServer.port}"
-
         try {
             val client = GlobalWeatherClient(
                 auditLogDao = db.auditLogDao(),
                 sensoryCortexManager = sensoryCortexManager,
-                geocodingBaseUrl = baseUrl,
-                forecastBaseUrl = baseUrl,
-                rainViewerBaseUrl = baseUrl
+                geocodingBaseUrl = "http://127.0.0.1:${liveServer.port}",
+                forecastBaseUrl = "http://127.0.0.1:${liveServer.port}"
             )
             val weather = client.getGlobalWeather("Bangkok")
             assertTrue(weather.errorMessage, weather.success)
             assertEquals("Bangkok, Thailand", weather.locationName)
             assertEquals(32.4, weather.temperatureC, 0.01)
-
-            val sat = client.fetchSatelliteLayer("13.75, 100.50", layerType = "radar_cloud", attachToVision = true)
-            assertTrue(sat.errorMessage, sat.success)
-            assertEquals(45, sat.cloudTotalPercent)
-            assertTrue(sat.attachedToVision)
-            assertEquals("SATELLITE", sensoryCortexManager.snapshot.value.pendingAttachment?.sourceType)
-
+            assertEquals(14.5, weather.windSpeedKmh, 0.01)
+            assertEquals(45, weather.cloudCoverPercent)
             val logs = db.auditLogDao().getLatestLogs(10)
             assertTrue(logs.any { it.category == "OMNI" && it.actionName == "global_weather" && it.success })
-            assertTrue(logs.any { it.category == "OMNI" && it.actionName == "satellite_layer" && it.success })
+            assertFalse(logs.any { it.category == "OMNI" && it.actionName == "satellite_layer" })
+            assertEquals(null, sensoryCortexManager.snapshot.value.pendingAttachment)
         } finally {
             liveServer.close()
         }
 
-        // Verify graceful fallback on HTTP 500
-        val errorServer = startLoopbackHttpServer {
-            HttpFixture(500, "text/plain", "Internal Failure".toByteArray())
-        }
+        val errorServer = startLoopbackHttpServer { HttpFixture(500, "text/plain", "Internal Failure".toByteArray()) }
         try {
             val errClient = GlobalWeatherClient(
                 auditLogDao = db.auditLogDao(),
@@ -215,6 +183,14 @@ class OmniPenetrationAndEyeTest {
         } finally {
             errorServer.close()
         }
+    }
+
+    @Test
+    fun globalWeatherTimeout_usesTwelveSecondDefaultAndFastFailureBounds() {
+        assertEquals(12_000L, GlobalWeatherClient.DEFAULT_TIMEOUT_MS)
+        assertEquals(250L, GlobalWeatherClient.normalizeTimeoutMs(100L))
+        assertEquals(12_000L, GlobalWeatherClient.normalizeTimeoutMs(12_000L))
+        assertEquals(15_000L, GlobalWeatherClient.normalizeTimeoutMs(20_000L))
     }
 
     @Test
@@ -250,13 +226,15 @@ class OmniPenetrationAndEyeTest {
 
             val snapResult = harvester.captureStreamFeed("Front Gate", attachToVision = true)
             assertTrue(snapResult.errorMessage, snapResult.success)
-            assertTrue(snapResult.attachedToVision)
-            assertEquals("OMNI_STREAM", sensoryCortexManager.snapshot.value.pendingAttachment?.sourceType)
+            assertFalse(snapResult.attachedToVision)
+            assertEquals(null, sensoryCortexManager.snapshot.value.pendingAttachment)
 
             val mjpegResult = harvester.captureStreamFeed("$baseUrl/live.mjpeg", attachToVision = true, label = "Lab MJPEG")
             assertTrue(mjpegResult.errorMessage, mjpegResult.success)
             assertEquals(RemoteCameraKind.MJPEG_STREAM, mjpegResult.sourceKind)
             assertTrue(mjpegResult.widthPx > 0)
+            assertFalse(mjpegResult.attachedToVision)
+            assertEquals(null, sensoryCortexManager.snapshot.value.pendingAttachment)
 
             val errResult = harvester.captureStreamFeed("$baseUrl/missing", attachToVision = true)
             assertFalse(errResult.success)
@@ -477,11 +455,12 @@ class OmniPenetrationAndEyeTest {
             .map { it.jsonObject["name"]!!.jsonPrimitive.content }
             .toSet()
 
+        assertTrue(declNames.contains("get_global_weather"))
+        assertFalse(declNames.contains("fetch_satellite_layer"))
         assertTrue(
             declNames.containsAll(
                 setOf(
                     "get_global_weather",
-                    "fetch_satellite_layer",
                     "list_remote_cameras",
                     "capture_stream_feed",
                     "scan_local_network",
@@ -606,6 +585,6 @@ class OmniPenetrationAndEyeTest {
                 }
             }
         }
-        return LoopbackHttpServer(server, executor)
+        return LoopbackHttpServer(server, executor).also(loopbackServers::add)
     }
 }

@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
 class OmniStreamHarvester(
     private val preferences: SovereignPreferences,
     private val auditLogDao: AuditLogDao,
-    private val sensoryCortexManager: SensoryCortexManager? = null,
+    sensoryCortexManager: SensoryCortexManager? = null,
     private val baseClient: OkHttpClient? = null
 ) {
     private val client: OkHttpClient by lazy { baseClient ?: OkHttpClient() }
@@ -335,16 +335,7 @@ class OmniStreamHarvester(
         return try {
             val width = bitmap.width
             val height = bitmap.height
-            val base64Len = if (attachToVision && sensoryCortexManager != null) {
-                val attachment = sensoryCortexManager.attachCapturedBitmap(
-                    bitmap = bitmap,
-                    sourceType = "OMNI_STREAM",
-                    label = "ตาเทพ: $cameraName"
-                )
-                attachment.imageBase64.length
-            } else {
-                SensoryCortexManager.encodeResizedJpegBase64(bitmap).length
-            }
+            val base64Len = SensoryCortexManager.encodeResizedJpegBase64(bitmap).length
             val dur = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
             StreamCaptureResult(
                 success = true,
@@ -355,7 +346,7 @@ class OmniStreamHarvester(
                 widthPx = width,
                 heightPx = height,
                 compressedBase64Bytes = base64Len,
-                attachedToVision = attachToVision && sensoryCortexManager != null,
+                attachedToVision = false,
                 contentType = contentType,
                 durationMs = dur
             )

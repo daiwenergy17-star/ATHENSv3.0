@@ -156,7 +156,6 @@ fun ModelsScreen(
     onRunSandboxScript: (String, SandboxLanguage, Long) -> Unit = { _, _, _ -> },
     omniState: OmniSuiteState = OmniSuiteState(),
     onFetchGlobalWeather: (String) -> Unit = {},
-    onFetchSatelliteLayer: (String, Boolean) -> Unit = { _, _ -> },
     onAddRemoteCamera: (String, String, String) -> Unit = { _, _, _ -> },
     onRemoveRemoteCamera: (String) -> Unit = {},
     onCaptureRemoteCamera: (String, Boolean) -> Unit = { _, _ -> },
@@ -726,7 +725,6 @@ fun ModelsScreen(
                 OmniEyeStudioCard(
                     omniState = omniState,
                     onFetchGlobalWeather = onFetchGlobalWeather,
-                    onFetchSatelliteLayer = onFetchSatelliteLayer,
                     onAddRemoteCamera = onAddRemoteCamera,
                     onRemoveRemoteCamera = onRemoveRemoteCamera,
                     onCaptureRemoteCamera = onCaptureRemoteCamera,

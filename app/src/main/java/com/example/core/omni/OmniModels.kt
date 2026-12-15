@@ -29,31 +29,6 @@ data class GlobalWeatherReport(
 )
 
 @Serializable
-data class SatelliteLayerReport(
-    val success: Boolean,
-    val locationName: String,
-    val latitude: Double = 0.0,
-    val longitude: Double = 0.0,
-    val layerType: String = "radar_cloud",
-    val cloudTotalPercent: Int = 0,
-    val cloudLowPercent: Int = 0,
-    val cloudMidPercent: Int = 0,
-    val cloudHighPercent: Int = 0,
-    val shortwaveRadiationWm2: Double = 0.0,
-    val directNormalIrradianceWm2: Double = 0.0,
-    val tileZoom: Int = 6,
-    val tileX: Int = 0,
-    val tileY: Int = 0,
-    val radarTileUrl: String = "",
-    val infraredTileUrl: String = "",
-    val timestampEpochSec: Long = 0L,
-    val attachedToVision: Boolean = false,
-    val attachmentBase64Bytes: Int = 0,
-    val durationMs: Long = 1L,
-    val errorMessage: String = ""
-)
-
-@Serializable
 enum class RemoteCameraKind(val displayLabel: String) {
     HTTP_SNAPSHOT("HTTP Snapshot"),
     MJPEG_STREAM("MJPEG Stream"),
@@ -73,6 +48,7 @@ enum class RemoteCameraKind(val displayLabel: String) {
         }
     }
 }
+
 
 @Serializable
 data class RemoteCameraNode(
@@ -291,7 +267,6 @@ data class OmniSuiteState(
     val isBusy: Boolean = false,
     val activeOperation: String = "",
     val lastWeather: GlobalWeatherReport? = null,
-    val lastSatellite: SatelliteLayerReport? = null,
     val cameras: List<RemoteCameraNode> = emptyList(),
     val lastStreamCapture: StreamCaptureResult? = null,
     val lastLanScan: LanScanReport? = null,

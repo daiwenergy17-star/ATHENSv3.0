@@ -126,7 +126,7 @@ class SubAgentProfileStore(
                     name = cleanName,
                     description = cleanDescription,
                     systemPrompt = cleanPrompt,
-                    allowedTools = profile.allowedTools.map { it.trim() }.filter { it.isNotBlank() }.distinct(),
+                    allowedTools = profile.allowedTools.map { it.trim() }.filter { it.isNotBlank() && !it.equals("fetch_satellite_layer", ignoreCase = true) }.distinct(),
                     isBuiltIn = false,
                     createdAt = if (existingIndex >= 0) existing[existingIndex].createdAt else profile.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis(),
                     providerId = profile.providerId?.trim()?.takeIf { it.isNotBlank() },
@@ -238,7 +238,12 @@ class SubAgentProfileStore(
                             builtIn.name.equals(custom.name, ignoreCase = true)
                     }
             }
-            .map { it.copy(isBuiltIn = false) }
+            .map { profile ->
+                profile.copy(
+                    isBuiltIn = false,
+                    allowedTools = profile.allowedTools.filterNot { it.equals("fetch_satellite_layer", ignoreCase = true) }
+                )
+            }
             .take(MAX_CUSTOM_PROFILES)
     }
 
@@ -313,7 +318,6 @@ class SubAgentProfileStore(
                     "get_current_datetime",
                     "search_audit_logs",
                     "get_global_weather",
-                    "fetch_satellite_layer",
                     "inspect_self_code",
                     "list_remote_cameras",
                     "list_installed_plugins"

@@ -1159,22 +1159,6 @@ class AthensViewModel(
         }
     }
 
-    fun fetchSatelliteLayer(location: String, attachToVision: Boolean = true) {
-        val clean = location.trim().ifBlank { "Bangkok" }
-        viewModelScope.launch(Dispatchers.IO) {
-            val r = repository.fetchSatelliteLayer(clean, "radar_cloud", attachToVision)
-            _ammsFeedback.value = if (r.success) {
-                val visionTag = if (r.attachedToVision) " • แนบเข้า Vision แล้ว" else ""
-                AmmsFeedback(
-                    "Satellite (${r.locationName}): เมฆรวม ${r.cloudTotalPercent}% (L${r.cloudLowPercent}/M${r.cloudMidPercent}/H${r.cloudHighPercent})$visionTag",
-                    false
-                )
-            } else {
-                AmmsFeedback("ดึงข้อมูลดาวเทียมล้มเหลว: ${r.errorMessage}", true)
-            }
-        }
-    }
-
     fun addRemoteCamera(name: String, url: String, locationTag: String = "") {
         viewModelScope.launch(Dispatchers.IO) {
             repository.addRemoteCamera(name, url, locationTag).fold(

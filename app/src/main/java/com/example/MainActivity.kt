@@ -624,7 +624,6 @@ fun AthensCommandShell(
                             onRunSandboxScript = viewModel::runSandboxScript,
                             omniState = omniState,
                             onFetchGlobalWeather = viewModel::fetchGlobalWeather,
-                            onFetchSatelliteLayer = viewModel::fetchSatelliteLayer,
                             onAddRemoteCamera = viewModel::addRemoteCamera,
                             onRemoveRemoteCamera = viewModel::removeRemoteCamera,
                             onCaptureRemoteCamera = viewModel::captureRemoteCamera,

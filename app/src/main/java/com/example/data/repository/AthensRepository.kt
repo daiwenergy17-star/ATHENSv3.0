@@ -51,7 +51,6 @@ import com.example.core.omni.OmniStreamHarvester
 import com.example.core.omni.OmniSuiteState
 import com.example.core.omni.RemoteCameraNode
 import com.example.core.omni.RootEscalationEngine
-import com.example.core.omni.SatelliteLayerReport
 import com.example.core.omni.ShellExecutionMode
 import com.example.core.omni.StreamCaptureResult
 import com.example.core.omni.SystemShellBridge
@@ -437,25 +436,6 @@ class AthensRepository(
         return try {
             val report = client.getGlobalWeather(location)
             _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "", lastWeather = report)
-            report
-        } finally {
-            if (_omniState.value.isBusy) {
-                _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "")
-            }
-        }
-    }
-
-    suspend fun fetchSatelliteLayer(
-        location: String,
-        layerType: String = "radar_cloud",
-        attachToVision: Boolean = false
-    ): SatelliteLayerReport {
-        val client = globalWeatherClient
-            ?: return SatelliteLayerReport(false, location, errorMessage = "GlobalWeatherClient unavailable")
-        _omniState.value = _omniState.value.copy(isBusy = true, activeOperation = "Satellite Layer: $location")
-        return try {
-            val report = client.fetchSatelliteLayer(location, layerType, attachToVision)
-            _omniState.value = _omniState.value.copy(isBusy = false, activeOperation = "", lastSatellite = report)
             report
         } finally {
             if (_omniState.value.isBusy) {
