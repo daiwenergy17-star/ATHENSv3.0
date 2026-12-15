@@ -1,5 +1,8 @@
 import org.gradle.api.GradleException
 import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.TestDescriptor
+import org.gradle.api.tasks.testing.TestListener
+import org.gradle.api.tasks.testing.TestResult
 
 plugins {
   alias(libs.plugins.android.application)
@@ -127,13 +130,21 @@ tasks.withType<Test>().configureEach {
     showCauses = true
   }
 
-  afterSuite { descriptor, result ->
-    if (descriptor.parent == null) {
-      println(
-        "Tests run: ${result.testCount}, Failures: ${result.failedTestCount}, Skipped: ${result.skippedTestCount}"
-      )
+  addTestListener(object : TestListener {
+    override fun beforeSuite(suite: TestDescriptor) = Unit
+
+    override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+      if (suite.parent == null) {
+        println(
+          "Tests run: ${result.testCount}, Failures: ${result.failedTestCount}, Skipped: ${result.skippedTestCount}"
+        )
+      }
     }
-  }
+
+    override fun beforeTest(testDescriptor: TestDescriptor) = Unit
+
+    override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) = Unit
+  })
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
