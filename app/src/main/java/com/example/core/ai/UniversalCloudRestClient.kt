@@ -114,7 +114,7 @@ class UniversalCloudRestClient(
         }.distinct()
     }
 
-    private fun chatOpenAi(
+    private suspend fun chatOpenAi(
         request: CloudChatRequest,
         baseUrl: String,
         primaryModel: String
@@ -180,7 +180,7 @@ class UniversalCloudRestClient(
         CloudChatResponse(removeThinkBlocks(lastText), reasoning, model, round)
     }
 
-    private fun chatAnthropic(
+    private suspend fun chatAnthropic(
         request: CloudChatRequest,
         baseUrl: String,
         primaryModel: String
@@ -399,7 +399,7 @@ class UniversalCloudRestClient(
         }
     }
 
-    private fun executeTool(name: String, args: JsonObject): ToolExecutionEvent {
+    private suspend fun executeTool(name: String, args: JsonObject): ToolExecutionEvent {
         val executor = toolExecutor
         if (executor != null) return executor(name, args)
         val registry = toolRegistry ?: throw IllegalStateException("Cloud tool registry is unavailable")
