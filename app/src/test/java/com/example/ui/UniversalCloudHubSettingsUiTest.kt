@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.semantics.SemanticsProperties
 import com.example.core.ai.CloudProviderPreset
 import com.example.core.ai.CloudRoutingPriority
 import com.example.core.evolution.EvolutionSuiteState
@@ -103,7 +104,8 @@ class UniversalCloudHubSettingsUiTest {
         }
         composeRule.onNodeWithTag("cloud_provider_key_input").performScrollTo().performTextInput("  test-secret  ")
         composeRule.onNodeWithTag("cloud_provider_key_save").performScrollTo().performClick()
-        composeRule.onNodeWithTag("cloud_provider_key_input").assertTextEquals("")
+        val clearedInput = composeRule.onNodeWithTag("cloud_provider_key_input").fetchSemanticsNode().config[SemanticsProperties.EditableText]
+        assertTrue(clearedInput.text.isEmpty())
         assertEquals("test-secret", savedKey)
         assertEquals(CloudProviderPreset.NVIDIA_NIM, savedProvider)
         assertTrue(SovereignSettings().providerApiKeyAvailability.values.none { it })
