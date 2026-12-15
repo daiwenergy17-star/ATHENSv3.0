@@ -1,5 +1,11 @@
 package com.example.ui
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.AthensApplication
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -36,7 +42,16 @@ class UniversalCloudHubSettingsUiTest {
 
     @After
     fun tearDown() {
-        ShadowLooper.idleMainLooper()
+        try {
+            runBlocking {
+                withTimeout(5_000) {
+                    (ApplicationProvider.getApplicationContext<Context>() as? AthensApplication)
+                        ?.shutdownForTests()
+                }
+            }
+        } finally {
+            ShadowLooper.idleMainLooper()
+        }
     }
 
     @Test

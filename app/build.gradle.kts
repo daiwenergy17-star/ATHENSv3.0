@@ -1,9 +1,16 @@
+import org.gradle.api.GradleException
+import org.gradle.api.tasks.testing.Test
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.kotlin.serialization)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
+}
+
+val robolectricSdk = configurations.create("robolectricSdk") {
+  isTransitive = false
 }
 
 android {
@@ -65,18 +72,67 @@ android {
   testOptions {
     unitTests {
       isIncludeAndroidResources = true
-      all {
-        val cachedSdkDir = file("/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7")
-        if (cachedSdkDir.exists()) {
-          it.systemProperty("robolectric.offline", "true")
-          it.systemProperty("robolectric.dependency.dir", cachedSdkDir.absolutePath)
-        }
-      }
     }
   }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+}
+
+
+val prepareRobolectricSdk = tasks.register("prepareRobolectricSdk") {
+  group = "verification"
+  description = "Resolve and stage the Robolectric Android SDK artifact for offline tests."
+
+  doLast {
+    val destination = layout.buildDirectory.dir("robolectric-sdk").get().asFile
+    destination.mkdirs()
+
+    val resolvedArtifact = runCatching { robolectricSdk.singleFile }
+      .getOrNull()
+      ?.takeIf { it.isFile }
+
+    val fallbackDirectories = listOf(
+      file("${System.getProperty("user.home")}/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7"),
+      file("/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7")
+    )
+    val fallbackArtifact = fallbackDirectories
+      .asSequence()
+      .filter { it.isDirectory }
+      .flatMap { directory -> directory.listFiles()?.asSequence() ?: emptySequence() }
+      .firstOrNull { it.isFile && it.name.endsWith(".jar") }
+
+    val sdkArtifact = resolvedArtifact ?: fallbackArtifact
+      ?: throw GradleException(
+        "Robolectric SDK artifact could not be resolved or found in supported Maven cache locations."
+      )
+
+    sdkArtifact.copyTo(destination.resolve(sdkArtifact.name), overwrite = true)
+    println("Prepared Robolectric SDK artifact: ${destination.resolve(sdkArtifact.name)}")
+  }
+}
+
+tasks.withType<Test>().configureEach {
+  dependsOn(prepareRobolectricSdk)
+  systemProperty("robolectric.offline", "true")
+  systemProperty(
+    "robolectric.dependency.dir",
+    layout.buildDirectory.dir("robolectric-sdk").get().asFile.absolutePath
+  )
+
+  testLogging {
+    events("failed", "skipped")
+    exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    showCauses = true
+  }
+
+  afterSuite { descriptor, result ->
+    if (descriptor.parent == null) {
+      println(
+        "Tests run: ${result.testCount}, Failures: ${result.failedTestCount}, Skipped: ${result.skippedTestCount}"
+      )
+    }
   }
 }
 
@@ -91,6 +147,7 @@ secrets {
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
+  add(robolectricSdk.name, "org.robolectric:android-all-instrumented:16-robolectric-13921718-i7")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
 

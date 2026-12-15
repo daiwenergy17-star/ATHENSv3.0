@@ -5,8 +5,10 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.example.core.ai.CloudProviderPreset
 import com.example.core.ai.CloudRoutingPriority
+import com.example.AthensApplication
 import com.example.core.ai.UniversalToolSchemaAdapter
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -24,6 +26,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 import java.nio.charset.StandardCharsets
 
 @RunWith(RobolectricTestRunner::class)
@@ -36,14 +39,27 @@ class SovereignMultiKeyVaultTest {
         get() = SovereignPreferences(context)
 
     @After
-    fun tearDown() = runBlocking {
-        CloudProviderPreset.entries.forEach { preferences.setCloudProviderApiKey(it, "") }
-        CloudProviderPreset.entries.forEach { preferences.setProviderModelCache(it, emptyList()) }
-        preferences.setCustomGeminiApiKey("")
-        preferences.setCustomCloudBaseUrl("")
-        preferences.setPrimaryModel("")
-        preferences.setFastFallbackModel("")
-        preferences.setSecondaryFailoverProvider(null)
+    fun tearDown() {
+        try {
+            runBlocking {
+                try {
+                    withTimeout(5_000) {
+                        (ApplicationProvider.getApplicationContext<Context>() as? AthensApplication)
+                            ?.shutdownForTests()
+                    }
+                } finally {
+                    CloudProviderPreset.entries.forEach { preferences.setCloudProviderApiKey(it, "") }
+                    CloudProviderPreset.entries.forEach { preferences.setProviderModelCache(it, emptyList()) }
+                    preferences.setCustomGeminiApiKey("")
+                    preferences.setCustomCloudBaseUrl("")
+                    preferences.setPrimaryModel("")
+                    preferences.setFastFallbackModel("")
+                    preferences.setSecondaryFailoverProvider(null)
+                }
+            }
+        } finally {
+            ShadowLooper.idleMainLooper()
+        }
     }
 
     @Test
