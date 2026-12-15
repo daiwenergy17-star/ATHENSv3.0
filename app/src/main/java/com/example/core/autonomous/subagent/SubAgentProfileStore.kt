@@ -128,7 +128,9 @@ class SubAgentProfileStore(
                     systemPrompt = cleanPrompt,
                     allowedTools = profile.allowedTools.map { it.trim() }.filter { it.isNotBlank() }.distinct(),
                     isBuiltIn = false,
-                    createdAt = if (existingIndex >= 0) existing[existingIndex].createdAt else profile.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    createdAt = if (existingIndex >= 0) existing[existingIndex].createdAt else profile.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                    providerId = profile.providerId?.trim()?.takeIf { it.isNotBlank() },
+                    modelOverride = profile.modelOverride?.trim()?.takeIf { it.isNotBlank() }
                 )
 
                 if (existingIndex >= 0) {

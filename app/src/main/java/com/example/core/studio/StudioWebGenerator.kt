@@ -4,6 +4,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Base64
+import com.example.core.ai.CloudChatMessage
+import com.example.core.ai.CloudChatRequest
+import com.example.core.ai.CloudProviderPreset
+import com.example.core.ai.CloudRoutingPriority
+import com.example.core.ai.UniversalCloudRestClient
 import com.example.core.ai.CloudStreamEvent
 import com.example.core.ai.GeminiRestClient
 import com.example.core.bridge.SshExecutionResult
@@ -154,7 +159,8 @@ class StudioWebGenerator(
     private val geminiRestClient: GeminiRestClient? = null,
     private val termuxSshBridge: TermuxSshBridge? = null,
     private val auditLogDao: AuditLogDao? = null,
-    private val multimodalExecutor: (suspend (StudioGenerationRequest) -> String)? = null
+    private val multimodalExecutor: (suspend (StudioGenerationRequest) -> String)? = null,
+    private val universalCloudRestClient: UniversalCloudRestClient? = UniversalCloudRestClient()
 ) {
     constructor(
         context: Context,
@@ -183,7 +189,7 @@ class StudioWebGenerator(
         try {
             val resolvedKey = resolveApiKey()
             val resolvedModel = resolveModelId()
-            if (multimodalExecutor == null && resolvedKey.isBlank()) {
+            if (multimodalExecutor == null && resolvedKey.isBlank() && !hasConfiguredUniversalProvider()) {
                 return@withContext StudioGenerationResult(
                     success = false,
                     errorMessage = "ไม่พบ Gemini API Key ครับนายท่าน กรุณาตั้งค่า API Key ก่อนใช้งาน ATHENS Studio"
@@ -565,13 +571,62 @@ class StudioWebGenerator(
         return File(File(storageRootDir, safeId), INDEX_FILE_NAME)
     }
 
+    private suspend fun hasConfiguredUniversalProvider(): Boolean {
+        val settings = preferences?.currentSettings() ?: return false
+        val candidates = listOf(settings.activeProvider, settings.secondaryFailoverProvider).filterNotNull()
+        for (provider in candidates) {
+            if (provider == CloudProviderPreset.CUSTOM_OPENAI) {
+                val base = settings.customCloudBaseUrl
+                if (base.startsWith("https://") || base.startsWith("http://")) return true
+            } else if (preferences.getCloudProviderApiKey(provider).isNotBlank()) return true
+        }
+        return false
+    }
+
     private suspend fun executeMultimodal(request: StudioGenerationRequest): String {
         val custom = multimodalExecutor
         if (custom != null) {
             return custom(request)
         }
+        val settings = preferences?.currentSettings()
+        val cloudClient = universalCloudRestClient
+        suspend fun tryUniversalHub(): String? {
+            if (settings == null || cloudClient == null) return null
+            val providers = buildList {
+                add(settings.activeProvider)
+                settings.secondaryFailoverProvider?.takeIf { it != settings.activeProvider }?.let(::add)
+            }
+            for (provider in providers) {
+                val key = preferences?.getCloudProviderApiKey(provider).orEmpty()
+                val base = if (provider == CloudProviderPreset.CUSTOM_OPENAI) settings.customCloudBaseUrl else provider.defaultBaseUrl
+                if (provider.requiresApiKey && key.isBlank()) continue
+                if (provider == CloudProviderPreset.CUSTOM_OPENAI && !base.startsWith("https://") && !base.startsWith("http://")) continue
+                try {
+                    return cloudClient.chat(CloudChatRequest(
+                        provider = provider,
+                        model = request.modelId.ifBlank { settings.primaryModel },
+                        messages = listOf(CloudChatMessage("user", request.userPrompt)),
+                        baseUrl = base,
+                        apiKey = key,
+                        systemPrompt = request.systemPrompt,
+                        fallbackModel = settings.fastFallbackModel
+                    )).text
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    continue
+                }
+            }
+            return null
+        }
+        if (settings?.cloudRoutingPriority == CloudRoutingPriority.UNIVERSAL_HUB_FIRST && request.visualAttachment == null) {
+            tryUniversalHub()?.let { return it }
+        }
         val client = geminiRestClient
-            ?: throw IllegalStateException("GeminiRestClient is not configured")
+        if (client == null) {
+            tryUniversalHub()?.let { return it }
+            throw IllegalStateException("No configured Gemini or Universal Cloud client is available")
+        }
 
         var completedText = ""
         val deltaBuilder = StringBuilder()
@@ -592,7 +647,10 @@ class StudioWebGenerator(
                 is CloudStreamEvent.ToolInvoked -> Unit
             }
         }
-        return completedText.ifBlank { deltaBuilder.toString() }
+        val geminiText = completedText.ifBlank { deltaBuilder.toString() }
+        if (geminiText.isNotBlank()) return geminiText
+        if (request.visualAttachment == null) tryUniversalHub()?.let { return it }
+        return geminiText
     }
 
     private suspend fun resolveApiKey(): String {

@@ -2,6 +2,11 @@ package com.example.core.ai
 
 import android.os.SystemClock
 import com.example.core.memory.TotalRecallMemoryManager
+import com.example.core.ai.CloudChatMessage
+import com.example.core.ai.CloudChatRequest
+import com.example.core.ai.CloudProviderPreset
+import com.example.core.ai.CloudRoutingPriority
+import com.example.core.ai.UniversalCloudRestClient
 import com.example.core.telemetry.DeviceTelemetryCollector
 import com.example.core.tools.ToolExecutionEvent
 import com.example.core.vision.SensoryCortexManager
@@ -17,6 +22,7 @@ import kotlinx.coroutines.flow.flow
 
 enum class ResolvedEngine {
     CLOUD_GEMINI,
+    CLOUD_UNIVERSAL,
     LOCAL_LITERT
 }
 
@@ -42,7 +48,8 @@ class IntelligenceRouter(
     private val localInferenceEngine: LocalInferenceEngine,
     private val auditLogDao: AuditLogDao,
     private val totalRecallMemoryManager: TotalRecallMemoryManager? = null,
-    private val sensoryCortexManager: SensoryCortexManager? = null
+    private val sensoryCortexManager: SensoryCortexManager? = null,
+    private val universalCloudRestClient: UniversalCloudRestClient? = UniversalCloudRestClient()
 ) {
     fun decideRoute(
         settings: SovereignSettings,
@@ -73,8 +80,8 @@ class IntelligenceRouter(
                 when {
                     !isOnline && isLocalLoaded ->
                         ResolvedEngine.LOCAL_LITERT to "AUTO routed to Local LiteRT-LM (Device Offline)"
-                    isOnline && hasCloudKey ->
-                        ResolvedEngine.CLOUD_GEMINI to "AUTO routed to Gemini REST (${settings.geminiModelId})"
+                    isOnline && cloudFailoverOrder(settings).firstOrNull() != "LITERT" ->
+                        ResolvedEngine.CLOUD_UNIVERSAL to "AUTO routed via cloud failover"
                     isLocalLoaded ->
                         ResolvedEngine.LOCAL_LITERT to "AUTO fallback to Local LiteRT-LM (${if (!isOnline) "Offline" else "No Cloud Key"})"
                     !isOnline ->
@@ -128,9 +135,11 @@ class IntelligenceRouter(
             )
         )
         emit(RouterStreamEvent.RouteSelected(resolvedEngine, reason))
-        val phaseBadge = if (resolvedEngine == ResolvedEngine.CLOUD_GEMINI) "GEMINI ANALYST" else "QWEN CODER"
+        val phaseBadge = if (resolvedEngine == ResolvedEngine.CLOUD_GEMINI) "GEMINI ANALYST" else if (resolvedEngine == ResolvedEngine.CLOUD_UNIVERSAL) "UNIVERSAL CLOUD" else "QWEN CODER"
         val phaseText = if (resolvedEngine == ResolvedEngine.CLOUD_GEMINI) {
             "GEMINI ANALYST กำลังคิดและวิเคราะห์..."
+        } else if (resolvedEngine == ResolvedEngine.CLOUD_UNIVERSAL) {
+            "UNIVERSAL CLOUD กำลังเลือก Provider สำรอง..."
         } else {
             "QWEN CODER (Local) กำลังประมวลผล..."
         }
@@ -188,6 +197,11 @@ class IntelligenceRouter(
                             }
                         }
                     }
+                }
+                ResolvedEngine.CLOUD_UNIVERSAL -> {
+                    val response = executeUniversalFailover(prompt, history, settings)
+                    emit(RouterStreamEvent.TextDelta(response))
+                    emit(RouterStreamEvent.Completed(ResolvedEngine.CLOUD_UNIVERSAL, response, emptyList(), (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)))
                 }
                 ResolvedEngine.LOCAL_LITERT -> {
                     // LOCAL receives bounded text history (max 2 turns x 250 chars) and constructs ChatML in Kotlin.
@@ -256,4 +270,89 @@ class IntelligenceRouter(
             emit(RouterStreamEvent.Failed(errMsg))
         }
     }
+
+    private suspend fun executeUniversalFailover(prompt: String, history: List<ChatMessageEntity>, settings: SovereignSettings): String =
+        executeFailoverSequence(cloudFailoverOrder(settings)) { candidate ->
+            when (candidate) {
+                "GEMINI" -> {
+                    val text = StringBuilder()
+                    var completed = ""
+                    geminiRestClient.streamConversation(
+                        apiKey = settings.resolveEffectiveApiKey(),
+                        modelId = settings.geminiModelId,
+                        witLevel = settings.witLevel,
+                        history = history,
+                        userPrompt = prompt,
+                        automaticToolCalling = settings.automaticToolCalling
+                    ).collect { event ->
+                        when (event) {
+                            is CloudStreamEvent.TextDelta -> text.append(event.chunk)
+                            is CloudStreamEvent.Completed -> completed = event.fullText
+                            else -> Unit
+                        }
+                    }
+                    completed.ifBlank { text.toString() }
+                }
+                "LITERT" -> {
+                    check(localInferenceEngine.state.value.isLoaded) { "LiteRT-LM is not loaded" }
+                    val output = StringBuilder()
+                    localInferenceEngine.streamPrompt(prompt, settings.witLevel, settings.automaticToolCalling).collect { event ->
+                        when (event) {
+                            is LocalStreamEvent.TextDelta -> output.append(event.chunk)
+                            is LocalStreamEvent.Completed -> if (output.isEmpty()) output.append(event.fullText)
+                            else -> Unit
+                        }
+                    }
+                    output.toString().ifBlank { throw IllegalStateException("LiteRT-LM returned no output") }
+                }
+                else -> {
+                    val provider = CloudProviderPreset.entries.firstOrNull { it.name == candidate }
+                        ?: throw IllegalArgumentException("Unknown cloud provider")
+                    val client = universalCloudRestClient ?: throw IllegalStateException("Universal Cloud client is unavailable")
+                    val key = preferences.getCloudProviderApiKey(provider)
+                    val base = if (provider == CloudProviderPreset.CUSTOM_OPENAI) settings.customCloudBaseUrl else provider.defaultBaseUrl
+                    check(!provider.requiresApiKey || key.isNotBlank()) { "Provider API key is unavailable" }
+                    val messages = history.takeLast(12).map {
+                        CloudChatMessage(if (it.role.equals("model", true)) "assistant" else it.role, it.content)
+                    } + CloudChatMessage("user", prompt)
+                    client.chat(CloudChatRequest(
+                        provider = provider,
+                        model = settings.primaryModel,
+                        messages = messages,
+                        baseUrl = base,
+                        apiKey = key,
+                        fallbackModel = settings.fastFallbackModel
+                    )).text
+                }
+            }
+        }
+
+}
+
+internal fun cloudFailoverOrder(settings: SovereignSettings): List<String> {
+    fun ready(provider: CloudProviderPreset): Boolean =
+        if (provider == CloudProviderPreset.CUSTOM_OPENAI) {
+            val base = settings.customCloudBaseUrl.trim()
+            (base.startsWith("https://") || base.startsWith("http://")) &&
+                base.removePrefix("https://").removePrefix("http://").isNotBlank()
+        } else settings.providerApiKeyAvailability[provider.name] == true
+    val hub = buildList {
+        if (ready(settings.activeProvider)) add(settings.activeProvider.name)
+        settings.secondaryFailoverProvider?.takeIf { it != settings.activeProvider && ready(it) }?.let { add(it.name) }
+    }
+    return if (settings.cloudRoutingPriority == CloudRoutingPriority.UNIVERSAL_HUB_FIRST) {
+        hub + (if (settings.hasValidGeminiKey) listOf("GEMINI") else emptyList()) + "LITERT"
+    } else {
+        (if (settings.hasValidGeminiKey) listOf("GEMINI") else emptyList()) + hub + "LITERT"
+    }
+}
+
+internal suspend fun <T> executeFailoverSequence(candidates: List<T>, attempt: suspend (T) -> String): String {
+    var lastFailure: Exception? = null
+    for (candidate in candidates) {
+        try { return attempt(candidate) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { lastFailure = failure }
+    }
+    throw lastFailure ?: IllegalStateException("Failover chain has no candidates")
 }
