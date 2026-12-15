@@ -624,7 +624,7 @@ class SubAgentOrchestrator(
                 ?: throw IllegalArgumentException("Unknown cloud provider: " + providerName)
             val client = universalCloudRestClient ?: throw IllegalStateException("Universal Cloud client is not configured")
             val settings = preferences?.currentSettings() ?: throw IllegalStateException("Sovereign preferences are not configured")
-            val apiKey = preferences.getCloudProviderApiKey(provider)
+            val apiKey = preferences?.getCloudProviderApiKey(provider).orEmpty()
             val baseUrl = if (provider == CloudProviderPreset.CUSTOM_OPENAI) settings.customCloudBaseUrl else provider.defaultBaseUrl
             if (provider.requiresApiKey && apiKey.isBlank()) throw IllegalStateException("API key is unavailable for " + provider.name)
             return client.chat(CloudChatRequest(

@@ -70,10 +70,10 @@ class IntelligenceRouter(
                 when {
                     !isOnline ->
                         null to "โหมด CLOUD_ONLY ต้องการการเชื่อมต่ออินเทอร์เน็ต แต่ขณะนี้อุปกรณ์ Offline อยู่ครับนายท่าน"
-                    !hasCloudKey ->
-                        null to "โหมด CLOUD_ONLY ต้องการ Gemini API Key ครับนายท่าน กรุณาตั้งค่าใน Secrets Panel หรือป้อนในหน้า Model Manager (AMMS)"
+                    cloudFailoverOrder(settings).firstOrNull() == "LITERT" ->
+                        null to "โหมด CLOUD_ONLY ต้องการ Cloud Provider ที่ตั้งค่าพร้อมใช้งาน"
                     else ->
-                        ResolvedEngine.CLOUD_GEMINI to "Forced CLOUD_ONLY policy via Gemini REST (${settings.geminiModelId})"
+                        ResolvedEngine.CLOUD_UNIVERSAL to "Forced CLOUD_ONLY policy via configured cloud failover"
                 }
             }
             RoutingPolicy.AUTO -> {
@@ -291,7 +291,9 @@ class IntelligenceRouter(
                             else -> Unit
                         }
                     }
-                    completed.ifBlank { text.toString() }
+                    completed.ifBlank { text.toString() }.ifBlank {
+                        throw IllegalStateException("Gemini returned an empty response")
+                    }
                 }
                 "LITERT" -> {
                     check(localInferenceEngine.state.value.isLoaded) { "LiteRT-LM is not loaded" }

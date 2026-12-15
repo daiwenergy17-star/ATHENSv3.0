@@ -578,7 +578,7 @@ class StudioWebGenerator(
             if (provider == CloudProviderPreset.CUSTOM_OPENAI) {
                 val base = settings.customCloudBaseUrl
                 if (base.startsWith("https://") || base.startsWith("http://")) return true
-            } else if (preferences.getCloudProviderApiKey(provider).isNotBlank()) return true
+            } else if (preferences?.getCloudProviderApiKey(provider).orEmpty().isNotBlank()) return true
         }
         return false
     }
@@ -630,22 +630,29 @@ class StudioWebGenerator(
 
         var completedText = ""
         val deltaBuilder = StringBuilder()
-        client.streamConversation(
-            apiKey = request.apiKey,
-            modelId = request.modelId,
-            witLevel = BritishWitLevel.CONCISE,
-            history = emptyList(),
-            userPrompt = request.userPrompt,
-            automaticToolCalling = false,
-            memoryContext = request.systemPrompt,
-            visualAttachment = request.visualAttachment
-        ).collect { event ->
-            when (event) {
-                is CloudStreamEvent.TextDelta -> deltaBuilder.append(event.chunk)
-                is CloudStreamEvent.Completed -> completedText = event.fullText
-                is CloudStreamEvent.Retrying -> Unit
-                is CloudStreamEvent.ToolInvoked -> Unit
+        try {
+            client.streamConversation(
+                apiKey = request.apiKey,
+                modelId = request.modelId,
+                witLevel = BritishWitLevel.CONCISE,
+                history = emptyList(),
+                userPrompt = request.userPrompt,
+                automaticToolCalling = false,
+                memoryContext = request.systemPrompt,
+                visualAttachment = request.visualAttachment
+            ).collect { event ->
+                when (event) {
+                    is CloudStreamEvent.TextDelta -> deltaBuilder.append(event.chunk)
+                    is CloudStreamEvent.Completed -> completedText = event.fullText
+                    is CloudStreamEvent.Retrying -> Unit
+                    is CloudStreamEvent.ToolInvoked -> Unit
+                }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (request.visualAttachment == null) tryUniversalHub()?.let { return it }
+            throw failure
         }
         val geminiText = completedText.ifBlank { deltaBuilder.toString() }
         if (geminiText.isNotBlank()) return geminiText
