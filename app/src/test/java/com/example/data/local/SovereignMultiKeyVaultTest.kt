@@ -2,10 +2,12 @@ package com.example.data.local
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.example.core.ai.CloudProviderPreset
 import com.example.core.ai.CloudRoutingPriority
 import com.example.core.ai.UniversalToolSchemaAdapter
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -77,7 +79,10 @@ class SovereignMultiKeyVaultTest {
         secrets.forEach { secret ->
             assertFalse("Plaintext secret was found on disk", diskText.contains(secret))
         }
-        assertNotEquals(secrets[0], preferences.getCloudProviderApiKey(CloudProviderPreset.NVIDIA_NIM))
+        val storedCiphertext = context.sovereignDataStore.data.first()[stringPreferencesKey("cloud_api_key_nvidia_nim")].orEmpty()
+        assertTrue(storedCiphertext.startsWith("enc:v1:"))
+        assertNotEquals(secrets[0], storedCiphertext)
+        assertEquals(secrets[0], preferences.getCloudProviderApiKey(CloudProviderPreset.NVIDIA_NIM))
     }
 
     @Test
