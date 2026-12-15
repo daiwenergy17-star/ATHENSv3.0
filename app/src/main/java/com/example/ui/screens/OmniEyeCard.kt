@@ -19,7 +19,6 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.SatelliteAlt
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Videocam
@@ -65,7 +64,6 @@ import java.util.Locale
 fun OmniEyeStudioCard(
     omniState: OmniSuiteState,
     onFetchGlobalWeather: (String) -> Unit,
-    onFetchSatelliteLayer: (String, Boolean) -> Unit,
     onAddRemoteCamera: (String, String, String) -> Unit,
     onRemoveRemoteCamera: (String) -> Unit,
     onCaptureRemoteCamera: (String, Boolean) -> Unit,
@@ -153,7 +151,7 @@ fun OmniEyeStudioCard(
                 modifier = Modifier.size(18.dp)
             )
             Text(
-                text = "GLOBAL WEATHER & SATELLITE RADAR",
+                text = "GLOBAL WEATHER",
                 style = MaterialTheme.typography.labelLarge,
                 color = HolographicCyan
             )
@@ -192,23 +190,10 @@ fun OmniEyeStudioCard(
                 Text("Weather")
             }
 
-            OutlinedButton(
-                onClick = { onFetchSatelliteLayer(locationInput, true) },
-                enabled = !omniState.isBusy && locationInput.isNotBlank(),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("omni_fetch_satellite_button")
-            ) {
-                Icon(Icons.Default.SatelliteAlt, contentDescription = null, modifier = Modifier.size(16.dp), tint = SovereignAmber)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Radar Tile")
-            }
         }
 
         val weather = omniState.lastWeather
-        val satellite = omniState.lastSatellite
-        if (weather != null || satellite != null) {
+        if (weather != null) {
             Spacer(modifier = Modifier.height(8.dp))
             Surface(
                 shape = RoundedCornerShape(10.dp),
@@ -239,17 +224,6 @@ fun OmniEyeStudioCard(
                                 color = TextSecondary
                             )
                         }
-                    }
-                    if (satellite != null) {
-                        Text(
-                            text = if (satellite.success) {
-                                "Sat (${satellite.layerType}): Cloud ${satellite.cloudTotalPercent}% (L${satellite.cloudLowPercent}/M${satellite.cloudMidPercent}/H${satellite.cloudHighPercent}) • Tile z${satellite.tileZoom}/${satellite.tileX}/${satellite.tileY}${if (satellite.attachedToVision) " • Vision Attached" else ""}"
-                            } else {
-                                "Satellite Error: ${satellite.errorMessage}"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (satellite.success) HolographicCyan else CrimsonAlert
-                        )
                     }
                 }
             }
@@ -336,7 +310,7 @@ fun OmniEyeStudioCard(
                 Text("Save Camera")
             }
             OutlinedButton(
-                onClick = { onCaptureRemoteCamera(camUrlInput, true) },
+                onClick = { onCaptureRemoteCamera(camUrlInput, false) },
                 enabled = !omniState.isBusy && camUrlInput.isNotBlank(),
                 modifier = Modifier
                     .weight(1f)
@@ -377,7 +351,7 @@ fun OmniEyeStudioCard(
                                 )
                             }
                             OutlinedButton(
-                                onClick = { onCaptureRemoteCamera(cam.id, true) },
+                                onClick = { onCaptureRemoteCamera(cam.id, false) },
                                 enabled = !omniState.isBusy,
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
