@@ -1,6 +1,7 @@
 package com.example.core.autonomous.subagent
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -15,6 +16,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SubAgentProviderCompatibilityTest {
     @get:Rule val temporaryFolder = TemporaryFolder()
 
@@ -45,7 +47,7 @@ class SubAgentProviderCompatibilityTest {
         var captured: SubAgentExecutionRequest? = null
         val orchestrator = SubAgentOrchestrator(
             profileStore = store,
-            plannerExecutor = { _, _, _, _ -> listOf(SubAgentTask(id = "t1", profileIdOrName = "provider-agent", instruction = "Inspect")) },
+            plannerExecutor = { _, _, _, _ -> listOf(SubAgentTask(id = "t1", profileIdOrName = "provider_agent", instruction = "Inspect")) },
             subAgentExecutor = { request -> captured = request; "received" },
             synthesizerExecutor = { _, results -> results.first().output }
         )
