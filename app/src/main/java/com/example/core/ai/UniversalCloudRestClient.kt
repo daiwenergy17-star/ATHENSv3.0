@@ -177,7 +177,7 @@ class UniversalCloudRestClient(
             }
             round++
         }
-        CloudChatResponse(removeThinkBlocks(lastText), reasoning, model, round)
+        return CloudChatResponse(removeThinkBlocks(lastText), reasoning, model, round)
     }
 
     private suspend fun chatAnthropic(
@@ -249,7 +249,7 @@ class UniversalCloudRestClient(
             }
             round++
         }
-        CloudChatResponse(lastText, reasoning, model, round)
+        return CloudChatResponse(lastText, reasoning, model, round)
     }
 
     private fun postWithFallback(
