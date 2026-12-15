@@ -47,6 +47,7 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -102,6 +103,29 @@ class OmniPenetrationAndEyeTest {
             }
         }
         ShadowLooper.idleMainLooper()
+    }
+
+    @Test
+    fun loopbackHttpServer_bindsToIpv4Loopback() {
+        val server = startLoopbackHttpServer {
+            HttpFixture(200, "text/plain", "ipv4-loopback-ok".toByteArray(StandardCharsets.UTF_8))
+        }
+        try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("127.0.0.1", server.port), 2_000)
+                socket.soTimeout = 2_000
+                socket.getOutputStream().write(
+                    "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+                        .toByteArray(StandardCharsets.US_ASCII)
+                )
+                val response = socket.getInputStream()
+                    .bufferedReader(StandardCharsets.US_ASCII)
+                    .readText()
+                assertTrue(response.contains("ipv4-loopback-ok"))
+            }
+        } finally {
+            server.close()
+        }
     }
 
     @Test
@@ -397,7 +421,7 @@ class OmniPenetrationAndEyeTest {
 
         // LocalSocket TCP daemon bridge fallback test on 127.0.0.1
         val pool = Executors.newSingleThreadExecutor()
-        val server = ServerSocket(0, 2, InetAddress.getLoopbackAddress())
+        val server = ServerSocket(0, 2, InetAddress.getByName("127.0.0.1"))
         val fut = pool.submit {
             runCatching {
                 server.accept().use { s ->
@@ -552,7 +576,7 @@ class OmniPenetrationAndEyeTest {
     }
 
     private fun startLoopbackHttpServer(handler: (String) -> HttpFixture): LoopbackHttpServer {
-        val server = ServerSocket(0, 16, InetAddress.getLoopbackAddress())
+        val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
         val executor = Executors.newCachedThreadPool()
         executor.submit {
             runCatching {

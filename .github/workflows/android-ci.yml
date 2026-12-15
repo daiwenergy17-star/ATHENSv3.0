@@ -67,6 +67,12 @@ jobs:
       - name: Build Debug APK
         run: gradle :app:assembleDebug --no-configuration-cache --max-workers=1
 
+      - name: Prepare Robolectric SDK Artifact
+        run: |
+          gradle :app:prepareRobolectricSdk --no-configuration-cache --max-workers=1
+          test -n "$(find app/build/robolectric-sdk -maxdepth 1 -type f -name '*.jar' -print -quit)"
+          ls -lh app/build/robolectric-sdk/*.jar
+
       - name: Run Unit & Robolectric Tests
         run: gradle :app:testDebugUnitTest --no-configuration-cache --max-workers=1
 
