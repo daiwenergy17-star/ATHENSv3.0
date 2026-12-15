@@ -6,6 +6,9 @@ import com.example.core.ai.DualBrainOrchestrator
 import com.example.core.ai.DualBrainPipeline
 import com.example.core.ai.DualBrainPipelineReport
 import com.example.core.ai.DualBrainStatus
+import com.example.core.ai.CloudProviderPreset
+import com.example.core.ai.CloudRoutingPriority
+import com.example.core.ai.UniversalCloudRestClient
 import com.example.core.ai.GeminiRestClient
 import com.example.core.ai.IntelligenceRouter
 import com.example.core.ai.LocalEngineState
@@ -80,6 +83,8 @@ import com.example.data.local.ProtocolEntity
 import com.example.data.local.RoutingPolicy
 import com.example.data.local.SovereignPreferences
 import com.example.data.local.SovereignSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -113,7 +118,8 @@ class AthensRepository(
     private val universalPluginManager: UniversalPluginManager? = null,
     private val dualBrainOrchestrator: DualBrainOrchestrator? = null,
     private val studioWebGenerator: StudioWebGenerator? = null,
-    private val subAgentOrchestrator: SubAgentOrchestrator? = null
+    private val subAgentOrchestrator: SubAgentOrchestrator? = null,
+    private val universalCloudRestClient: UniversalCloudRestClient? = null
 ) {
     val settingsFlow: Flow<SovereignSettings> = preferences.settingsFlow
     val chatMessagesFlow: Flow<List<ChatMessageEntity>> = database.chatDao().observeMessages()
@@ -179,6 +185,46 @@ class AthensRepository(
     suspend fun setFloatingHudEnabled(enabled: Boolean) = preferences.setFloatingHudEnabled(enabled)
     suspend fun setProactiveAlertsEnabled(enabled: Boolean) = preferences.setProactiveAlertsEnabled(enabled)
     suspend fun setSovereignOverrideEnabled(enabled: Boolean) = preferences.setSovereignOverrideEnabled(enabled)
+
+    suspend fun setCloudProviderApiKey(provider: CloudProviderPreset, apiKey: String) =
+        withContext(Dispatchers.IO) { preferences.setCloudProviderApiKey(provider, apiKey.trim()) }
+
+    suspend fun getCloudProviderApiKey(provider: CloudProviderPreset): String =
+        withContext(Dispatchers.IO) { preferences.getCloudProviderApiKey(provider) }
+
+    suspend fun setCloudRoutingPriority(priority: CloudRoutingPriority) =
+        withContext(Dispatchers.IO) { preferences.setCloudRoutingPriority(priority) }
+
+    suspend fun setActiveCloudProvider(provider: CloudProviderPreset) =
+        withContext(Dispatchers.IO) { preferences.setActiveProvider(provider) }
+
+    suspend fun setSecondaryFailoverProvider(provider: CloudProviderPreset?) =
+        withContext(Dispatchers.IO) { preferences.setSecondaryFailoverProvider(provider) }
+
+    suspend fun setCustomCloudBaseUrl(baseUrl: String) =
+        withContext(Dispatchers.IO) { preferences.setCustomCloudBaseUrl(baseUrl) }
+
+    suspend fun setPrimaryCloudModel(modelId: String) =
+        withContext(Dispatchers.IO) { preferences.setPrimaryModel(modelId) }
+
+    suspend fun setFastFallbackCloudModel(modelId: String) =
+        withContext(Dispatchers.IO) { preferences.setFastFallbackModel(modelId) }
+
+    suspend fun syncProviderModels(provider: CloudProviderPreset): List<String> =
+        withContext(Dispatchers.IO) {
+            val client = universalCloudRestClient
+                ?: throw IllegalStateException("UniversalCloudRestClient is not configured")
+            val settings = preferences.currentSettings()
+            val baseUrl = if (provider == CloudProviderPreset.CUSTOM_OPENAI) {
+                settings.customCloudBaseUrl
+            } else {
+                provider.defaultBaseUrl
+            }
+            val apiKey = preferences.getCloudProviderApiKey(provider)
+            client.fetchAvailableChatModels(provider, baseUrl, apiKey).also { models ->
+                preferences.setProviderModelCache(provider, models)
+            }
+        }
 
     suspend fun testGeminiConnection(): Result<String> {
         val settings = preferences.currentSettings()

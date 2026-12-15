@@ -6,6 +6,7 @@ import com.example.core.ai.AmmsModelManager
 import com.example.core.ai.DualBrainOrchestrator
 import com.example.core.ai.GeminiRestClient
 import com.example.core.ai.IntelligenceRouter
+import com.example.core.ai.UniversalCloudRestClient
 import com.example.core.ai.LocalInferenceEngine
 import com.example.core.autonomous.AutonomousTaskPlanner
 import com.example.core.autonomous.AutonomousWorkScheduler
@@ -289,6 +290,10 @@ class AthensServiceContainer(application: Application) {
         )
     }
 
+    val universalCloudRestClient: UniversalCloudRestClient by lazy {
+        UniversalCloudRestClient(toolRegistry = toolRegistry)
+    }
+
     val dualBrainOrchestrator: DualBrainOrchestrator by lazy {
         DualBrainOrchestrator(
             preferences = preferences,
@@ -312,7 +317,8 @@ class AthensServiceContainer(application: Application) {
             toolRegistry = toolRegistry,
             preferences = preferences,
             localInferenceEngine = localInferenceEngine,
-            auditLogDao = database.auditLogDao()
+            auditLogDao = database.auditLogDao(),
+            universalCloudRestClient = universalCloudRestClient
         ).also { orchestrator ->
             toolRegistry.attachSubAgentOrchestrator(orchestrator)
         }
@@ -351,17 +357,19 @@ class AthensServiceContainer(application: Application) {
             localInferenceEngine = localInferenceEngine,
             auditLogDao = database.auditLogDao(),
             totalRecallMemoryManager = totalRecallMemoryManager,
-            sensoryCortexManager = sensoryCortexManager
+            sensoryCortexManager = sensoryCortexManager,
+            universalCloudRestClient = universalCloudRestClient
         )
     }
 
     val studioWebGenerator: StudioWebGenerator by lazy {
         StudioWebGenerator(
-            context = application,
+            storageRootDir = java.io.File(application.filesDir, StudioWebGenerator.STUDIO_DIR_NAME),
             preferences = preferences,
             geminiRestClient = geminiRestClient,
             termuxSshBridge = termuxSshBridge,
-            auditLogDao = database.auditLogDao()
+            auditLogDao = database.auditLogDao(),
+            universalCloudRestClient = universalCloudRestClient
         )
     }
 
@@ -394,7 +402,8 @@ class AthensServiceContainer(application: Application) {
             universalPluginManager = universalPluginManager,
             dualBrainOrchestrator = dualBrainOrchestrator,
             studioWebGenerator = studioWebGenerator,
-            subAgentOrchestrator = subAgentOrchestrator
+            subAgentOrchestrator = subAgentOrchestrator,
+            universalCloudRestClient = universalCloudRestClient
         )
     }
 

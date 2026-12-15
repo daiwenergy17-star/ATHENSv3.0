@@ -10,7 +10,9 @@ data class SubAgentProfile(
     val systemPrompt: String,
     val allowedTools: List<String> = emptyList(),
     val isBuiltIn: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val providerId: String? = null,
+    val modelOverride: String? = null
 )
 
 @Serializable
@@ -21,7 +23,9 @@ data class SubAgentTask(
     val customSystemPrompt: String? = null,
     val customAllowedTools: List<String>? = null,
     val instruction: String,
-    val dependsOnTaskId: String? = null
+    val dependsOnTaskId: String? = null,
+    val providerId: String? = null,
+    val modelOverride: String? = null
 )
 
 @Serializable

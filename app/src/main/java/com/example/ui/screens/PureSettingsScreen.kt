@@ -22,6 +22,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,6 +34,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,19 +49,23 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.ai.CloudProviderPreset
+import com.example.core.ai.CloudRoutingPriority
 import com.example.core.evolution.EvolutionSuiteState
 import com.example.core.voice.VoiceCortexState
 import com.example.data.local.RoutingPolicy
 import com.example.data.local.SovereignSettings
 import com.example.ui.ModelsSection
+import com.example.ui.UniversalCloudHubUiState
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
-private val SettingsCanvas = Color(0xFF000000)
-private val SettingsSurface = Color(0xFF0F0E0D)
-private val SettingsPrimary = Color(0xFFEDE0CE)
-private val SettingsSecondary = Color(0xFF8C7E6D)
-private val SettingsHairline = Color(0xFFD8B992).copy(alpha = 0.16f)
-private val SettingsAmber = Color(0xFFD8B992)
+internal val SettingsCanvas = Color(0xFF000000)
+internal val SettingsSurface = Color(0xFF0F0E0D)
+internal val SettingsPrimary = Color(0xFFEDE0CE)
+internal val SettingsSecondary = Color(0xFF8C7E6D)
+internal val SettingsHairline = Color(0xFFD8B992).copy(alpha = 0.16f)
+internal val SettingsAmber = Color(0xFFD8B992)
+internal val SettingsPalette = setOf(SettingsCanvas, SettingsSurface, SettingsPrimary, SettingsSecondary, Color(0xFFE6C687), SettingsAmber)
 
 @Composable
 fun PureSettingsScreen(
@@ -79,11 +88,26 @@ fun PureSettingsScreen(
     activeLocalModelName: String = "Not loaded",
     permissionsSummary: String = if (isShizukuConnected) "All Granted" else "Review Needed",
     onOpenPermissions: () -> Unit = {},
+    cloudHubState: UniversalCloudHubUiState = UniversalCloudHubUiState(),
+    onSelectCloudRoutingPriority: (CloudRoutingPriority) -> Unit = {},
+    onSelectActiveProvider: (CloudProviderPreset) -> Unit = {},
+    onSelectSecondaryFailoverProvider: (CloudProviderPreset?) -> Unit = {},
+    onSaveProviderApiKey: (CloudProviderPreset, String) -> Unit = { _, _ -> },
+    onClearProviderApiKey: (CloudProviderPreset) -> Unit = {},
+    onSaveCustomCloudBaseUrl: (String) -> Unit = {},
+    onSelectPrimaryModel: (String) -> Unit = {},
+    onSelectFastFallbackModel: (String) -> Unit = {},
+    onSyncProviderModels: (CloudProviderPreset) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
     var showBridgesDialog by remember { mutableStateOf(false) }
     var showRoutingDialog by remember { mutableStateOf(false) }
+    var selectedKeyProvider by remember(settings.activeProvider) { mutableStateOf(settings.activeProvider) }
+    var providerKeyInput by remember { mutableStateOf("") }
+    var customBaseUrlInput by remember(settings.customCloudBaseUrl) { mutableStateOf(settings.customCloudBaseUrl) }
+    var primaryModelInput by remember(settings.primaryModel) { mutableStateOf(settings.primaryModel) }
+    var fallbackModelInput by remember(settings.fastFallbackModel) { mutableStateOf(settings.fastFallbackModel) }
 
     Column(
         modifier = modifier
@@ -171,6 +195,129 @@ fun PureSettingsScreen(
                 )
             }
 
+            item(key = "universal_cloud_hub") {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+                        .background(SettingsSurface, CircleShape).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("UNIVERSAL CLOUD HUB", color = SettingsAmber, fontSize = 12.sp, fontFamily = JetBrainsMonoFontFamily)
+                    Text("Routing Priority", color = SettingsPrimary, fontWeight = FontWeight.SemiBold)
+                    CloudRoutingPriority.entries.forEach { priority ->
+                        TextButton(
+                            onClick = { onSelectCloudRoutingPriority(priority) },
+                            modifier = Modifier.fillMaxWidth().testTag("cloud_priority_${priority.name}"),
+                            colors = ButtonDefaults.textButtonColors(contentColor = if (cloudHubState.cloudRoutingPriority == priority) SettingsAmber else SettingsPrimary)
+                        ) { Text(if (cloudHubState.cloudRoutingPriority == priority) "✓ ${priority.name}" else priority.name) }
+                    }
+                    Text("Active Provider • 12 Presets", color = SettingsPrimary, fontWeight = FontWeight.SemiBold)
+                    CloudProviderPreset.entries.forEach { provider ->
+                        TextButton(
+                            onClick = { selectedKeyProvider = provider; onSelectActiveProvider(provider) },
+                            modifier = Modifier.fillMaxWidth().testTag("cloud_provider_${provider.name}"),
+                            colors = ButtonDefaults.textButtonColors(contentColor = if (cloudHubState.activeProvider == provider) SettingsAmber else SettingsPrimary)
+                        ) { Text("${if (cloudHubState.activeProvider == provider) "✓ " else ""}${provider.displayName}") }
+                    }
+                    Text("Secondary Failover", color = SettingsPrimary, fontWeight = FontWeight.SemiBold)
+                    TextButton(
+                        onClick = { onSelectSecondaryFailoverProvider(null) },
+                        modifier = Modifier.fillMaxWidth().testTag("cloud_secondary_none"),
+                        colors = ButtonDefaults.textButtonColors(contentColor = if (cloudHubState.secondaryFailoverProvider == null) SettingsAmber else SettingsPrimary)
+                    ) { Text("None") }
+                    CloudProviderPreset.entries.forEach { provider ->
+                        TextButton(
+                            onClick = { onSelectSecondaryFailoverProvider(provider) },
+                            modifier = Modifier.fillMaxWidth().testTag("cloud_secondary_${provider.name}"),
+                            colors = ButtonDefaults.textButtonColors(contentColor = if (cloudHubState.secondaryFailoverProvider == provider) SettingsAmber else SettingsPrimary)
+                        ) { Text(provider.displayName) }
+                    }
+                    HorizontalDivider(color = SettingsHairline)
+                    Text("Multi-Key Vault", color = SettingsPrimary, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        CloudProviderPreset.entries.joinToString("  •  ") { provider ->
+                            "${provider.displayName}: ${if (cloudHubState.providerApiKeyAvailability[provider.name] == true) "READY" else "MISSING"}"
+                        },
+                        color = SettingsSecondary, fontSize = 11.sp
+                    )
+                    Text("Selected: ${selectedKeyProvider.displayName}", color = SettingsAmber, fontSize = 12.sp)
+                    OutlinedTextField(
+                        value = providerKeyInput, onValueChange = { providerKeyInput = it },
+                        modifier = Modifier.fillMaxWidth().testTag("cloud_provider_key_input"),
+                        label = { Text("API Key") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = SettingsAmber, unfocusedBorderColor = SettingsHairline,
+                            focusedTextColor = SettingsPrimary, unfocusedTextColor = SettingsPrimary, cursorColor = SettingsAmber
+                        )
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onSaveProviderApiKey(selectedKeyProvider, providerKeyInput.trim()); providerKeyInput = "" },
+                            enabled = providerKeyInput.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(containerColor = SettingsAmber, contentColor = SettingsCanvas),
+                            modifier = Modifier.testTag("cloud_provider_key_save")
+                        ) { Text("Save Key") }
+                        TextButton(
+                            onClick = { providerKeyInput = ""; onClearProviderApiKey(selectedKeyProvider) },
+                            modifier = Modifier.testTag("cloud_provider_key_clear")
+                        ) { Text("Clear Key", color = SettingsAmber) }
+                    }
+                    if (selectedKeyProvider == CloudProviderPreset.CUSTOM_OPENAI) {
+                        OutlinedTextField(
+                            value = customBaseUrlInput, onValueChange = { customBaseUrlInput = it },
+                            modifier = Modifier.fillMaxWidth().testTag("cloud_custom_base_url"),
+                            label = { Text("Custom Base URL (HTTP/HTTPS)") }, singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = SettingsAmber, unfocusedBorderColor = SettingsHairline,
+                                focusedTextColor = SettingsPrimary, unfocusedTextColor = SettingsPrimary, cursorColor = SettingsAmber
+                            )
+                        )
+                        TextButton(
+                            onClick = { onSaveCustomCloudBaseUrl(customBaseUrlInput.trim().trimEnd('/')) },
+                            modifier = Modifier.testTag("cloud_custom_base_url_save")
+                        ) { Text("Save Base URL", color = SettingsAmber) }
+                    }
+                    OutlinedTextField(
+                        value = primaryModelInput, onValueChange = { primaryModelInput = it },
+                        modifier = Modifier.fillMaxWidth().testTag("cloud_primary_model_input"),
+                        label = { Text("Primary Model") }, singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = SettingsAmber, unfocusedBorderColor = SettingsHairline,
+                            focusedTextColor = SettingsPrimary, unfocusedTextColor = SettingsPrimary, cursorColor = SettingsAmber
+                        )
+                    )
+                    TextButton(onClick = { onSelectPrimaryModel(primaryModelInput.trim()) }, modifier = Modifier.testTag("cloud_primary_model_save")) {
+                        Text("Set Primary Model", color = SettingsAmber)
+                    }
+                    OutlinedTextField(
+                        value = fallbackModelInput, onValueChange = { fallbackModelInput = it },
+                        modifier = Modifier.fillMaxWidth().testTag("cloud_fallback_model_input"),
+                        label = { Text("Fast Fallback Model") }, singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = SettingsAmber, unfocusedBorderColor = SettingsHairline,
+                            focusedTextColor = SettingsPrimary, unfocusedTextColor = SettingsPrimary, cursorColor = SettingsAmber
+                        )
+                    )
+                    TextButton(onClick = { onSelectFastFallbackModel(fallbackModelInput.trim()) }, modifier = Modifier.testTag("cloud_fallback_model_save")) {
+                        Text("Set Fast Fallback", color = SettingsAmber)
+                    }
+                    Button(
+                        onClick = { onSyncProviderModels(selectedKeyProvider) },
+                        enabled = cloudHubState.syncingProvider == null,
+                        colors = ButtonDefaults.buttonColors(containerColor = SettingsAmber, contentColor = SettingsCanvas),
+                        modifier = Modifier.fillMaxWidth().testTag("cloud_sync_models")
+                    ) { Text(if (cloudHubState.syncingProvider == selectedKeyProvider) "Syncing..." else "Sync Provider Models") }
+                    cloudHubState.providerModelCache[selectedKeyProvider.name].orEmpty().forEachIndexed { index, model ->
+                        TextButton(onClick = { primaryModelInput = model; onSelectPrimaryModel(model) }, modifier = Modifier.fillMaxWidth().testTag("cloud_model_option_$index")) {
+                            Text(model, color = SettingsPrimary)
+                        }
+                    }
+                    cloudHubState.syncStatusMessage?.let { message ->
+                        Text(message, color = if (cloudHubState.syncIsError) SettingsAmber else SettingsSecondary, modifier = Modifier.testTag("cloud_sync_status"))
+                    }
+                }
+            }
+
             item(key = "voice_header") {
                 SettingsSectionHeader("VOICE & INTERFACE")
             }
@@ -237,7 +384,7 @@ fun PureSettingsScreen(
                     title = "System Permissions",
                     value = permissionsSummary,
                     valueColor = if (permissionsSummary == "All Granted") {
-                        Color(0xFF4ADE80)
+                        SettingsAmber
                     } else {
                         SettingsSecondary
                     },
@@ -275,7 +422,7 @@ fun PureSettingsScreen(
                 SettingsValueRow(
                     title = "UID 2000 Privileged Console",
                     value = if (isShizukuConnected) "Ready" else "Auto Escalation",
-                    valueColor = if (isShizukuConnected) Color(0xFF4ADE80) else SettingsSecondary,
+                    valueColor = if (isShizukuConnected) SettingsAmber else SettingsSecondary,
                     chevron = true,
                     testTag = "setting_terminal_console",
                     onClick = onOpenTerminalConsole
@@ -320,7 +467,7 @@ fun PureSettingsScreen(
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                             )
                             if (selected) {
-                                Text("ACTIVE", color = Color(0xFF4ADE80), fontSize = 11.sp, fontFamily = JetBrainsMonoFontFamily)
+                                Text("ACTIVE", color = SettingsAmber, fontSize = 11.sp, fontFamily = JetBrainsMonoFontFamily)
                             }
                         }
                     }

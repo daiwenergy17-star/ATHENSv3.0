@@ -1,7 +1,11 @@
 package com.example.core.autonomous.subagent
 
 import android.util.Log
+import com.example.core.ai.CloudChatMessage
+import com.example.core.ai.CloudChatRequest
+import com.example.core.ai.CloudProviderPreset
 import com.example.core.ai.GeminiRestClient
+import com.example.core.ai.UniversalCloudRestClient
 import com.example.core.ai.LocalInferenceEngine
 import com.example.core.ai.LocalStreamEvent
 import com.example.core.network.AthensBoundedDns
@@ -59,7 +63,9 @@ data class SubAgentExecutionRequest(
     val agentName: String,
     val systemPrompt: String,
     val allowedTools: List<String>,
-    val isolatedContext: String
+    val isolatedContext: String,
+    val providerId: String? = null,
+    val modelOverride: String? = null
 )
 
 class SubAgentOrchestrator(
@@ -74,7 +80,8 @@ class SubAgentOrchestrator(
     },
     private val plannerExecutor: (suspend (goal: String, profiles: List<SubAgentProfile>, preferredAgents: List<String>, maxSubTasks: Int) -> List<SubAgentTask>)? = null,
     private val subAgentExecutor: (suspend (SubAgentExecutionRequest) -> String)? = null,
-    private val synthesizerExecutor: (suspend (goal: String, results: List<SubAgentResult>) -> String)? = null
+    private val synthesizerExecutor: (suspend (goal: String, results: List<SubAgentResult>) -> String)? = null,
+    private val universalCloudRestClient: UniversalCloudRestClient? = UniversalCloudRestClient()
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val executionSemaphore = Semaphore(permits = MAX_CONCURRENT_SUB_AGENTS)
@@ -266,7 +273,9 @@ class SubAgentOrchestrator(
                                 agentName = resolved.agentName,
                                 systemPrompt = resolved.systemPrompt,
                                 allowedTools = resolved.allowedTools,
-                                isolatedContext = isolatedContext
+                                isolatedContext = isolatedContext,
+                                providerId = task.providerId ?: resolved.providerId,
+                                modelOverride = task.modelOverride ?: resolved.modelOverride
                             )
                             val outcome = runCatching {
                                 withTimeout(subAgentTimeoutMs) {
@@ -377,7 +386,9 @@ class SubAgentOrchestrator(
     private data class ResolvedAgentSpec(
         val agentName: String,
         val systemPrompt: String,
-        val allowedTools: List<String>
+        val allowedTools: List<String>,
+        val providerId: String? = null,
+        val modelOverride: String? = null
     )
 
     private fun resolveAgentSpec(
@@ -418,7 +429,9 @@ class SubAgentOrchestrator(
         return ResolvedAgentSpec(
             agentName = agentName,
             systemPrompt = systemPrompt,
-            allowedTools = validatedTools
+            allowedTools = validatedTools,
+            providerId = task.providerId ?: matchedProfile?.providerId,
+            modelOverride = task.modelOverride ?: matchedProfile?.modelOverride
         )
     }
 
@@ -597,12 +610,33 @@ class SubAgentOrchestrator(
                 customSystemPrompt = obj["customSystemPrompt"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() && it != "null" },
                 customAllowedTools = customTools,
                 instruction = instruction,
-                dependsOnTaskId = obj["dependsOnTaskId"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() && it != "null" }
+                dependsOnTaskId = obj["dependsOnTaskId"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() && it != "null" },
+                providerId = obj["providerId"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() && it != "null" },
+                modelOverride = obj["modelOverride"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() && it != "null" }
             )
         }.take(maxSubTasks)
     }
 
     private suspend fun executeIsolatedSubAgent(request: SubAgentExecutionRequest): String {
+        val providerName = request.providerId?.trim()?.takeIf { it.isNotBlank() }
+        if (providerName != null) {
+            val provider = CloudProviderPreset.entries.firstOrNull { it.name.equals(providerName, true) }
+                ?: throw IllegalArgumentException("Unknown cloud provider: " + providerName)
+            val client = universalCloudRestClient ?: throw IllegalStateException("Universal Cloud client is not configured")
+            val settings = preferences?.currentSettings() ?: throw IllegalStateException("Sovereign preferences are not configured")
+            val apiKey = preferences?.getCloudProviderApiKey(provider).orEmpty()
+            val baseUrl = if (provider == CloudProviderPreset.CUSTOM_OPENAI) settings.customCloudBaseUrl else provider.defaultBaseUrl
+            if (provider.requiresApiKey && apiKey.isBlank()) throw IllegalStateException("API key is unavailable for " + provider.name)
+            return client.chat(CloudChatRequest(
+                provider = provider,
+                model = request.modelOverride?.trim().orEmpty().ifBlank { settings.primaryModel },
+                baseUrl = baseUrl,
+                apiKey = apiKey,
+                systemPrompt = request.systemPrompt,
+                messages = listOf(CloudChatMessage("user", request.isolatedContext)),
+                maxTokens = 2048
+            )).text
+        }
         val creds = resolveCloudCredentials()
         if (creds != null) {
             return callGeminiSingleShot(

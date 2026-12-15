@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.core.ai.AmmsModelManager
+import com.example.core.ai.CloudProviderPreset
+import com.example.core.ai.CloudRoutingPriority
 import com.example.core.ai.DualBrainPipelineReport
 import com.example.core.ai.DualBrainStatus
 import com.example.core.ai.LocalEngineState
@@ -94,6 +96,17 @@ data class AttachedFileContext(
     val mimeType: String,
     val sizeBytes: Long,
     val summaryContext: String
+)
+
+data class UniversalCloudHubUiState(
+    val cloudRoutingPriority: CloudRoutingPriority = CloudRoutingPriority.GEMINI_FIRST,
+    val activeProvider: CloudProviderPreset = CloudProviderPreset.NVIDIA_NIM,
+    val secondaryFailoverProvider: CloudProviderPreset? = null,
+    val providerApiKeyAvailability: Map<String, Boolean> = emptyMap(),
+    val providerModelCache: Map<String, List<String>> = emptyMap(),
+    val syncingProvider: CloudProviderPreset? = null,
+    val syncStatusMessage: String? = null,
+    val syncIsError: Boolean = false
 )
 
 data class StudioUiState(
@@ -227,6 +240,20 @@ class AthensViewModel(
 
     val settings: StateFlow<SovereignSettings> = repository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SovereignSettings())
+
+    private val _cloudHubSyncState = MutableStateFlow(UniversalCloudHubUiState())
+    val universalCloudHubState: StateFlow<UniversalCloudHubUiState> = combine(
+        settings,
+        _cloudHubSyncState
+    ) { current, sync ->
+        sync.copy(
+            cloudRoutingPriority = current.cloudRoutingPriority,
+            activeProvider = current.activeProvider,
+            secondaryFailoverProvider = current.secondaryFailoverProvider,
+            providerApiKeyAvailability = current.providerApiKeyAvailability.toMap(),
+            providerModelCache = current.providerModelCache.toMap()
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UniversalCloudHubUiState())
 
     val chatMessages: StateFlow<List<ChatMessageEntity>> = repository.chatMessagesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -393,6 +420,95 @@ class AthensViewModel(
                 AmmsFeedback("ล้าง Custom API Key แล้ว (กลับไปใช้ค่าจาก Secrets Panel หากมี)", false)
             } else {
                 AmmsFeedback("บันทึก Gemini API Key แล้วครับนายท่าน", false)
+            }
+        }
+    }
+
+    fun setCloudRoutingPriority(priority: CloudRoutingPriority) {
+        viewModelScope.launch(Dispatchers.IO) { repository.setCloudRoutingPriority(priority) }
+    }
+
+    fun setActiveCloudProvider(provider: CloudProviderPreset) {
+        viewModelScope.launch(Dispatchers.IO) { repository.setActiveCloudProvider(provider) }
+    }
+
+    fun setSecondaryFailoverProvider(provider: CloudProviderPreset?) {
+        viewModelScope.launch(Dispatchers.IO) { repository.setSecondaryFailoverProvider(provider) }
+    }
+
+    fun saveCloudProviderApiKey(provider: CloudProviderPreset, apiKey: String) {
+        val cleanKey = apiKey.trim()
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.setCloudProviderApiKey(provider, cleanKey)
+            _cloudHubSyncState.value = _cloudHubSyncState.value.copy(
+                syncStatusMessage = if (cleanKey.isBlank()) "API Key cleared" else "${provider.displayName} API Key saved",
+                syncIsError = false
+            )
+        }
+    }
+
+    fun clearCloudProviderApiKey(provider: CloudProviderPreset) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.setCloudProviderApiKey(provider, "")
+            _cloudHubSyncState.value = _cloudHubSyncState.value.copy(
+                syncStatusMessage = "${provider.displayName} API Key cleared",
+                syncIsError = false
+            )
+        }
+    }
+
+    fun setCustomCloudBaseUrl(baseUrl: String) {
+        val normalized = baseUrl.trim().trimEnd('/')
+        val hasHttpScheme = normalized.startsWith("https://", ignoreCase = true) ||
+            normalized.startsWith("http://", ignoreCase = true)
+        if (normalized.isNotBlank() &&
+            (!hasHttpScheme || normalized.substringAfter("://", "").isBlank())
+        ) {
+            _cloudHubSyncState.value = _cloudHubSyncState.value.copy(
+                syncStatusMessage = "Custom Base URL must use HTTP or HTTPS and include a host",
+                syncIsError = true
+            )
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.setCustomCloudBaseUrl(normalized)
+            _cloudHubSyncState.value = _cloudHubSyncState.value.copy(
+                syncStatusMessage = "Custom Base URL saved",
+                syncIsError = false
+            )
+        }
+    }
+
+    fun setPrimaryCloudModel(modelId: String) {
+        viewModelScope.launch(Dispatchers.IO) { repository.setPrimaryCloudModel(modelId.trim()) }
+    }
+
+    fun setFastFallbackCloudModel(modelId: String) {
+        viewModelScope.launch(Dispatchers.IO) { repository.setFastFallbackCloudModel(modelId.trim()) }
+    }
+
+    fun syncProviderModels(provider: CloudProviderPreset = settings.value.activeProvider) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _cloudHubSyncState.value = _cloudHubSyncState.value.copy(
+                syncingProvider = provider,
+                syncStatusMessage = "Syncing models for ${provider.displayName}...",
+                syncIsError = false
+            )
+            try {
+                val models = repository.syncProviderModels(provider)
+                _cloudHubSyncState.value = _cloudHubSyncState.value.copy(
+                    syncingProvider = null,
+                    syncStatusMessage = if (models.isEmpty()) "No models returned" else "Synced ${models.size} models",
+                    syncIsError = models.isEmpty()
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _cloudHubSyncState.value = _cloudHubSyncState.value.copy(
+                    syncingProvider = null,
+                    syncStatusMessage = error.localizedMessage ?: "Model sync failed",
+                    syncIsError = true
+                )
             }
         }
     }

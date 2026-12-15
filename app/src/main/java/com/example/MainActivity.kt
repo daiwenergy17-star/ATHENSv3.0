@@ -192,6 +192,7 @@ fun AthensCommandShell(
     val auditFilter by viewModel.auditFilter.collectAsStateWithLifecycle()
     val connectionTestState by viewModel.connectionTestState.collectAsStateWithLifecycle()
     val memoryCount by viewModel.memoryCount.collectAsStateWithLifecycle()
+    val cloudHubState by viewModel.universalCloudHubState.collectAsStateWithLifecycle()
     val recentMemories by viewModel.recentMemories.collectAsStateWithLifecycle()
     val protocols by viewModel.protocols.collectAsStateWithLifecycle()
     val activeProtocolId by viewModel.activeProtocolId.collectAsStateWithLifecycle()
@@ -463,7 +464,17 @@ fun AthensCommandShell(
                                     Uri.parse("package:${context.packageName}")
                                 )
                             )
-                        }
+                        },
+                        cloudHubState = cloudHubState,
+                        onSelectCloudRoutingPriority = viewModel::setCloudRoutingPriority,
+                        onSelectActiveProvider = viewModel::setActiveCloudProvider,
+                        onSelectSecondaryFailoverProvider = viewModel::setSecondaryFailoverProvider,
+                        onSaveProviderApiKey = viewModel::saveCloudProviderApiKey,
+                        onClearProviderApiKey = viewModel::clearCloudProviderApiKey,
+                        onSaveCustomCloudBaseUrl = viewModel::setCustomCloudBaseUrl,
+                        onSelectPrimaryModel = viewModel::setPrimaryCloudModel,
+                        onSelectFastFallbackModel = viewModel::setFastFallbackCloudModel,
+                        onSyncProviderModels = viewModel::syncProviderModels
                     )
                 }
 
