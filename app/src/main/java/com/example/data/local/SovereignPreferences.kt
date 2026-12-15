@@ -10,11 +10,24 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.BuildConfig
+import com.example.core.ai.CloudProviderPreset
+import com.example.core.ai.CloudRoutingPriority
+import com.example.core.ai.normalizeCloudBaseUrl
+import com.example.core.ai.normalizeCloudModelId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.IOException
+
+private fun providerApiKeyPreference(provider: CloudProviderPreset) =
+    stringPreferencesKey("cloud_api_key_${provider.name.lowercase()}")
+
+private fun providerModelCachePreference(provider: CloudProviderPreset) =
+    stringPreferencesKey("cloud_model_cache_${provider.name.lowercase()}")
 
 internal val Context.sovereignDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "athens_sovereign_prefs"
@@ -57,7 +70,15 @@ data class SovereignSettings(
     val defaultSshPrivateKey: String = "",
     val remoteCamerasJson: String = "",
     val githubPat: String = "",
-    val githubRepo: String = DEFAULT_GITHUB_REPO
+    val githubRepo: String = DEFAULT_GITHUB_REPO,
+    val cloudRoutingPriority: CloudRoutingPriority = CloudRoutingPriority.GEMINI_FIRST,
+    val activeProvider: CloudProviderPreset = CloudProviderPreset.NVIDIA_NIM,
+    val secondaryFailoverProvider: CloudProviderPreset? = null,
+    val customCloudBaseUrl: String = "",
+    val primaryModel: String = "",
+    val fastFallbackModel: String = "",
+    val providerApiKeyAvailability: Map<String, Boolean> = emptyMap(),
+    val providerModelCache: Map<String, List<String>> = emptyMap()
 ) {
     fun resolveEffectiveApiKey(): String {
         val custom = customGeminiApiKey.trim()
@@ -127,6 +148,12 @@ class SovereignPreferences(private val context: Context) {
         val REMOTE_CAMERAS_JSON = stringPreferencesKey("remote_cameras_json")
         val GITHUB_PAT = stringPreferencesKey("github_pat")
         val GITHUB_REPO = stringPreferencesKey("github_repo")
+        val CLOUD_ROUTING_PRIORITY = stringPreferencesKey("cloud_routing_priority")
+        val ACTIVE_PROVIDER = stringPreferencesKey("active_cloud_provider")
+        val SECONDARY_FAILOVER_PROVIDER = stringPreferencesKey("secondary_failover_provider")
+        val CUSTOM_CLOUD_BASE_URL = stringPreferencesKey("custom_cloud_base_url")
+        val PRIMARY_CLOUD_MODEL = stringPreferencesKey("primary_cloud_model")
+        val FAST_FALLBACK_MODEL = stringPreferencesKey("fast_fallback_model")
     }
 
     val settingsFlow: Flow<SovereignSettings> = context.sovereignDataStore.data
@@ -164,7 +191,33 @@ class SovereignPreferences(private val context: Context) {
             remoteCamerasJson = prefs[Keys.REMOTE_CAMERAS_JSON] ?: "",
             githubPat = secretCipher.decrypt(prefs[Keys.GITHUB_PAT] ?: ""),
             githubRepo = prefs[Keys.GITHUB_REPO]?.let { SovereignSettings.normalizeGitHubRepo(it) }
-                ?: SovereignSettings.DEFAULT_GITHUB_REPO
+                ?: SovereignSettings.DEFAULT_GITHUB_REPO,
+            cloudRoutingPriority = prefs[Keys.CLOUD_ROUTING_PRIORITY]?.let { raw ->
+                CloudRoutingPriority.entries.firstOrNull { it.name == raw }
+            } ?: CloudRoutingPriority.GEMINI_FIRST,
+            activeProvider = prefs[Keys.ACTIVE_PROVIDER]?.let { raw ->
+                CloudProviderPreset.entries.firstOrNull { it.name == raw }
+            } ?: CloudProviderPreset.NVIDIA_NIM,
+            secondaryFailoverProvider = prefs[Keys.SECONDARY_FAILOVER_PROVIDER]?.let { raw ->
+                CloudProviderPreset.entries.firstOrNull { it.name == raw }
+            },
+            customCloudBaseUrl = normalizeCloudBaseUrl(prefs[Keys.CUSTOM_CLOUD_BASE_URL] ?: ""),
+            primaryModel = normalizeCloudModelId(prefs[Keys.PRIMARY_CLOUD_MODEL] ?: ""),
+            fastFallbackModel = normalizeCloudModelId(prefs[Keys.FAST_FALLBACK_MODEL] ?: ""),
+            providerApiKeyAvailability = CloudProviderPreset.entries.associate { provider ->
+                provider.name to secretCipher.decrypt(prefs[providerApiKeyPreference(provider)] ?: "").isNotBlank()
+            },
+            providerModelCache = CloudProviderPreset.entries.associate { provider ->
+                val models = runCatching {
+                    kotlinx.serialization.json.Json.parseToJsonElement(
+                        prefs[providerModelCachePreference(provider)] ?: "[]"
+                    ).jsonArray.mapNotNull { item ->
+                        item.jsonPrimitive.contentOrNull?.let(::normalizeCloudModelId)
+                            ?.takeIf(String::isNotBlank)
+                    }
+                }.getOrDefault(emptyList())
+                provider.name to models
+            }
         )
     }
 
@@ -251,6 +304,59 @@ class SovereignPreferences(private val context: Context) {
     suspend fun setRemoteCamerasJson(json: String) {
         context.sovereignDataStore.edit {
             it[Keys.REMOTE_CAMERAS_JSON] = json
+        }
+    }
+
+    suspend fun setCloudProviderApiKey(provider: CloudProviderPreset, apiKey: String) {
+        context.sovereignDataStore.edit {
+            it[providerApiKeyPreference(provider)] = secretCipher.encrypt(apiKey.trim())
+        }
+    }
+
+    suspend fun getCloudProviderApiKey(provider: CloudProviderPreset): String =
+        secretCipher.decrypt(
+            context.sovereignDataStore.data.first()[providerApiKeyPreference(provider)] ?: ""
+        )
+
+    suspend fun setCloudRoutingPriority(priority: CloudRoutingPriority) {
+        context.sovereignDataStore.edit { it[Keys.CLOUD_ROUTING_PRIORITY] = priority.name }
+    }
+
+    suspend fun setActiveProvider(provider: CloudProviderPreset) {
+        context.sovereignDataStore.edit { it[Keys.ACTIVE_PROVIDER] = provider.name }
+    }
+
+    suspend fun setSecondaryFailoverProvider(provider: CloudProviderPreset?) {
+        context.sovereignDataStore.edit {
+            if (provider == null) it.remove(Keys.SECONDARY_FAILOVER_PROVIDER)
+            else it[Keys.SECONDARY_FAILOVER_PROVIDER] = provider.name
+        }
+    }
+
+    suspend fun setCustomCloudBaseUrl(baseUrl: String) {
+        context.sovereignDataStore.edit {
+            it[Keys.CUSTOM_CLOUD_BASE_URL] = normalizeCloudBaseUrl(baseUrl)
+        }
+    }
+
+    suspend fun setPrimaryModel(modelId: String) {
+        context.sovereignDataStore.edit {
+            it[Keys.PRIMARY_CLOUD_MODEL] = normalizeCloudModelId(modelId)
+        }
+    }
+
+    suspend fun setFastFallbackModel(modelId: String) {
+        context.sovereignDataStore.edit {
+            it[Keys.FAST_FALLBACK_MODEL] = normalizeCloudModelId(modelId)
+        }
+    }
+
+    suspend fun setProviderModelCache(provider: CloudProviderPreset, modelIds: List<String>) {
+        val normalized = modelIds.map(::normalizeCloudModelId).filter(String::isNotBlank).distinct()
+        context.sovereignDataStore.edit {
+            it[providerModelCachePreference(provider)] = kotlinx.serialization.json.JsonArray(
+                normalized.map { model -> kotlinx.serialization.json.JsonPrimitive(model) }
+            ).toString()
         }
     }
 
