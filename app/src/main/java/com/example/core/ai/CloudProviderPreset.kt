@@ -23,6 +23,22 @@ enum class CloudProviderPreset(
     GITHUB_MODELS("GitHub Models", "https://models.inference.ai.azure.com", WireProtocol.OPENAI_COMPATIBLE),
     CUSTOM_OPENAI("Custom OpenAI-compatible", "", WireProtocol.OPENAI_COMPATIBLE, requiresApiKey = false);
 
+    val defaultModel: String
+        get() = when (this) {
+            NVIDIA_NIM -> "meta/llama-3.3-70b-instruct"
+            OPENROUTER -> "openai/gpt-4o-mini"
+            OPENAI -> "gpt-4o-mini"
+            ANTHROPIC -> "claude-3-5-haiku-latest"
+            DEEPSEEK -> "deepseek-chat"
+            GROQ -> "llama-3.3-70b-versatile"
+            XAI_GROK -> "grok-3-mini"
+            MISTRAL -> "mistral-small-latest"
+            CEREBRAS -> "llama-3.3-70b"
+            SAMBANOVA -> "Meta-Llama-3.3-70B-Instruct"
+            GITHUB_MODELS -> "gpt-4o-mini"
+            CUSTOM_OPENAI -> ""
+        }
+
     fun resolveBaseUrl(customBaseUrl: String = ""): String =
         normalizeCloudBaseUrl(if (this == CUSTOM_OPENAI) customBaseUrl else defaultBaseUrl)
 }
