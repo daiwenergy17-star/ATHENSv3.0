@@ -464,7 +464,7 @@ fun AthensCommandShell(
                                     Uri.parse("package:${context.packageName}")
                                 )
                             )
-                        }
+                        },
                         cloudHubState = cloudHubState,
                         onSelectCloudRoutingPriority = viewModel::setCloudRoutingPriority,
                         onSelectActiveProvider = viewModel::setActiveCloudProvider,
