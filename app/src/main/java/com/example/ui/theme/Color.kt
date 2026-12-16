@@ -9,9 +9,9 @@ val ElevatedCommandCard = Color(0xFF18181C)
 val HighSurface = Color(0xFF222228)
 
 // Backwards-compatible public tokens. Legacy names remain stable for callers outside Batch 1.
-val HolographicCyan = Color(0xFFE6C687)
-val CyanDim = Color(0xFFD8B992)
-val ElectricAzure = Color(0xFFA1A1AA)
+val HolographicCyan = Color(0xFFA1A1AA)
+val CyanDim = Color(0xFF8E8E98)
+val ElectricAzure = Color(0xFFB4B4BC)
 val AzureGlow = Color(0xFFF5F5F7)
 val SovereignAmber = Color(0xFFFBBF24)
 val EmeraldNominal = Color(0xFF34D399)
