@@ -155,12 +155,39 @@ class UniversalCloudHubSettingsUiTest {
         assertEquals(CloudProviderPreset.NVIDIA_NIM, synced)
         val allowed = setOf(
             androidx.compose.ui.graphics.Color(0xFF000000),
-            androidx.compose.ui.graphics.Color(0xFF0F0E0D),
-            androidx.compose.ui.graphics.Color(0xFFEDE0CE),
-            androidx.compose.ui.graphics.Color(0xFF8C7E6D),
+            androidx.compose.ui.graphics.Color(0xFF111114),
+            androidx.compose.ui.graphics.Color(0xFFF5F5F7),
+            androidx.compose.ui.graphics.Color(0xFFB4B4BC),
+            androidx.compose.ui.graphics.Color(0xFF27272A),
             androidx.compose.ui.graphics.Color(0xFFE6C687),
-            androidx.compose.ui.graphics.Color(0xFFD8B992)
+            androidx.compose.ui.graphics.Color(0xFF34D399),
+            androidx.compose.ui.graphics.Color(0xFFFBBF24),
+            androidx.compose.ui.graphics.Color(0xFFFB7185)
         )
         assertTrue(SettingsPalette.all { it in allowed })
+    }
+    
+    @Test
+    fun semanticStatusColorsMatchTheirMeaningAndTextMeetsWcagAaContrast() {
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF34D399), com.example.ui.theme.EmeraldNominal)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFFBBF24), com.example.ui.theme.SovereignAmber)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFFB7185), com.example.ui.theme.CrimsonAlert)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFF5F5F7), com.example.ui.theme.TextPrimary)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFB4B4BC), com.example.ui.theme.TextSecondary)
+        assertTrue(contrastRatio(com.example.ui.theme.TextPrimary, com.example.ui.theme.DeepNavySurface) >= 4.5)
+        assertTrue(contrastRatio(com.example.ui.theme.TextSecondary, com.example.ui.theme.DeepNavySurface) >= 4.5)
+    }
+
+    private fun contrastRatio(foreground: androidx.compose.ui.graphics.Color, background: androidx.compose.ui.graphics.Color): Double {
+        fun luminance(color: androidx.compose.ui.graphics.Color): Double {
+            fun linear(channel: Float): Double {
+                val value = channel.toDouble()
+                return if (value <= 0.04045) value / 12.92 else Math.pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue)
+        }
+        val first = luminance(foreground)
+        val second = luminance(background)
+        return (maxOf(first, second) + 0.05) / (minOf(first, second) + 0.05)
     }
 }
