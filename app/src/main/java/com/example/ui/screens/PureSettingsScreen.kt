@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -76,6 +77,7 @@ internal val SettingsWarning = Color(0xFFFBBF24)
 internal val SettingsError = Color(0xFFFB7185)
 internal val SettingsPalette = setOf(SettingsCanvas, SettingsSurface, SettingsPrimary, SettingsSecondary, SettingsHairline, SettingsAmber, SettingsSuccess, SettingsWarning, SettingsError)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PureSettingsScreen(
     settings: SovereignSettings,
