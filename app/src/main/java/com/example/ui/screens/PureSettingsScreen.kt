@@ -2,10 +2,12 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -60,12 +63,15 @@ import com.example.ui.UniversalCloudHubUiState
 import com.example.ui.theme.JetBrainsMonoFontFamily
 
 internal val SettingsCanvas = Color(0xFF000000)
-internal val SettingsSurface = Color(0xFF0F0E0D)
-internal val SettingsPrimary = Color(0xFFEDE0CE)
-internal val SettingsSecondary = Color(0xFF8C7E6D)
-internal val SettingsHairline = Color(0xFFD8B992).copy(alpha = 0.16f)
-internal val SettingsAmber = Color(0xFFD8B992)
-internal val SettingsPalette = setOf(SettingsCanvas, SettingsSurface, SettingsPrimary, SettingsSecondary, Color(0xFFE6C687), SettingsAmber)
+internal val SettingsSurface = Color(0xFF111114)
+internal val SettingsPrimary = Color(0xFFF5F5F7)
+internal val SettingsSecondary = Color(0xFFB4B4BC)
+internal val SettingsHairline = Color(0xFF27272A)
+internal val SettingsAmber = Color(0xFFE6C687)
+internal val SettingsSuccess = Color(0xFF34D399)
+internal val SettingsWarning = Color(0xFFFBBF24)
+internal val SettingsError = Color(0xFFFB7185)
+internal val SettingsPalette = setOf(SettingsCanvas, SettingsSurface, SettingsPrimary, SettingsSecondary, SettingsHairline, SettingsAmber, SettingsSuccess, SettingsWarning, SettingsError)
 
 @Composable
 fun PureSettingsScreen(
@@ -198,7 +204,9 @@ fun PureSettingsScreen(
             item(key = "universal_cloud_hub") {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
-                        .background(SettingsSurface, CircleShape).padding(16.dp),
+                        .background(SettingsSurface, RoundedCornerShape(16.dp))
+                        .border(BorderStroke(1.dp, SettingsHairline), RoundedCornerShape(16.dp))
+                        .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text("UNIVERSAL CLOUD HUB", color = SettingsAmber, fontSize = 12.sp, fontFamily = JetBrainsMonoFontFamily)
@@ -211,12 +219,14 @@ fun PureSettingsScreen(
                         ) { Text(if (cloudHubState.cloudRoutingPriority == priority) "✓ ${priority.name}" else priority.name) }
                     }
                     Text("Active Provider • 12 Presets", color = SettingsPrimary, fontWeight = FontWeight.SemiBold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp), maxItemsInEachRow = 2) {
                     CloudProviderPreset.entries.forEach { provider ->
                         TextButton(
                             onClick = { selectedKeyProvider = provider; onSelectActiveProvider(provider) },
-                            modifier = Modifier.fillMaxWidth().testTag("cloud_provider_${provider.name}"),
+                            modifier = Modifier.fillMaxWidth(0.48f).testTag("cloud_provider_${provider.name}"),
                             colors = ButtonDefaults.textButtonColors(contentColor = if (cloudHubState.activeProvider == provider) SettingsAmber else SettingsPrimary)
                         ) { Text("${if (cloudHubState.activeProvider == provider) "✓ " else ""}${provider.displayName}") }
+                    }
                     }
                     Text("Secondary Failover", color = SettingsPrimary, fontWeight = FontWeight.SemiBold)
                     TextButton(
@@ -224,12 +234,14 @@ fun PureSettingsScreen(
                         modifier = Modifier.fillMaxWidth().testTag("cloud_secondary_none"),
                         colors = ButtonDefaults.textButtonColors(contentColor = if (cloudHubState.secondaryFailoverProvider == null) SettingsAmber else SettingsPrimary)
                     ) { Text("None") }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp), maxItemsInEachRow = 2) {
                     CloudProviderPreset.entries.forEach { provider ->
                         TextButton(
                             onClick = { onSelectSecondaryFailoverProvider(provider) },
-                            modifier = Modifier.fillMaxWidth().testTag("cloud_secondary_${provider.name}"),
+                            modifier = Modifier.fillMaxWidth(0.48f).testTag("cloud_secondary_${provider.name}"),
                             colors = ButtonDefaults.textButtonColors(contentColor = if (cloudHubState.secondaryFailoverProvider == provider) SettingsAmber else SettingsPrimary)
                         ) { Text(provider.displayName) }
+                    }
                     }
                     HorizontalDivider(color = SettingsHairline)
                     Text("Multi-Key Vault", color = SettingsPrimary, fontWeight = FontWeight.SemiBold)
@@ -313,7 +325,7 @@ fun PureSettingsScreen(
                         }
                     }
                     cloudHubState.syncStatusMessage?.let { message ->
-                        Text(message, color = if (cloudHubState.syncIsError) SettingsAmber else SettingsSecondary, modifier = Modifier.testTag("cloud_sync_status"))
+                        Text(message, color = if (cloudHubState.syncIsError) SettingsError else SettingsSuccess, modifier = Modifier.testTag("cloud_sync_status"))
                     }
                 }
             }
@@ -384,7 +396,7 @@ fun PureSettingsScreen(
                     title = "System Permissions",
                     value = permissionsSummary,
                     valueColor = if (permissionsSummary == "All Granted") {
-                        SettingsAmber
+                        SettingsSuccess
                     } else {
                         SettingsSecondary
                     },
@@ -422,7 +434,7 @@ fun PureSettingsScreen(
                 SettingsValueRow(
                     title = "UID 2000 Privileged Console",
                     value = if (isShizukuConnected) "Ready" else "Auto Escalation",
-                    valueColor = if (isShizukuConnected) SettingsAmber else SettingsSecondary,
+                    valueColor = if (isShizukuConnected) SettingsSuccess else SettingsSecondary,
                     chevron = true,
                     testTag = "setting_terminal_console",
                     onClick = onOpenTerminalConsole
@@ -683,6 +695,6 @@ private fun BridgeStatusLine(label: String, status: String) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, color = SettingsPrimary, fontSize = 12.sp)
-        Text(status, color = SettingsSecondary, fontSize = 11.sp)
+        Text(status, color = if (status.equals("Connected", true) || status == "All Granted" || status == "READY") SettingsSuccess else SettingsSecondary, fontSize = 11.sp)
     }
 }
