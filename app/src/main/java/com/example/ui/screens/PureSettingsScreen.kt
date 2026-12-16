@@ -37,6 +37,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -246,8 +249,15 @@ fun PureSettingsScreen(
                     HorizontalDivider(color = SettingsHairline)
                     Text("Multi-Key Vault", color = SettingsPrimary, fontWeight = FontWeight.SemiBold)
                     Text(
-                        CloudProviderPreset.entries.joinToString("  •  ") { provider ->
-                            "${provider.displayName}: ${if (cloudHubState.providerApiKeyAvailability[provider.name] == true) "READY" else "MISSING"}"
+                        buildAnnotatedString {
+                            CloudProviderPreset.entries.forEachIndexed { index, provider ->
+                                if (index > 0) append("  •  ")
+                                append("${provider.displayName}: ")
+                                val ready = cloudHubState.providerApiKeyAvailability[provider.name] == true
+                                withStyle(SpanStyle(color = if (ready) SettingsSuccess else SettingsSecondary)) {
+                                    append(if (ready) "READY" else "MISSING")
+                                }
+                            }
                         },
                         color = SettingsSecondary, fontSize = 11.sp
                     )
