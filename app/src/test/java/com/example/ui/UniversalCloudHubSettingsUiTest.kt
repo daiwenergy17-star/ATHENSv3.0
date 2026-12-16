@@ -168,14 +168,26 @@ class UniversalCloudHubSettingsUiTest {
     }
     
     @Test
-    fun semanticStatusColorsMatchTheirMeaningAndTextMeetsWcagAaContrast() {
+    fun semanticStatusTokensUseGreenAmberAndCoral() {
         assertEquals(androidx.compose.ui.graphics.Color(0xFF34D399), com.example.ui.theme.EmeraldNominal)
         assertEquals(androidx.compose.ui.graphics.Color(0xFFFBBF24), com.example.ui.theme.SovereignAmber)
         assertEquals(androidx.compose.ui.graphics.Color(0xFFFB7185), com.example.ui.theme.CrimsonAlert)
+    }
+
+    @Test
+    fun neutralTextColorsMeetWcagAaContrastOnDarkSurface() {
         assertEquals(androidx.compose.ui.graphics.Color(0xFFF5F5F7), com.example.ui.theme.TextPrimary)
         assertEquals(androidx.compose.ui.graphics.Color(0xFFB4B4BC), com.example.ui.theme.TextSecondary)
         assertTrue(contrastRatio(com.example.ui.theme.TextPrimary, com.example.ui.theme.DeepNavySurface) >= 4.5)
         assertTrue(contrastRatio(com.example.ui.theme.TextSecondary, com.example.ui.theme.DeepNavySurface) >= 4.5)
+    }
+
+    @Test
+    fun neutralSurfaceHierarchyUsesDistinctDarkLevels() {
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF000000), com.example.ui.theme.ObsidianVoid)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF111114), com.example.ui.theme.DeepNavySurface)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF18181C), com.example.ui.theme.ElevatedCommandCard)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF222228), com.example.ui.theme.HighSurface)
     }
 
     private fun contrastRatio(foreground: androidx.compose.ui.graphics.Color, background: androidx.compose.ui.graphics.Color): Double {
