@@ -141,7 +141,7 @@ fun UserMessageItem(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = AthensChampagneBright,
+                        color = ChatWarmMuted,
                         modifier = Modifier
                             .align(Alignment.End)
                             .clickable { isExpanded = !isExpanded }
@@ -212,7 +212,7 @@ fun AthensMessageItem(
                 Box(
                     modifier = Modifier
                         .size(5.dp)
-                        .background(AthensChampagneBright, CircleShape)
+                        .background(ChatWarmMuted, CircleShape)
                 )
                 Text(
                     text = buildAnnotatedString {
@@ -228,7 +228,7 @@ fun AthensMessageItem(
                         withStyle(SpanStyle(color = ChatWarmMuted)) {
                             append(" • ")
                         }
-                        withStyle(SpanStyle(color = AthensChampagneGold.copy(alpha = 0.9f))) {
+                        withStyle(SpanStyle(color = ChatWarmMuted)) {
                             append(durationLabel)
                         }
                     },
@@ -248,12 +248,12 @@ fun AthensMessageItem(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = AthensChampagneBright.copy(alpha = 0.9f)
+                        color = ChatWarmMuted
                     )
                     Icon(
                         imageVector = if (showTools) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                         contentDescription = stringResource(R.string.cd_toggle_tool_details),
-                        tint = AthensChampagneGold,
+                        tint = ChatWarmMuted,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -380,7 +380,7 @@ fun BrainDotsThinkingIndicator(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold
             ),
-            color = AthensChampagneBright,
+            color = ChatWarmText,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.testTag("brain_thinking_status_text")
