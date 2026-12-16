@@ -66,11 +66,11 @@ import kotlin.math.cos
 val AthensChampagneGold = Color(0xFFD8B992)
 val AthensChampagneBright = Color(0xFFE6C687)
 val TacticalCyan = AthensChampagneBright // Alias preserved for backwards-compatibility without any cyan/blue
-val UserBubbleGlass = Color(0xFF141210).copy(alpha = 0.94f)
-private val ChatWarmText = Color(0xFFEDE0CE)
-private val ChatWarmMuted = Color(0xFF9C8F7E)
-private val ChatObsidianChip = Color(0xFF0E0D0C)
-private val ChatBoldWhite = Color(0xFFF7EFE2)
+val UserBubbleGlass = Color(0xFF18181C)
+private val ChatWarmText = Color(0xFFF5F5F7)
+private val ChatWarmMuted = Color(0xFFB4B4BC)
+private val ChatObsidianChip = Color(0xFF111114)
+private val ChatBoldWhite = Color(0xFFFAFAFA)
 
 // Normalized (x, y, phaseOffset) coordinates forming a symmetric two-hemisphere brain silhouette.
 private val BrainSilhouetteDots: List<Triple<Float, Float, Float>> = listOf(
@@ -108,7 +108,7 @@ fun UserMessageItem(
     ) {
         Surface(
             color = UserBubbleGlass,
-            border = BorderStroke(0.8.dp, AthensChampagneGold.copy(alpha = 0.24f)),
+            border = BorderStroke(0.8.dp, Color(0xFF2E2E34)),
             shape = RoundedCornerShape(
                 topStart = 20.dp,
                 topEnd = 6.dp,
@@ -127,8 +127,8 @@ fun UserMessageItem(
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 13.5.sp,
-                        lineHeight = 20.sp
+                        fontSize = 15.sp,
+                        lineHeight = 23.sp
                     ),
                     color = ChatWarmText,
                     maxLines = if (isLongMessage && !isExpanded) 4 else Int.MAX_VALUE,
@@ -141,7 +141,7 @@ fun UserMessageItem(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = AthensChampagneBright,
+                        color = ChatWarmMuted,
                         modifier = Modifier
                             .align(Alignment.End)
                             .clickable { isExpanded = !isExpanded }
@@ -193,7 +193,7 @@ fun AthensMessageItem(
         Surface(
             shape = RoundedCornerShape(50),
             color = ChatObsidianChip,
-            border = BorderStroke(0.75.dp, AthensChampagneGold.copy(alpha = 0.28f)),
+            border = BorderStroke(0.75.dp, Color(0xFF2E2E34)),
             modifier = Modifier
                 .then(
                     if (parsedTools.isNotEmpty()) {
@@ -212,7 +212,7 @@ fun AthensMessageItem(
                 Box(
                     modifier = Modifier
                         .size(5.dp)
-                        .background(AthensChampagneBright, CircleShape)
+                        .background(ChatWarmMuted, CircleShape)
                 )
                 Text(
                     text = buildAnnotatedString {
@@ -228,7 +228,7 @@ fun AthensMessageItem(
                         withStyle(SpanStyle(color = ChatWarmMuted)) {
                             append(" • ")
                         }
-                        withStyle(SpanStyle(color = AthensChampagneGold.copy(alpha = 0.9f))) {
+                        withStyle(SpanStyle(color = ChatWarmMuted)) {
                             append(durationLabel)
                         }
                     },
@@ -248,12 +248,12 @@ fun AthensMessageItem(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = AthensChampagneBright.copy(alpha = 0.9f)
+                        color = ChatWarmMuted
                     )
                     Icon(
                         imageVector = if (showTools) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                         contentDescription = stringResource(R.string.cd_toggle_tool_details),
-                        tint = AthensChampagneGold,
+                        tint = ChatWarmMuted,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -264,7 +264,7 @@ fun AthensMessageItem(
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = ChatObsidianChip,
-                border = BorderStroke(0.7.dp, AthensChampagneGold.copy(alpha = 0.24f)),
+                border = BorderStroke(0.7.dp, Color(0xFF27272A)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("expanded_tools_details")
@@ -280,7 +280,7 @@ fun AthensMessageItem(
                                 fontSize = 10.5.sp,
                                 fontFamily = JetBrainsMonoFontFamily
                             ),
-                            color = AthensChampagneGold
+                            color = ChatWarmMuted
                         )
                     }
                 }
@@ -290,8 +290,8 @@ fun AthensMessageItem(
         MarkdownText(
             markdown = content,
             baseStyle = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 13.5.sp,
-                lineHeight = 20.5.sp
+                fontSize = 15.sp,
+                lineHeight = 23.sp
             ),
             textColor = ChatWarmText
         )
@@ -380,7 +380,7 @@ fun BrainDotsThinkingIndicator(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold
             ),
-            color = AthensChampagneBright,
+            color = ChatWarmText,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.testTag("brain_thinking_status_text")
