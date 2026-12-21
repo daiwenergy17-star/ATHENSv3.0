@@ -313,9 +313,9 @@ class GeminiRestClient(
             while (true) {
                 var shouldRetry503 = false
                 var retryDelayMs = 0L
-                val result: Result<String>? = withTimeout(3_000L) {
+                val result: Result<String>? = withTimeout(30_000L) {
                     client.newBuilder()
-                        .callTimeout(3_000L, TimeUnit.MILLISECONDS)
+                        .callTimeout(30_000L, TimeUnit.MILLISECONDS)
                         .build()
                         .newCall(request)
                         .execute().use { response ->

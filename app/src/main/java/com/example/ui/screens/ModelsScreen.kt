@@ -301,7 +301,6 @@ fun ModelsScreen(
 
                     val restModels = listOf(
                         SovereignSettings.DEFAULT_GEMINI_MODEL to "gemini-2.5-flash (Default)",
-                        "gemini-3.5-flash" to "gemini-3.5-flash",
                         "gemini-2.5-pro" to "gemini-2.5-pro"
                     )
                     FlowRow(

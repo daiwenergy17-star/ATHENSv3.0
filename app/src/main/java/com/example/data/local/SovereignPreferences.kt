@@ -100,7 +100,7 @@ data class SovereignSettings(
         const val DEFAULT_GITHUB_REPO = "daiwenergy17-star/ATHENSv3.0"
 
         fun normalizeGeminiModelId(raw: String): String =
-            raw.trim().removePrefix("models/").ifBlank { DEFAULT_GEMINI_MODEL }
+            raw.trim().removePrefix("models/").let { if (it.isBlank() || it.startsWith("gemini-3.")) DEFAULT_GEMINI_MODEL else it }
 
         fun normalizeLiveModelId(raw: String): String {
             val clean = raw.trim()
