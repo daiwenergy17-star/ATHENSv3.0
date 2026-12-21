@@ -69,7 +69,7 @@ class GeminiLiveWebSocketClientTest {
             assertEquals(1, factory.socket.sentMessages.size)
             val setup = factory.socket.sentMessages.single()
             assertTrue(setup.contains("\"setup\""))
-            assertTrue(setup.contains("models/gemini-3.8-live"))
+            assertTrue(setup.contains("models/gemini-2.0-flash-live-001"))
             assertTrue(setup.contains("\"responseModalities\":[\"AUDIO\"]"))
             assertTrue(setup.contains("\"voiceName\":\"Fenrir\""))
             assertFalse(client.sendAudioChunk(byteArrayOf(1, 2, 3)))

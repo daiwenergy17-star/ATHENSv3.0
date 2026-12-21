@@ -95,8 +95,8 @@ data class SovereignSettings(
         get() = defaultSshHost.isNotBlank() && defaultSshUsername.isNotBlank()
 
     companion object {
-        const val DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
-        const val DEFAULT_LIVE_MODEL = "models/gemini-3.8-live"
+        const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+        const val DEFAULT_LIVE_MODEL = "models/gemini-2.0-flash-live-001"
         const val DEFAULT_GITHUB_REPO = "daiwenergy17-star/ATHENSv3.0"
 
         fun normalizeGeminiModelId(raw: String): String =

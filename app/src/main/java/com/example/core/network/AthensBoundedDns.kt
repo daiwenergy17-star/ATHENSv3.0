@@ -21,11 +21,11 @@ object AthensBoundedDns : Dns {
     const val LOOKUP_TIMEOUT_MS = 3_000L
 
     private val resolverExecutor = ThreadPoolExecutor(
-        1,
-        1,
+        2,
+        4,
         30L,
         TimeUnit.SECONDS,
-        ArrayBlockingQueue(1),
+        ArrayBlockingQueue(32),
         ThreadFactory { task ->
             Thread(task, "athens-bounded-dns").apply { isDaemon = true }
         },

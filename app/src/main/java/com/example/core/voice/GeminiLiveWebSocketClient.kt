@@ -477,7 +477,7 @@ class GeminiLiveWebSocketClient(
     companion object {
         const val WEBSOCKET_ENDPOINT =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-        const val DEFAULT_MODEL = "models/gemini-3.8-live"
+        const val DEFAULT_MODEL = "models/gemini-2.0-flash-live-001"
         const val DEFAULT_VOICE_NAME = "Fenrir"
         const val INPUT_AUDIO_MIME_TYPE = "audio/pcm;rate=16000"
         const val NORMAL_CLOSE_CODE = 1000

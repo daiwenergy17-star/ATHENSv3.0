@@ -41,6 +41,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -648,6 +649,23 @@ class SubAgentOrchestrator(
                 temperature = 0.35
             )
         }
+        // No Gemini API key: route through UniversalCloudRestClient using the configured provider.
+        val settings = preferences?.currentSettings() ?: SovereignSettings()
+        val client = universalCloudRestClient ?: throw IllegalStateException("Universal Cloud client is not configured")
+        val provider = settings.activeProvider
+        val apiKey = preferences?.getCloudProviderApiKey(provider).orEmpty()
+        val baseUrl = if (provider == CloudProviderPreset.CUSTOM_OPENAI) settings.customCloudBaseUrl else provider.defaultBaseUrl
+        if (!provider.requiresApiKey || apiKey.isNotBlank()) {
+            return client.chat(CloudChatRequest(
+                provider = provider,
+                model = request.modelOverride?.trim().orEmpty().ifBlank { settings.primaryModel },
+                baseUrl = baseUrl,
+                apiKey = apiKey,
+                systemPrompt = request.systemPrompt,
+                messages = listOf(CloudChatMessage("user", request.isolatedContext)),
+                maxTokens = 2048
+            )).text
+        }
         val localEngine = localInferenceEngine
         if (localEngine != null && localEngine.state.value.isLoaded) {
             val sb = StringBuilder()
@@ -811,11 +829,18 @@ class SubAgentOrchestrator(
                 } else {
                     """{"success":false,"error":"Tool '$toolName' is not permitted for this sub-agent."}"""
                 }
+                // Send the tool result as a JSON Object rather than a raw string so the model
+                // receives structured content it can parse and reason over.
+                val responseElement: JsonElement = runCatching {
+                    json.parseToJsonElement(resultJson)
+                }.getOrElse {
+                    buildJsonObject { put("result", resultJson) }
+                }
                 responseParts.add(buildJsonObject {
                     putJsonObject("functionResponse") {
                         put("name", toolName)
                         putJsonObject("response") {
-                            put("result", resultJson)
+                            put("result", responseElement)
                         }
                     }
                 })

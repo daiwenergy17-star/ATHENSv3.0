@@ -13,6 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.ByteArrayOutputStream
+import java.io.OutputStream
+import kotlin.jvm.Synchronized
 import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 
@@ -172,7 +174,7 @@ class TermuxSshBridge(
             }
 
             val stdoutStream = ByteArrayOutputStream()
-            val stderrStream = ByteArrayOutputStream()
+            val stderrStream = BoundedByteArrayOutputStream(MAX_OUTPUT_BYTES)
             channel.setErrStream(stderrStream, false)
             val input = channel.inputStream
             channel.connect(timeoutMs)
@@ -199,7 +201,7 @@ class TermuxSshBridge(
 
             val exitStatus = channel.exitStatus
             val stdout = stdoutStream.toString(StandardCharsets.UTF_8.name()).trim()
-            val stderr = stderrStream.toString(StandardCharsets.UTF_8.name()).trim()
+            val stderr = String(stderrStream.toByteArray(), StandardCharsets.UTF_8).trim()
             val duration = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
             val ok = exitStatus == 0
             SshExecutionResult(
@@ -221,7 +223,31 @@ class TermuxSshBridge(
     }
 
     companion object {
-        const val DEFAULT_TIMEOUT_MS = 3_000L
+        const val DEFAULT_TIMEOUT_MS = 30_000L
         private const val MAX_OUTPUT_BYTES = 8192
     }
+}
+
+/**
+ * OutputStream that stops accepting bytes once [capacity] is reached, so a chatty
+ * stderr stream cannot grow past the same memory ceiling as captured stdout.
+ */
+private class BoundedByteArrayOutputStream(
+    private val capacity: Int
+) : OutputStream() {
+    private val buffer = ByteArrayOutputStream()
+
+    @Synchronized
+    override fun write(b: Int) {
+        if (buffer.size() < capacity) buffer.write(b)
+    }
+
+    @Synchronized
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        val writable = minOf(len, capacity - buffer.size())
+        if (writable > 0) buffer.write(b, off, writable)
+    }
+
+    @Synchronized
+    fun toByteArray(): ByteArray = buffer.toByteArray()
 }

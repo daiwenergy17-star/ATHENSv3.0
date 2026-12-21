@@ -798,8 +798,8 @@ class ExampleRobolectricTest {
         val prefs = SovereignPreferences(context)
 
         val initial = prefs.currentSettings()
-        assertEquals("gemini-3.5-flash-lite", initial.geminiModelId)
-        assertEquals("models/gemini-3.8-live", initial.liveModelId)
+        assertEquals("gemini-2.5-flash", initial.geminiModelId)
+        assertEquals("models/gemini-2.0-flash-live-001", initial.liveModelId)
 
         prefs.setGeminiModelId("models/gemini-2.5-pro")
         prefs.setLiveModelId("gemini-2.5-flash-native-audio-preview-12-2025")

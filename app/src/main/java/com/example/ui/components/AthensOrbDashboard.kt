@@ -84,7 +84,7 @@ data class OrbDashboardState(
     val latencyMs: Long = 0L,
     val bottomLeftTitle: String = "BATTERY",
     val bottomLeftValue: String = "--%",
-    val modelName: String = "gemini-3.5-flash-lite",
+    val modelName: String = "gemini-2.5-flash",
     val apiStatus: String = "Secured",
     val ramPercent: Int = 0,
     val statusTitle: String = "Ready to assist.",

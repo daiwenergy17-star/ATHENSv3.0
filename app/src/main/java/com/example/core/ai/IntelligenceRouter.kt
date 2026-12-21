@@ -7,7 +7,9 @@ import com.example.core.ai.CloudChatRequest
 import com.example.core.ai.CloudProviderPreset
 import com.example.core.ai.CloudRoutingPriority
 import com.example.core.ai.UniversalCloudRestClient
+import com.example.core.persona.AthensPersona
 import com.example.core.telemetry.DeviceTelemetryCollector
+import com.example.core.tools.SovereignToolRegistry
 import com.example.core.tools.ToolExecutionEvent
 import com.example.core.vision.SensoryCortexManager
 import com.example.data.local.AuditLogDao
@@ -49,8 +51,13 @@ class IntelligenceRouter(
     private val auditLogDao: AuditLogDao,
     private val totalRecallMemoryManager: TotalRecallMemoryManager? = null,
     private val sensoryCortexManager: SensoryCortexManager? = null,
-    private val universalCloudRestClient: UniversalCloudRestClient? = UniversalCloudRestClient()
+    private val toolRegistry: SovereignToolRegistry? = null,
+    private val universalCloudRestClient: UniversalCloudRestClient? = null
 ) {
+    // Failover client carries the tool registry so Universal Cloud requests keep full tool access.
+    private val resolvedUniversalCloudClient: UniversalCloudRestClient by lazy {
+        universalCloudRestClient ?: UniversalCloudRestClient(toolRegistry = toolRegistry)
+    }
     fun decideRoute(
         settings: SovereignSettings,
         isOnline: Boolean,
@@ -67,20 +74,26 @@ class IntelligenceRouter(
                 }
             }
             RoutingPolicy.CLOUD_ONLY -> {
+                val failoverOrder = cloudFailoverOrder(settings)
                 when {
                     !isOnline ->
                         null to "โหมด CLOUD_ONLY ต้องการการเชื่อมต่ออินเทอร์เน็ต แต่ขณะนี้อุปกรณ์ Offline อยู่ครับนายท่าน"
-                    cloudFailoverOrder(settings).firstOrNull() == "LITERT" ->
+                    failoverOrder.firstOrNull() == "LITERT" ->
                         null to "โหมด CLOUD_ONLY ต้องการ Cloud Provider ที่ตั้งค่าพร้อมใช้งาน"
+                    failoverOrder.firstOrNull() == "GEMINI" && settings.hasValidGeminiKey ->
+                        ResolvedEngine.CLOUD_GEMINI to "Forced CLOUD_ONLY policy via Gemini (primary cloud provider with valid key)"
                     else ->
                         ResolvedEngine.CLOUD_UNIVERSAL to "Forced CLOUD_ONLY policy via configured cloud failover"
                 }
             }
             RoutingPolicy.AUTO -> {
+                val failoverOrder = cloudFailoverOrder(settings)
                 when {
                     !isOnline && isLocalLoaded ->
                         ResolvedEngine.LOCAL_LITERT to "AUTO routed to Local LiteRT-LM (Device Offline)"
-                    isOnline && cloudFailoverOrder(settings).firstOrNull() != "LITERT" ->
+                    isOnline && failoverOrder.firstOrNull() == "GEMINI" && settings.hasValidGeminiKey ->
+                        ResolvedEngine.CLOUD_GEMINI to "AUTO routed to Gemini (primary cloud provider with valid key)"
+                    isOnline && failoverOrder.firstOrNull() != "LITERT" ->
                         ResolvedEngine.CLOUD_UNIVERSAL to "AUTO routed via cloud failover"
                     isLocalLoaded ->
                         ResolvedEngine.LOCAL_LITERT to "AUTO fallback to Local LiteRT-LM (${if (!isOnline) "Offline" else "No Cloud Key"})"
@@ -271,8 +284,18 @@ class IntelligenceRouter(
         }
     }
 
-    private suspend fun executeUniversalFailover(prompt: String, history: List<ChatMessageEntity>, settings: SovereignSettings): String =
-        executeFailoverSequence(cloudFailoverOrder(settings)) { candidate ->
+    private suspend fun executeUniversalFailover(prompt: String, history: List<ChatMessageEntity>, settings: SovereignSettings): String {
+        val pendingVisual = sensoryCortexManager?.peekPendingAttachment()
+        val lastVisualSummary = sensoryCortexManager?.snapshot?.value?.lastVisualSummary.orEmpty()
+        val memoryContext = runCatching {
+            totalRecallMemoryManager?.buildCrossContextBlock(
+                userPrompt = prompt,
+                activeVisualSummary = lastVisualSummary,
+                pendingVisualSource = pendingVisual?.sourceType
+            ).orEmpty()
+        }.getOrDefault("")
+        val systemPrompt = AthensPersona.buildSystemInstruction(settings.witLevel, memoryContext)
+        return executeFailoverSequence(cloudFailoverOrder(settings)) { candidate ->
             when (candidate) {
                 "GEMINI" -> {
                     val text = StringBuilder()
@@ -283,7 +306,8 @@ class IntelligenceRouter(
                         witLevel = settings.witLevel,
                         history = history,
                         userPrompt = prompt,
-                        automaticToolCalling = settings.automaticToolCalling
+                        automaticToolCalling = settings.automaticToolCalling,
+                        memoryContext = memoryContext
                     ).collect { event ->
                         when (event) {
                             is CloudStreamEvent.TextDelta -> text.append(event.chunk)
@@ -310,7 +334,7 @@ class IntelligenceRouter(
                 else -> {
                     val provider = CloudProviderPreset.entries.firstOrNull { it.name == candidate }
                         ?: throw IllegalArgumentException("Unknown cloud provider")
-                    val client = universalCloudRestClient ?: throw IllegalStateException("Universal Cloud client is unavailable")
+                    val client = resolvedUniversalCloudClient
                     val key = preferences.getCloudProviderApiKey(provider)
                     val base = if (provider == CloudProviderPreset.CUSTOM_OPENAI) settings.customCloudBaseUrl else provider.defaultBaseUrl
                     check(!provider.requiresApiKey || key.isNotBlank()) { "Provider API key is unavailable" }
@@ -323,11 +347,13 @@ class IntelligenceRouter(
                         messages = messages,
                         baseUrl = base,
                         apiKey = key,
+                        systemPrompt = systemPrompt,
                         fallbackModel = settings.fastFallbackModel
                     )).text
                 }
             }
         }
+    }
 
 }
 

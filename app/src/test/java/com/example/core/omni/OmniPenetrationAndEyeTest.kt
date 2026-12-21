@@ -130,7 +130,7 @@ class OmniPenetrationAndEyeTest {
 
     @Test
     fun sshTimeout_defaultIsThreeSeconds_andExplicitLongerTimeoutIsAccepted() {
-        assertEquals(3_000L, TermuxSshBridge.DEFAULT_TIMEOUT_MS)
+        assertEquals(30_000L, TermuxSshBridge.DEFAULT_TIMEOUT_MS)
         assertEquals(5_000L, effectiveSshTimeoutMs(5_000L))
         assertEquals(60_000L, effectiveSshTimeoutMs(90_000L))
         assertEquals(250L, effectiveSshTimeoutMs(10L))

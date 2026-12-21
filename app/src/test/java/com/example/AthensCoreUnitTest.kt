@@ -38,7 +38,7 @@ class AthensCoreUnitTest {
             routingPolicy = RoutingPolicy.AUTO,
             customGeminiApiKey = ""
         )
-        assertEquals("gemini-3.5-flash-lite", placeholderSettings.geminiModelId)
+        assertEquals("gemini-2.5-flash", placeholderSettings.geminiModelId)
         // Unless injected via .env, MY_GEMINI_API_KEY placeholder should not count as valid key
         if (BuildConfig.GEMINI_API_KEY == "MY_GEMINI_API_KEY" || BuildConfig.GEMINI_API_KEY.isBlank()) {
             assertFalse(placeholderSettings.hasValidGeminiKey)
@@ -77,7 +77,7 @@ class AthensCoreUnitTest {
 
     @Test
     fun `gemini rest client locks gemini-3_5-flash-lite, raises maxOutputTokens, and keeps 503 retries`() {
-        assertEquals("gemini-3.5-flash-lite", GeminiRestClient.DEFAULT_MODEL_ID)
+        assertEquals("gemini-2.5-flash", GeminiRestClient.DEFAULT_MODEL_ID)
         assertTrue(GeminiRestClient.MAX_OUTPUT_TOKENS >= 8192)
         assertEquals(2, GeminiRestClient.RETRY_503_DELAYS_MS.size)
         assertTrue(GeminiRestClient.RETRY_503_DELAYS_MS.all { it in 1000L..2500L })

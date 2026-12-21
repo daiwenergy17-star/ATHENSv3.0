@@ -502,6 +502,10 @@ object MarkdownSanitizer {
             .replace(italicUnderscoreRegex, "$1")
             .replace("**", "")
             .replace("__", "")
+            // ตัดสตริงต่อท้ายชื่อไฟล์โมデルเทคนิค เช่น _multi-prefill-seq, _q8, _ekv4096
+            .replace(Regex("(_(multi-prefill-seq|q8|ekv4096))\\b"), "")
+            // แปลงเครื่องหมาย _ ที่เหลือเป็นช่องว่างก่อนส่งอ่านออกเสียง
+            .replace("_", " ")
             .replace(strayMarkdownCharsRegex, "")
             .replace("•", " ")
             .replace(emojiAndSymbolRegex, " ")

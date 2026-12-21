@@ -398,9 +398,9 @@ class GeminiRestClient(
             while (true) {
                 var shouldRetry503 = false
                 var retryDelayMs = 0L
-                val result: Result<String>? = withTimeout(timeoutMs.coerceIn(250L, 3_000L)) {
+                val result: Result<String>? = withTimeout(timeoutMs.coerceIn(250L, 45_000L)) {
                     client.newBuilder()
-                        .callTimeout(timeoutMs.coerceIn(250L, 3_000L), TimeUnit.MILLISECONDS)
+                        .callTimeout(timeoutMs.coerceIn(250L, 45_000L), TimeUnit.MILLISECONDS)
                         .build()
                         .newCall(request)
                         .execute().use { response ->
@@ -462,7 +462,7 @@ class GeminiRestClient(
 
     companion object {
         private const val TAG = "GeminiRestClient"
-        const val DEFAULT_MODEL_ID = "gemini-3.5-flash-lite"
+        const val DEFAULT_MODEL_ID = "gemini-2.5-flash"
         const val MAX_OUTPUT_TOKENS = 8192
         val RETRY_503_DELAYS_MS = longArrayOf(1200L, 2000L)
     }

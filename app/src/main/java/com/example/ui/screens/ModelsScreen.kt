@@ -300,9 +300,8 @@ fun ModelsScreen(
                     Spacer(modifier = Modifier.height(10.dp))
 
                     val restModels = listOf(
-                        SovereignSettings.DEFAULT_GEMINI_MODEL to "gemini-3.5-flash-lite (Default)",
+                        SovereignSettings.DEFAULT_GEMINI_MODEL to "gemini-2.5-flash (Default)",
                         "gemini-3.5-flash" to "gemini-3.5-flash",
-                        "gemini-2.5-flash" to "gemini-2.5-flash",
                         "gemini-2.5-pro" to "gemini-2.5-pro"
                     )
                     FlowRow(
@@ -329,7 +328,7 @@ fun ModelsScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     val liveModels = listOf(
-                        SovereignSettings.DEFAULT_LIVE_MODEL to "gemini-3.8-live (Default)",
+                        SovereignSettings.DEFAULT_LIVE_MODEL to "gemini-2.0-flash-live-001 (Default)",
                         "models/gemini-2.5-flash-native-audio-preview-12-2025" to "gemini-2.5-flash-native-audio",
                         "models/gemini-3.1-flash-live-preview" to "gemini-3.1-flash-live"
                     )

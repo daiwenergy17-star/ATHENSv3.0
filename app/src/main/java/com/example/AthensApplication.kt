@@ -358,6 +358,7 @@ class AthensServiceContainer(application: Application) {
             auditLogDao = database.auditLogDao(),
             totalRecallMemoryManager = totalRecallMemoryManager,
             sensoryCortexManager = sensoryCortexManager,
+            toolRegistry = toolRegistry,
             universalCloudRestClient = universalCloudRestClient
         )
     }
