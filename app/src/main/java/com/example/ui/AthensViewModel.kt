@@ -1243,8 +1243,8 @@ class AthensViewModel(
                 false
             )
             // Bug #3: Auto-dismiss status banner after 8 seconds
-            viewModelScope.launch(Dispatchers.Main) {
-                delay(8000L)
+            viewModelScope.launch {
+                kotlinx.coroutines.delay(8000L)
                 if (_ammsFeedback.value?.message == "ตรวจสิทธิ์สูงสุด: ${report.highestAvailableTier.name} • $rootTag • Shizuku=${report.hasShizuku} • ADB=${report.hasAdbShell}") {
                     _ammsFeedback.value = null
                 }

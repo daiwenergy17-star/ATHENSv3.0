@@ -232,7 +232,7 @@ fun ChatScreen(
                         item {
                             // Bug #3: Auto-dismiss non-fatal error banner after 8 seconds
                             LaunchedEffect(streamState) {
-                                delay(8000L)
+                                kotlinx.coroutines.delay(8000L)
                                 onDismissError()
                             }
                             Surface(
