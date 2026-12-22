@@ -120,6 +120,10 @@ fun PureSettingsScreen(
     var primaryModelInput by remember(settings.primaryModel) { mutableStateOf(settings.primaryModel) }
     var fallbackModelInput by remember(settings.fastFallbackModel) { mutableStateOf(settings.fastFallbackModel) }
 
+    // Bug #4: Model picker target selector — Primary vs Fast Fallback
+    enum class ModelTarget { PRIMARY, FAST_FALLBACK }
+    var modelPickerTarget by remember { mutableStateOf(ModelTarget.PRIMARY) }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -174,10 +178,14 @@ fun PureSettingsScreen(
                 )
             }
             item(key = "cloud_models") {
-                val modelLabel = if (settings.geminiModelId.contains("3.5", true)) {
-                    "Gemini 3.5"
-                } else {
-                    settings.geminiModelId.removePrefix("models/")
+                // Bug #5: Show Universal Cloud Hub / Groq status clearly, not just Gemini
+                val modelLabel = when {
+                    settings.cloudRoutingPriority == CloudRoutingPriority.UNIVERSAL_HUB_FIRST ->
+                        "${settings.activeProvider.displayName} (${settings.activeProvider.name})"
+                    settings.geminiModelId.contains("3.5", true) ->
+                        "Gemini 3.5"
+                    else ->
+                        settings.geminiModelId.removePrefix("models/")
                 }
                 SettingsValueRow(
                     title = "Cloud & Live Models",
@@ -331,8 +339,39 @@ fun PureSettingsScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = SettingsAmber, contentColor = SettingsCanvas),
                         modifier = Modifier.fillMaxWidth().testTag("cloud_sync_models")
                     ) { Text(if (cloudHubState.syncingProvider == selectedKeyProvider) "Syncing..." else "Sync Provider Models") }
+                    // Bug #4: Model picker target selector — choose Primary vs Fast Fallback
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        TextButton(
+                            onClick = { modelPickerTarget = ModelTarget.PRIMARY },
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = if (modelPickerTarget == ModelTarget.PRIMARY) SettingsAmber else SettingsSecondary
+                            ),
+                            modifier = Modifier.weight(1f).testTag("cloud_model_target_primary")
+                        ) { Text("เป้าหมาย: Primary") }
+                        TextButton(
+                            onClick = { modelPickerTarget = ModelTarget.FAST_FALLBACK },
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = if (modelPickerTarget == ModelTarget.FAST_FALLBACK) SettingsAmber else SettingsSecondary
+                            ),
+                            modifier = Modifier.weight(1f).testTag("cloud_model_target_fallback")
+                        ) { Text("เป้าหมาย: Fast Fallback") }
+                    }
                     cloudHubState.providerModelCache[selectedKeyProvider.name].orEmpty().forEachIndexed { index, model ->
-                        TextButton(onClick = { primaryModelInput = model; onSelectPrimaryModel(model) }, modifier = Modifier.fillMaxWidth().testTag("cloud_model_option_$index")) {
+                        TextButton(
+                            onClick = {
+                                if (modelPickerTarget == ModelTarget.PRIMARY) {
+                                    primaryModelInput = model
+                                    onSelectPrimaryModel(model)
+                                } else {
+                                    fallbackModelInput = model
+                                    onSelectFastFallbackModel(model)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("cloud_model_option_$index")
+                        ) {
                             Text(model, color = SettingsPrimary)
                         }
                     }

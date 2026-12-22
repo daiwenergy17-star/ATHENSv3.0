@@ -599,7 +599,23 @@ class AthensViewModel(
         _uiEvents.tryEmit(AthensUiEvent.LaunchScreenCapture)
     }
 
-    fun triggerLanScan() {
+    fun triggerLanScan(context: android.content.Context? = null) {
+        // Bug #6: Fail-fast on 4G / non-Wi-Fi — do not scan LAN on cellular networks
+        // If context == null (called from ModelsScreen.kt without arg), skip Wi-Fi check and let
+        // NetworkDiscoveryEngine.scanLocalNetwork() handle fail-fast via localIps.isEmpty() check.
+        if (context != null) {
+            val connectivityManager = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            val activeNetwork = connectivityManager?.activeNetwork
+            val capabilities = activeNetwork?.let { connectivityManager.getNetworkCapabilities(it) }
+            val isWifi = capabilities?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+            if (!isWifi) {
+                _ammsFeedback.value = AmmsFeedback(
+                    "ไม่สามารถสแกน LAN ได้บนเครือข่ายมือถือ (4G/5G) กรุณาเชื่อมต่อ Wi-Fi ก่อน",
+                    true
+                )
+                return
+            }
+        }
         _ammsFeedback.value = AmmsFeedback("กำลังสแกนเครือข่าย LAN...", false)
         scanLocalNetwork("")
     }
@@ -1226,6 +1242,13 @@ class AthensViewModel(
                 "ตรวจสิทธิ์สูงสุด: ${report.highestAvailableTier.name} • $rootTag • Shizuku=${report.hasShizuku} • ADB=${report.hasAdbShell}",
                 false
             )
+            // Bug #3: Auto-dismiss status banner after 8 seconds
+            viewModelScope.launch(Dispatchers.Main) {
+                delay(8000L)
+                if (_ammsFeedback.value?.message == "ตรวจสิทธิ์สูงสุด: ${report.highestAvailableTier.name} • $rootTag • Shizuku=${report.hasShizuku} • ADB=${report.hasAdbShell}") {
+                    _ammsFeedback.value = null
+                }
+            }
         }
     }
 

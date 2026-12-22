@@ -230,6 +230,11 @@ fun ChatScreen(
                     }
                     is ChatStreamUiState.Error -> {
                         item {
+                            // Bug #3: Auto-dismiss non-fatal error banner after 8 seconds
+                            LaunchedEffect(streamState) {
+                                delay(8000L)
+                                onDismissError()
+                            }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = CrimsonAlert.copy(alpha = 0.12f),

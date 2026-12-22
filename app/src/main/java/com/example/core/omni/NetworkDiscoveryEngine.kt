@@ -49,6 +49,19 @@ class NetworkDiscoveryEngine(
             withTimeout(effectiveTimeout) {
                 withContext(Dispatchers.IO) {
                     val localIps = discoverActiveLocalIpv4Addresses()
+                    // Bug #6: Fail-fast on 4G / non-Wi-Fi — no local IPv4 means no LAN interface
+                    if (localIps.isEmpty() && cleanTarget.isBlank()) {
+                        val dur = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+                        return@withContext LanScanReport(
+                            success = false,
+                            localInterfaces = emptyList(),
+                            scannedTarget = "no-wifi-interface",
+                            hostsScannedCount = 0,
+                            hosts = emptyList(),
+                            durationMs = dur,
+                            errorMessage = "ไม่พบ Wi-Fi / LAN interface ไม่สามารถสแกน LAN บนเครือข่ายมือถือ (4G/5G) ได้"
+                        )
+                    }
                     val arpEntries = readArpCache()
                     val mdnsHosts = if (cleanTarget.isBlank()) {
                         discoverMdnsHosts(minOf(1_100L, effectiveTimeout / 3))
@@ -418,7 +431,7 @@ class NetworkDiscoveryEngine(
     }
 
     companion object {
-        const val DEFAULT_SCAN_TIMEOUT_MS = 15_000L
+        const val DEFAULT_SCAN_TIMEOUT_MS = 5_000L
         const val MAX_SCAN_TIMEOUT_MS = 30_000L
         const val DEFAULT_SOCKET_TIMEOUT_MS = 15_000L
         const val MAX_SOCKET_TIMEOUT_MS = 30_000L

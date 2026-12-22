@@ -88,13 +88,14 @@ class IntelligenceRouter(
             }
             RoutingPolicy.AUTO -> {
                 val failoverOrder = cloudFailoverOrder(settings)
+                val firstFailover = failoverOrder.firstOrNull()
                 when {
                     !isOnline && isLocalLoaded ->
                         ResolvedEngine.LOCAL_LITERT to "AUTO routed to Local LiteRT-LM (Device Offline)"
-                    isOnline && failoverOrder.firstOrNull() == "GEMINI" && settings.hasValidGeminiKey ->
+                    isOnline && firstFailover == "GEMINI" && settings.hasValidGeminiKey ->
                         ResolvedEngine.CLOUD_GEMINI to "AUTO routed to Gemini (primary cloud provider with valid key)"
-                    isOnline && failoverOrder.firstOrNull() != "LITERT" ->
-                        ResolvedEngine.CLOUD_UNIVERSAL to "AUTO routed via cloud failover"
+                    isOnline && firstFailover != null && firstFailover != "LITERT" ->
+                        ResolvedEngine.CLOUD_UNIVERSAL to "AUTO routed via cloud failover (hub: $firstFailover)"
                     isLocalLoaded ->
                         ResolvedEngine.LOCAL_LITERT to "AUTO fallback to Local LiteRT-LM (${if (!isOnline) "Offline" else "No Cloud Key"})"
                     !isOnline ->
@@ -341,9 +342,12 @@ class IntelligenceRouter(
                     val messages = history.takeLast(12).map {
                         CloudChatMessage(if (it.role.equals("model", true)) "assistant" else it.role, it.content)
                     } + CloudChatMessage("user", prompt)
+                    val effectiveModel = settings.primaryModel.takeIf { it.isNotBlank() }
+                        ?: settings.providerModelCache[provider.name]?.firstOrNull()
+                        ?: provider.defaultModel
                     client.chat(CloudChatRequest(
                         provider = provider,
-                        model = settings.primaryModel,
+                        model = effectiveModel,
                         messages = messages,
                         baseUrl = base,
                         apiKey = key,
@@ -369,9 +373,9 @@ internal fun cloudFailoverOrder(settings: SovereignSettings): List<String> {
         settings.secondaryFailoverProvider?.takeIf { it != settings.activeProvider && ready(it) }?.let { add(it.name) }
     }
     return if (settings.cloudRoutingPriority == CloudRoutingPriority.UNIVERSAL_HUB_FIRST) {
-        hub + (if (settings.hasValidGeminiKey) listOf("GEMINI") else emptyList()) + "LITERT"
+        hub + (if (settings.hasValidGeminiKey) listOf("GEMINI") else emptyList())
     } else {
-        (if (settings.hasValidGeminiKey) listOf("GEMINI") else emptyList()) + hub + "LITERT"
+        (if (settings.hasValidGeminiKey) listOf("GEMINI") else emptyList()) + hub
     }
 }
 
