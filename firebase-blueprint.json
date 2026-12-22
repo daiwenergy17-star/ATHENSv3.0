@@ -1,0 +1,177 @@
+{
+  "entities": {
+    "SubAgentMemory": {
+      "title": "SubAgentMemory",
+      "description": "Long-term episodic and semantic memory records for ATHENS sub-agents.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID or service principal owning this memory record.",
+          "maxLength": 128
+        },
+        "agentId": {
+          "type": "string",
+          "description": "Identifier of the ATHENS sub-agent.",
+          "maxLength": 128
+        },
+        "namespace": {
+          "type": "string",
+          "description": "Memory namespace (e.g. episodic, semantic, preference).",
+          "maxLength": 64
+        },
+        "content": {
+          "type": "string",
+          "description": "Memory payload text or serialized JSON.",
+          "maxLength": 32768
+        },
+        "tags": {
+          "type": "array",
+          "description": "Searchable tags for memory retrieval."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO-8601 creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO-8601 last update timestamp."
+        }
+      },
+      "required": ["ownerId", "agentId", "content", "createdAt"]
+    },
+    "SubAgentState": {
+      "title": "SubAgentState",
+      "description": "Live execution state and checkpoint metadata for ATHENS sub-agents.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID or service principal owning this state.",
+          "maxLength": 128
+        },
+        "agentId": {
+          "type": "string",
+          "description": "Identifier of the ATHENS sub-agent.",
+          "maxLength": 128
+        },
+        "status": {
+          "type": "string",
+          "description": "Current lifecycle status (idle, running, paused, error, completed).",
+          "maxLength": 32
+        },
+        "currentTaskId": {
+          "type": "string",
+          "description": "Active task ID from task_queue if running.",
+          "maxLength": 128
+        },
+        "checkpoint": {
+          "type": "object",
+          "description": "Arbitrary structured state checkpoint."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO-8601 last heartbeat timestamp."
+        }
+      },
+      "required": ["ownerId", "agentId", "status", "updatedAt"]
+    },
+    "TaskQueueItem": {
+      "title": "TaskQueueItem",
+      "description": "Queued and in-flight tasks dispatched between ATHENS Android client and Cloud Engine.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID or service principal owning this task.",
+          "maxLength": 128
+        },
+        "taskType": {
+          "type": "string",
+          "description": "Task category or MCP tool name.",
+          "maxLength": 128
+        },
+        "status": {
+          "type": "string",
+          "description": "Task status (queued, running, completed, failed, cancelled).",
+          "maxLength": 32
+        },
+        "priority": {
+          "type": "integer",
+          "description": "Execution priority (0 = normal, higher = urgent)."
+        },
+        "payload": {
+          "type": "object",
+          "description": "Input arguments for task execution."
+        },
+        "result": {
+          "type": "object",
+          "description": "Output payload upon completion."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO-8601 creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO-8601 last update timestamp."
+        }
+      },
+      "required": ["ownerId", "taskType", "status", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable Sovereign Mode audit trail mirroring Android AuditLogEntity.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID or service principal.",
+          "maxLength": 128
+        },
+        "actor": {
+          "type": "string",
+          "description": "Actor performing the action (e.g. athens-engine, android-client, sub-agent).",
+          "maxLength": 128
+        },
+        "action": {
+          "type": "string",
+          "description": "Executed tool or system action name.",
+          "maxLength": 128
+        },
+        "outcome": {
+          "type": "string",
+          "description": "Result outcome (success, error, denied).",
+          "maxLength": 32
+        },
+        "metadata": {
+          "type": "object",
+          "description": "Structured execution details and parameters."
+        },
+        "timestamp": {
+          "type": "string",
+          "description": "ISO-8601 execution timestamp."
+        }
+      },
+      "required": ["ownerId", "actor", "action", "outcome", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/sub_agent_memory/{memoryId}": {
+      "schema": "SubAgentMemory",
+      "description": "Persistent memory store for ATHENS sub-agents."
+    },
+    "/sub_agent_state/{agentId}": {
+      "schema": "SubAgentState",
+      "description": "Current runtime state and checkpoints for ATHENS sub-agents."
+    },
+    "/task_queue/{taskId}": {
+      "schema": "TaskQueueItem",
+      "description": "Asynchronous task queue for ATHENS Cloud Engine and sub-agents."
+    },
+    "/audit_log/{logId}": {
+      "schema": "AuditLog",
+      "description": "Append-only Sovereign Mode audit logs."
+    }
+  }
+}
