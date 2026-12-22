@@ -17,6 +17,8 @@ import com.example.core.bridge.HttpWebhookBridge
 import com.example.core.bridge.MqttIoTBridge
 import com.example.core.automation.SystemIntentController
 import com.example.core.bridge.TermuxSshBridge
+import com.example.core.cloud.CloudSyncService
+import com.example.core.cloud.FirestoreSyncManager
 import com.example.core.media.MediaPipelineManager
 import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.plugins.McpPluginClient
@@ -56,6 +58,15 @@ class AthensServiceContainer(application: Application) {
     val telemetryCollector: DeviceTelemetryCollector by lazy { DeviceTelemetryCollector(application) }
     val resourceGuard: ResourceGuard by lazy { ResourceGuard(telemetryCollector) }
 
+    val firestoreSyncManager: FirestoreSyncManager by lazy {
+        FirestoreSyncManager(context = application)
+    }
+
+    private val cloudSyncServiceDelegate = lazy {
+        CloudSyncService(context = application)
+    }
+    val cloudSyncService: CloudSyncService by cloudSyncServiceDelegate
+
     val calendarContextIngestor: CalendarContextIngestor by lazy { CalendarContextIngestor(application, totalRecallMemoryManager) }
 
     val totalRecallMemoryManager: TotalRecallMemoryManager by lazy {
@@ -64,7 +75,9 @@ class AthensServiceContainer(application: Application) {
             auditLogDao = database.auditLogDao(),
             selfPackageName = application.packageName,
             knowledgeGraphDao = database.knowledgeGraphDao()
-        )
+        ).also { manager ->
+            manager.attachFirestoreSyncManager(firestoreSyncManager)
+        }
     }
 
     val mediaPipelineManager: MediaPipelineManager by lazy {
@@ -419,6 +432,9 @@ class AthensServiceContainer(application: Application) {
     val voiceCortexCoordinator: VoiceCortexCoordinator by voiceCortexCoordinatorDelegate
 
     internal fun closeForTests() {
+        if (cloudSyncServiceDelegate.isInitialized()) {
+            runCatching { cloudSyncService.disconnect() }
+        }
         if (subAgentOrchestratorDelegate.isInitialized()) {
             runCatching { subAgentOrchestrator.cancelCurrentMission() }
         }
