@@ -390,6 +390,7 @@ class IntelligenceRouter(
                     }
                 }
             }
+    }
         }.getOrElse { e ->
             throw (primaryCloudException ?: lastCloudException ?: e)
         }

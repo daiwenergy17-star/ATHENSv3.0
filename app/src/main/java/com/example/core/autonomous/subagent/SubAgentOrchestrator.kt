@@ -682,6 +682,7 @@ class SubAgentOrchestrator(
                 ?: settings2.providerModelCache[settings2.activeProvider.name]?.firstOrNull()
                 ?: settings2.activeProvider.defaultModel
         }
+        val client = universalCloudRestClient ?: throw IllegalStateException("Universal Cloud client is not configured")
         return client.chat(CloudChatRequest(
             provider = settings2.activeProvider,
             model = effectiveModel,
