@@ -648,7 +648,6 @@ class SubAgentOrchestrator(
                 systemPrompt = request.systemPrompt,
                 messages = listOf(CloudChatMessage("user", request.isolatedContext)),
                 fallbackModel = settings.fastFallbackModel,
-                allowedTools = request.allowedTools,
                 maxTokens = 2048
             )).text
         }
@@ -691,7 +690,6 @@ class SubAgentOrchestrator(
             systemPrompt = request.systemPrompt,
             messages = listOf(CloudChatMessage("user", request.isolatedContext)),
             fallbackModel = settings2.fastFallbackModel,
-            allowedTools = request.allowedTools,
             maxTokens = 2048
         )).text
     }
