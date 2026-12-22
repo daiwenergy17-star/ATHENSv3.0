@@ -124,8 +124,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.AthensApplication
 import com.example.R
 import com.example.core.autonomous.subagent.SubAgentRunState
+import com.example.core.cloud.FailoverState
+import com.example.core.hud.HolographicCard
+import com.example.core.hud.HolographicCardManager
+import com.example.core.hud.HolographicHudOverlayCards
+import com.example.core.hud.HudSubAgentRole
+import com.example.core.hud.NeuralSphereView
 import com.example.core.omni.OmniSuiteState
 import com.example.core.vision.SensoryCortexSnapshot
 import com.example.core.voice.GeminiLiveConnectionStatus
@@ -168,6 +175,7 @@ import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.EmeraldNominal
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 @Composable
@@ -180,6 +188,30 @@ fun UnifiedAthensChatScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val athensApp = remember(context) { context.applicationContext as? AthensApplication }
+    val failoverStateFlow = remember(athensApp) {
+        athensApp?.container?.failoverManager?.state ?: MutableStateFlow(FailoverState())
+    }
+    val failoverState by failoverStateFlow.collectAsStateWithLifecycle()
+    val holographicCardManager = remember { HolographicCardManager() }
+    val holographicCards by holographicCardManager.cards.collectAsStateWithLifecycle()
+
+    LaunchedEffect(athensApp) {
+        val alertsFlow = athensApp?.container?.cloudSyncService?.realtimeAlerts ?: return@LaunchedEffect
+        alertsFlow.collect { alert ->
+            holographicCardManager.pushCard(
+                HolographicCard(
+                    id = "cloud-alert-${alert.type}",
+                    title = if (alert.isCritical) "Cloud Engine Watchdog Alert" else "Cloud Engine Status",
+                    subtitle = alert.message,
+                    role = HudSubAgentRole.SYSTEM_OPS,
+                    isCritical = alert.isCritical,
+                    timestampMs = alert.timestampMs
+                )
+            )
+        }
+    }
+
     val messages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val streamState by viewModel.chatStreamState.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
@@ -237,6 +269,8 @@ fun UnifiedAthensChatScreen(
         isShizukuConnected = isShizukuConnected,
         readinessLabel = readinessLabel,
         memoryCount = memoryCount,
+        failoverState = failoverState,
+        holographicCards = holographicCards,
         onSendPrompt = viewModel::sendPrompt,
         onStopGeneration = viewModel::stopGeneration,
         onCancelSubAgents = viewModel::cancelSubAgents,
@@ -294,6 +328,8 @@ fun UnifiedAthensChatContent(
     isShizukuConnected: Boolean = false,
     readinessLabel: String = "Local Ready",
     memoryCount: Int = 0,
+    failoverState: FailoverState = FailoverState(),
+    holographicCards: List<HolographicCard> = emptyList(),
     onSendPrompt: (String) -> Unit,
     onStopGeneration: () -> Unit,
     onCancelSubAgents: () -> Unit = {},
@@ -324,6 +360,7 @@ fun UnifiedAthensChatContent(
     var inputText by rememberSaveable { mutableStateOf("") }
     var showActionPopover by rememberSaveable { mutableStateOf(false) }
     var showLiveVoiceOverlay by rememberSaveable { mutableStateOf(false) }
+    var show3dHud by rememberSaveable { mutableStateOf(false) }
     var modeToastMessage by remember { mutableStateOf<String?>(null) }
     var modeToastVersion by remember { mutableIntStateOf(0) }
 
@@ -502,6 +539,51 @@ fun UnifiedAthensChatContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Surface(
+                            onClick = { show3dHud = !show3dHud },
+                            shape = RoundedCornerShape(999.dp),
+                            color = when {
+                                failoverState.isAlerting -> CrimsonAlert.copy(alpha = 0.24f)
+                                show3dHud -> ObsidianGoldPrimary.copy(alpha = 0.22f)
+                                else -> ObsidianSurface
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                when {
+                                    failoverState.isAlerting -> CrimsonAlert
+                                    show3dHud -> ObsidianGoldLight
+                                    else -> ObsidianGoldPrimary.copy(alpha = 0.45f)
+                                }
+                            ),
+                            modifier = Modifier.testTag("toggle_3d_hud_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .background(
+                                            when {
+                                                failoverState.isAlerting -> CrimsonAlert
+                                                failoverState.isCloudHealthy -> ObsidianReadyGreen
+                                                else -> ObsidianGoldPrimary
+                                            },
+                                            CircleShape
+                                        )
+                                )
+                                Text(
+                                    text = "3D HUD",
+                                    color = ObsidianTextPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 0.8.sp
+                                )
+                            }
+                        }
+
                         if (messages.isNotEmpty()) {
                             IconButton(
                                 onClick = onClearHistory,
@@ -539,6 +621,46 @@ fun UnifiedAthensChatContent(
                                         .padding(top = 3.dp, end = 3.dp)
                                         .size(7.dp)
                                         .background(ObsidianReadyGreen, CircleShape)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (show3dHud || failoverState.isAlerting || failoverState.isFallbackLocalMode) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                            .testTag("athens_3d_hud_container"),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HolographicHudOverlayCards(
+                            failoverState = failoverState,
+                            cards = holographicCards
+                        )
+                        if (show3dHud || failoverState.isAlerting) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(210.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .border(
+                                        BorderStroke(
+                                            1.dp,
+                                            if (failoverState.isAlerting) CrimsonAlert else ObsidianGoldPrimary.copy(alpha = 0.55f)
+                                        ),
+                                        RoundedCornerShape(18.dp)
+                                    )
+                                    .testTag("neural_sphere_hud_panel")
+                            ) {
+                                NeuralSphereView(
+                                    audioRmsNormalized = liveMicAmplitude,
+                                    activeSubAgentRole = "System Ops",
+                                    activeSubAgentStatus = statusSubtitle.ifBlank { readinessLabel },
+                                    isShutdownAlerting = failoverState.isAlerting,
+                                    shutdownAlertMessage = failoverState.lastAlertMessage,
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
                         }
