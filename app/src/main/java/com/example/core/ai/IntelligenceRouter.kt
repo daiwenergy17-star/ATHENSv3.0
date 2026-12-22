@@ -296,12 +296,22 @@ class IntelligenceRouter(
             ).orEmpty()
         }.getOrDefault("")
         val systemPrompt = AthensPersona.buildSystemInstruction(settings.witLevel, memoryContext)
-        // Track cloud failures so we can skip LITERT when cloud already failed and local is not loaded
+        // Track cloud failures separately so Gemini 404 doesn't mask the real primary provider error
         var cloudFailed = false
         var lastCloudException: Exception? = null
-        return executeFailoverSequence(cloudFailoverOrder(settings)) { candidate ->
+        var primaryCloudException: Exception? = null
+        val primaryProviderName = settings.activeProvider.name
+        val geminiKey = settings.resolveEffectiveApiKey()
+        return runCatching {
+            executeFailoverSequence(cloudFailoverOrder(settings)) { candidate ->
             when (candidate) {
                 "GEMINI" -> {
+                    // Bug #1/TASK-010: Skip Gemini if user didn't opt into it and cloud already failed
+                    val userOptedIntoGemini = settings.activeProvider.name == "GEMINI" ||
+                        settings.secondaryFailoverProvider?.name == "GEMINI"
+                    if (!userOptedIntoGemini && (cloudFailed || geminiKey.isBlank())) {
+                        throw lastCloudException ?: primaryCloudException ?: IllegalStateException("Cloud providers unavailable")
+                    }
                     try {
                         val text = StringBuilder()
                         var completed = ""
@@ -333,7 +343,7 @@ class IntelligenceRouter(
                     // Bug #1 surgical fix: if cloud already failed and local LiteRT-LM is not loaded,
                     // skip LITERT so the real cloud error propagates instead of "LiteRT-LM is not loaded"
                     if (cloudFailed && !localInferenceEngine.state.value.isLoaded) {
-                        throw lastCloudException ?: IllegalStateException("LiteRT-LM is not loaded")
+                        throw lastCloudException ?: primaryCloudException ?: IllegalStateException("LiteRT-LM is not loaded")
                     }
                     check(localInferenceEngine.state.value.isLoaded) { "LiteRT-LM is not loaded" }
                     val output = StringBuilder()
@@ -372,10 +382,16 @@ class IntelligenceRouter(
                     } catch (e: Exception) {
                         cloudFailed = true
                         lastCloudException = e
+                        // Record primary provider error separately so it isn't masked by Gemini/LITERT errors
+                        if (candidate == primaryProviderName) {
+                            primaryCloudException = e
+                        }
                         throw e
                     }
                 }
             }
+        }.getOrElse { e ->
+            throw (primaryCloudException ?: lastCloudException ?: e ?: IllegalStateException("Cloud failover chain exhausted"))
         }
     }
 
