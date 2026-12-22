@@ -306,11 +306,11 @@ class IntelligenceRouter(
             executeFailoverSequence(cloudFailoverOrder(settings)) { candidate ->
             when (candidate) {
                 "GEMINI" -> {
-                    // Bug #1/TASK-010: Skip Gemini if user didn't opt into it and cloud already failed
+                    // TASK-010: Skip Gemini entirely unless user explicitly opted into it
                     val userOptedIntoGemini = settings.activeProvider.name == "GEMINI" ||
                         settings.secondaryFailoverProvider?.name == "GEMINI"
-                    if (!userOptedIntoGemini && (cloudFailed || geminiKey.isBlank())) {
-                        throw lastCloudException ?: primaryCloudException ?: IllegalStateException("Cloud providers unavailable")
+                    if (!userOptedIntoGemini) {
+                        throw primaryCloudException ?: lastCloudException ?: IllegalStateException("Cloud providers unavailable — Gemini not selected")
                     }
                     try {
                         val text = StringBuilder()
@@ -391,7 +391,7 @@ class IntelligenceRouter(
                 }
             }
         }.getOrElse { e ->
-            throw (primaryCloudException ?: lastCloudException ?: e ?: IllegalStateException("Cloud failover chain exhausted"))
+            throw (primaryCloudException ?: lastCloudException ?: e)
         }
     }
 

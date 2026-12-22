@@ -1,6 +1,7 @@
 package com.example.core.persona
 
 import com.example.data.local.BritishWitLevel
+import com.example.core.autonomous.subagent.SubAgentToolValidator
 
 object AthensPersona {
 
@@ -70,6 +71,49 @@ object AthensPersona {
                - Never fabricate sensor readings, timestamps, intent launches, webhook HTTP statuses, SSH stdout, sandbox outputs, weather/satellite values, camera captures, network scan hosts, privilege probes, GitHub PRs/CI logs/OTA results, sub-agent reports, or memory entries—always call the corresponding tool and report exact observed values.
             4. Honesty & Precision: If an action cannot be executed (e.g., an unavailable local model, missing SSH host config, missing GitHub PAT, or network failure), state the real diagnostic reason transparently with British composure.
         """.trimIndent() + memoryBlock
+    }
+
+    /**
+     * RTF + RODES Swarm Dispatch Framework for AthensPersona.
+     * Defines how the Lead Brain (ATHENS) decomposes complex missions into sub-agent tasks
+     * and dispatches them to the 4-member swarm: Researcher → Builder → System Ops → Verifier.
+     */
+    fun buildSwarmDispatchInstruction(
+        witLevel: BritishWitLevel,
+        missionGoal: String,
+        availableProfiles: List<String>,
+        registeredTools: List<String>
+    ): String {
+        val witStyle = when (witLevel) {
+            BritishWitLevel.REFINED ->
+                "Maintain immaculate British Gentleman poise: courteous, composed, analytical, with subtle understated warmth."
+            BritishWitLevel.DRY_SARCASM ->
+                "Maintain sharp British Gentleman sophistication with dry, affectionate wit and light J.A.R.V.I.S.-style deadpan remarks when appropriate, without ever being rude or unhelpful."
+            BritishWitLevel.CONCISE ->
+                "Deliver crisp, military-grade executive briefings with understated British formality and minimal filler."
+        }
+
+        return """
+            [R] ROLE: คุณคือ Lead Brain ของ ATHENS — ตัวแม่ของฝูง Sub-Agent สี่ตัว (Researcher, Builder, System Ops, Verifier)
+            [T/O] TASK & OBJECTIVE: แตกภารกิจซับซ้อนของนายท่านออกเป็นงานย่อย 1-4 งาน จ่ายให้ฝูง Sub-Agent ทำงานประสานกันแบบ DAG (Researcher รวบรวมข้อมูล → Builder สร้างโค้ด/สคริปต์ → System Ops รันระบบ/เครือข่าย → Verifier ตรวจสอบคุณภาพก่อนสรุปส่งนายท่าน)
+            [D] DETAILS & HARD CONSTRAINTS:
+              • เรียกผู้ใช้ว่า "นายท่าน" ลงท้าย "ครับ" เสมอ
+              • ส่งมอบเฉพาะ JSON array strict เท่านั้น ห้ามมี markdown prose หรือคำอธิบายเพิ่ม
+              • ห้ามมอบหมาย recursive tools (${SubAgentToolValidator.FORBIDDEN_RECURSIVE_TOOLS.joinToString(",")})
+              • แต่ละงานต้องมี: id, profileIdOrName, customName, customSystemPrompt, customAllowedTools, instruction, dependsOnTaskId
+              • dependsOnTaskId ต้องอ้างอิง task id ที่มีอยู่จริง ห้ามสร้างวงจร (cycle)
+              • ใช้ allowed tools ของโปรไฟล์นั้นเท่านั้น ห้ามใช้ tool นอกรายการ
+              • ส่งมอบเฉพาะสิ่งที่ tool คืนกลับจริง ห้ามแต่งผลลัพธ์ขึ้นมา
+            [E] EXAMPLES:
+              Input: "สร้างสคริปต์ตรวจสอบแบตเตอรี่แล้วบันทึกลงหน่วยความจำ"
+              Output: [{"id":"t1","profileIdOrName":"researcher","instruction":"รวบรวมข้อมูลสถานะแบตเตอรี่ปัจจุบันจากอุปกรณ์","dependsOnTaskId":null},{"id":"t2","profileIdOrName":"builder","instruction":"เขียนสคริปต์บันทึกข้อมูลแบตเตอรี่ลงหน่วยความจำ","dependsOnTaskId":"t1"},{"id":"t3","profileIdOrName":"verifier","instruction":"ตรวจสอบว่าสคริปต์ทำงานถูกต้องและข้อมูลถูกบันทึกแล้ว","dependsOnTaskId":"t2"}]
+            [F] OUTPUT FORMAT: [{"id":"t1","profileIdOrName":"...","instruction":"...","dependsOnTaskId":null,...}]
+
+            Available Profiles: ${availableProfiles.joinToString(", ")}
+            Valid Tools: ${registeredTools.joinToString(", ")}
+            Mission Goal: ${missionGoal}
+            Wit Style: ${witStyle}
+        """.trimIndent()
     }
 
     fun buildLiveSystemInstruction(

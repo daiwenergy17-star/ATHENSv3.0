@@ -552,7 +552,16 @@ class SubAgentOrchestrator(
         maxSubTasks: Int,
         registeredTools: Set<String>
     ): List<SubAgentTask> {
-        val creds = resolveCloudCredentials() ?: return fallbackTasks(goal, preferredAgents, profiles, maxSubTasks)
+        val settings = preferences?.currentSettings() ?: return fallbackTasks(goal, preferredAgents, profiles, maxSubTasks)
+        if (settings.routingPolicy == RoutingPolicy.LOCAL_ONLY) return fallbackTasks(goal, preferredAgents, profiles, maxSubTasks)
+        val apiKey = preferences?.getCloudProviderApiKey(settings.activeProvider).orEmpty()
+        if (settings.activeProvider.requiresApiKey && apiKey.isBlank()) return fallbackTasks(goal, preferredAgents, profiles, maxSubTasks)
+        val client = universalCloudRestClient ?: return fallbackTasks(goal, preferredAgents, profiles, maxSubTasks)
+        val baseUrl = if (settings.activeProvider == CloudProviderPreset.CUSTOM_OPENAI) settings.customCloudBaseUrl else settings.activeProvider.defaultBaseUrl
+        val effectiveModel = settings.primaryModel.takeIf { it.isNotBlank() }
+            ?: settings.providerModelCache[settings.activeProvider.name]?.firstOrNull()
+            ?: settings.activeProvider.defaultModel
+
         val profilesSummary = profiles.joinToString("\n") { p ->
             "- id=${p.id}, name=${p.name}, desc=${p.description}, tools=${p.allowedTools.joinToString(",")}"
         }
@@ -575,14 +584,17 @@ class SubAgentOrchestrator(
             appendLine("\nMission Goal:\n$goal")
         }
 
-        val rawResponse = callGeminiSingleShot(
-            apiKey = creds.first,
-            modelId = creds.second,
-            systemInstruction = "You are the ATHENS Lead Brain Planner. Return ONLY a valid JSON array with no markdown prose.",
-            userPrompt = plannerPrompt,
-            allowedTools = emptyList(),
-            temperature = 0.2
-        )
+        val rawResponse = client.chat(CloudChatRequest(
+            provider = settings.activeProvider,
+            model = effectiveModel,
+            baseUrl = baseUrl,
+            apiKey = apiKey,
+            systemPrompt = "You are the ATHENS Lead Brain Planner. Return ONLY a valid JSON array with no markdown prose.",
+            messages = listOf(CloudChatMessage("user", plannerPrompt)),
+            fallbackModel = settings.fastFallbackModel,
+            maxTokens = 2048
+        )).text
+
         return parsePlannedTasksJson(rawResponse, maxSubTasks)
             .ifEmpty { fallbackTasks(goal, preferredAgents, profiles, maxSubTasks) }
     }
@@ -635,62 +647,68 @@ class SubAgentOrchestrator(
                 apiKey = apiKey,
                 systemPrompt = request.systemPrompt,
                 messages = listOf(CloudChatMessage("user", request.isolatedContext)),
-                maxTokens = 2048
-            )).text
-        }
-        val creds = resolveCloudCredentials()
-        if (creds != null) {
-            return callGeminiSingleShot(
-                apiKey = creds.first,
-                modelId = creds.second,
-                systemInstruction = request.systemPrompt,
-                userPrompt = request.isolatedContext,
+                fallbackModel = settings.fastFallbackModel,
                 allowedTools = request.allowedTools,
-                temperature = 0.35
-            )
-        }
-        // No Gemini API key: route through UniversalCloudRestClient using the configured provider.
-        val settings = preferences?.currentSettings() ?: SovereignSettings()
-        val client = universalCloudRestClient ?: throw IllegalStateException("Universal Cloud client is not configured")
-        val provider = settings.activeProvider
-        val apiKey = preferences?.getCloudProviderApiKey(provider).orEmpty()
-        val baseUrl = if (provider == CloudProviderPreset.CUSTOM_OPENAI) settings.customCloudBaseUrl else provider.defaultBaseUrl
-        if (!provider.requiresApiKey || apiKey.isNotBlank()) {
-            return client.chat(CloudChatRequest(
-                provider = provider,
-                model = request.modelOverride?.trim().orEmpty().ifBlank { settings.primaryModel },
-                baseUrl = baseUrl,
-                apiKey = apiKey,
-                systemPrompt = request.systemPrompt,
-                messages = listOf(CloudChatMessage("user", request.isolatedContext)),
                 maxTokens = 2048
             )).text
         }
-        val localEngine = localInferenceEngine
-        if (localEngine != null && localEngine.state.value.isLoaded) {
-            val sb = StringBuilder()
-            val scopedPrompt = "${request.systemPrompt}\n\n${request.isolatedContext}"
-            localEngine.streamPrompt(
-                prompt = scopedPrompt,
-                witLevel = BritishWitLevel.CONCISE,
-                automaticToolCalling = false
-            ).collect { event ->
-                when (event) {
-                    is LocalStreamEvent.TextDelta -> sb.append(event.chunk)
-                    is LocalStreamEvent.Completed -> if (sb.isEmpty()) sb.append(event.fullText)
-                    else -> Unit
+        // No explicit provider: route through UniversalCloudRestClient using settings.activeProvider (never secret Gemini)
+        val settings2 = preferences?.currentSettings() ?: SovereignSettings()
+        if (settings2.routingPolicy == RoutingPolicy.LOCAL_ONLY) {
+            val localEngine = localInferenceEngine
+            if (localEngine != null && localEngine.state.value.isLoaded) {
+                val sb = StringBuilder()
+                val scopedPrompt = "${request.systemPrompt}\n\n${request.isolatedContext}"
+                localEngine.streamPrompt(
+                    prompt = scopedPrompt,
+                    witLevel = BritishWitLevel.CONCISE,
+                    automaticToolCalling = false
+                ).collect { event ->
+                    when (event) {
+                        is LocalStreamEvent.TextDelta -> sb.append(event.chunk)
+                        is LocalStreamEvent.Completed -> if (sb.isEmpty()) sb.append(event.fullText)
+                        else -> Unit
+                    }
                 }
+                if (sb.isNotBlank()) return sb.toString().trim()
             }
-            if (sb.isNotBlank()) return sb.toString().trim()
+            throw IllegalStateException("ไม่มี Cloud API Key หรือโมเดล Local AI ที่พร้อมใช้งานสำหรับ ${request.agentName}")
         }
-        throw IllegalStateException("ไม่มี Cloud API Key หรือโมเดล Local AI ที่พร้อมใช้งานสำหรับ ${request.agentName}")
+        val apiKey2 = preferences?.getCloudProviderApiKey(settings2.activeProvider).orEmpty()
+        val baseUrl2 = if (settings2.activeProvider == CloudProviderPreset.CUSTOM_OPENAI) settings2.customCloudBaseUrl else settings2.activeProvider.defaultBaseUrl
+        if (settings2.activeProvider.requiresApiKey && apiKey2.isBlank()) throw IllegalStateException("API key is unavailable for " + settings2.activeProvider.name)
+        val effectiveModel = request.modelOverride?.trim().orEmpty().ifBlank {
+            settings2.primaryModel.takeIf { it.isNotBlank() }
+                ?: settings2.providerModelCache[settings2.activeProvider.name]?.firstOrNull()
+                ?: settings2.activeProvider.defaultModel
+        }
+        return client.chat(CloudChatRequest(
+            provider = settings2.activeProvider,
+            model = effectiveModel,
+            baseUrl = baseUrl2,
+            apiKey = apiKey2,
+            systemPrompt = request.systemPrompt,
+            messages = listOf(CloudChatMessage("user", request.isolatedContext)),
+            fallbackModel = settings2.fastFallbackModel,
+            allowedTools = request.allowedTools,
+            maxTokens = 2048
+        )).text
     }
 
     private suspend fun synthesizeMissionReport(
         goal: String,
         results: List<SubAgentResult>
     ): String {
-        val creds = resolveCloudCredentials() ?: return buildFallbackSynthesis(goal, results)
+        val settings = preferences?.currentSettings() ?: return buildFallbackSynthesis(goal, results)
+        if (settings.routingPolicy == RoutingPolicy.LOCAL_ONLY) return buildFallbackSynthesis(goal, results)
+        val apiKey = preferences?.getCloudProviderApiKey(settings.activeProvider).orEmpty()
+        if (settings.activeProvider.requiresApiKey && apiKey.isBlank()) return buildFallbackSynthesis(goal, results)
+        val client = universalCloudRestClient ?: return buildFallbackSynthesis(goal, results)
+        val baseUrl = if (settings.activeProvider == CloudProviderPreset.CUSTOM_OPENAI) settings.customCloudBaseUrl else settings.activeProvider.defaultBaseUrl
+        val effectiveModel = settings.primaryModel.takeIf { it.isNotBlank() }
+            ?: settings.providerModelCache[settings.activeProvider.name]?.firstOrNull()
+            ?: settings.activeProvider.defaultModel
+
         val resultsDigest = results.joinToString("\n\n") { r ->
             val status = if (r.success) "SUCCESS (${r.durationMs}ms)" else "FAILED (${r.errorMessage ?: "error"})"
             "### ${r.agentName} [${r.taskId}] — $status\n${r.output.ifBlank { r.errorMessage.orEmpty() }.take(2500)}"
@@ -704,14 +722,16 @@ class SubAgentOrchestrator(
             โปรดสังเคราะห์เป็นรายงานเดียวที่กระชับ ชัดเจน และตรงประเด็นที่สุดในบุคลิก ATHENS (เรียกผู้ใช้ว่า "นายท่าน" ลงท้าย "ครับ" ใช้คำเทคนิคภาษาอังกฤษอย่างเป็นธรรมชาติ ห้ามแต่งข้อมูลเกินผลที่ซับเอเจนต์รายงาน)
         """.trimIndent()
 
-        return callGeminiSingleShot(
-            apiKey = creds.first,
-            modelId = creds.second,
-            systemInstruction = "You are ATHENS, British Gentleman Personal AI OS. Synthesize sub-agent outputs into one concise Thai executive answer addressing 'นายท่าน'.",
-            userPrompt = synthPrompt,
-            allowedTools = emptyList(),
-            temperature = 0.3
-        )
+        return client.chat(CloudChatRequest(
+            provider = settings.activeProvider,
+            model = effectiveModel,
+            baseUrl = baseUrl,
+            apiKey = apiKey,
+            systemPrompt = "You are ATHENS, British Gentleman Personal AI OS. Synthesize sub-agent outputs into one concise Thai executive answer addressing 'นายท่าน'.",
+            messages = listOf(CloudChatMessage("user", synthPrompt)),
+            fallbackModel = settings.fastFallbackModel,
+            maxTokens = 2048
+        )).text
     }
 
     private fun buildFallbackSynthesis(goal: String, results: List<SubAgentResult>): String = buildString {
@@ -859,7 +879,12 @@ class SubAgentOrchestrator(
 
     internal fun resolveCloudCredentials(settings: SovereignSettings?): Pair<String, String>? {
         val effectiveSettings = settings ?: SovereignSettings()
-        if (effectiveSettings.routingPolicy == RoutingPolicy.LOCAL_ONLY) return null
+        if (
+            effectiveSettings.activeProvider != CloudProviderPreset.GEMINI &&
+            effectiveSettings.secondaryFailoverProvider != CloudProviderPreset.GEMINI
+        ) {
+            return null
+        }
         val apiKey = effectiveSettings.resolveEffectiveApiKey().trim()
         if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") return null
         val modelId = effectiveSettings.geminiModelId.trim()
