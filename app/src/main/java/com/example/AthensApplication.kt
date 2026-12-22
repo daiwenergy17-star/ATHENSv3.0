@@ -18,7 +18,9 @@ import com.example.core.bridge.MqttIoTBridge
 import com.example.core.automation.SystemIntentController
 import com.example.core.bridge.TermuxSshBridge
 import com.example.core.cloud.CloudSyncService
+import com.example.core.cloud.FailoverManager
 import com.example.core.cloud.FirestoreSyncManager
+import com.example.core.cloud.McpCloudClient
 import com.example.core.media.MediaPipelineManager
 import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.plugins.McpPluginClient
@@ -62,10 +64,19 @@ class AthensServiceContainer(application: Application) {
         FirestoreSyncManager(context = application)
     }
 
+    val mcpCloudClient: McpCloudClient by lazy {
+        McpCloudClient(context = application)
+    }
+
     private val cloudSyncServiceDelegate = lazy {
         CloudSyncService(context = application)
     }
     val cloudSyncService: CloudSyncService by cloudSyncServiceDelegate
+
+    private val failoverManagerDelegate = lazy {
+        FailoverManager(cloudSyncService = cloudSyncService)
+    }
+    val failoverManager: FailoverManager by failoverManagerDelegate
 
     val calendarContextIngestor: CalendarContextIngestor by lazy { CalendarContextIngestor(application, totalRecallMemoryManager) }
 
@@ -432,6 +443,9 @@ class AthensServiceContainer(application: Application) {
     val voiceCortexCoordinator: VoiceCortexCoordinator by voiceCortexCoordinatorDelegate
 
     internal fun closeForTests() {
+        if (failoverManagerDelegate.isInitialized()) {
+            runCatching { failoverManager.stopMonitoring() }
+        }
         if (cloudSyncServiceDelegate.isInitialized()) {
             runCatching { cloudSyncService.disconnect() }
         }

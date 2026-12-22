@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>ATHENS 3D Neural Synapse Sphere</title>
+  <link rel="stylesheet" href="holographic_cards.css" />
+  <style>
+    #neural-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      background: #000000;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="neural-canvas"></canvas>
+
+  <div class="hud-overlay">
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;">
+      <div class="holo-card holo-status-pill" id="status-pill">
+        <span class="status-dot" id="status-dot"></span>
+        <span id="status-label">ATHENS NEURAL CORE · ACTIVE</span>
+      </div>
+      <div class="alert-banner" id="alert-banner"></div>
+    </div>
+
+    <div class="holo-card role-footer">
+      <div class="role-title" id="role-title">SYSTEM OPS</div>
+      <div class="role-status" id="role-status">Standing by for neural sync</div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById("neural-canvas");
+      const ctx = canvas.getContext("2d");
+      const statusDot = document.getElementById("status-dot");
+      const statusLabel = document.getElementById("status-label");
+      const alertBanner = document.getElementById("alert-banner");
+      const roleTitleEl = document.getElementById("role-title");
+      const roleStatusEl = document.getElementById("role-status");
+
+      const ROLE_COLORS = {
+        researcher: { hex: "#00F0FF", rgb: [0, 240, 255], label: "RESEARCHER" },
+        builder: { hex: "#A855F7", rgb: [168, 85, 247], label: "BUILDER" },
+        "system ops": { hex: "#10B981", rgb: [16, 185, 129], label: "SYSTEM OPS" },
+        system_ops: { hex: "#10B981", rgb: [16, 185, 129], label: "SYSTEM OPS" },
+        ops: { hex: "#10B981", rgb: [16, 185, 129], label: "SYSTEM OPS" },
+        verifier: { hex: "#F59E0B", rgb: [245, 158, 11], label: "VERIFIER" }
+      };
+      const ALERT_COLOR = { hex: "#EF4444", rgb: [239, 68, 68] };
+
+      const NODE_COUNT = 128;
+      const nodes = [];
+      const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+      for (let i = 0; i < NODE_COUNT; i++) {
+        const y = 1 - (i / (NODE_COUNT - 1)) * 2;
+        const radius = Math.sqrt(Math.max(0, 1 - y * y));
+        const theta = goldenAngle * i;
+        const clusterIdx = i % 4;
+        nodes.push({
+          x: Math.cos(theta) * radius,
+          y: y,
+          z: Math.sin(theta) * radius,
+          cluster: clusterIdx,
+          phase: (i * 0.37) % (Math.PI * 2)
+        });
+      }
+
+      const CLUSTER_RGB = [
+        [0, 240, 255],
+        [168, 85, 247],
+        [16, 185, 129],
+        [245, 158, 11]
+      ];
+
+      let width = 0;
+      let height = 0;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+      let audioPulse = 0.0;
+      let targetAudioPulse = 0.0;
+      let activeRole = ROLE_COLORS["system ops"];
+      let isAlerting = false;
+      let rotY = 0;
+      let rotX = 0.25;
+
+      function resize() {
+        width = window.innerWidth;
+        height = window.innerHeight;
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener("resize", resize);
+      resize();
+
+      window.updateAudioPulse = function (rmsNormalized) {
+        const v = Number(rmsNormalized);
+        if (!Number.isNaN(v)) {
+          targetAudioPulse = Math.max(0, Math.min(1, v));
+        }
+      };
+
+      window.setActiveSubAgent = function (roleName, statusText) {
+        const key = String(roleName || "").trim().toLowerCase();
+        activeRole = ROLE_COLORS[key] || ROLE_COLORS["system ops"];
+        roleTitleEl.textContent = activeRole.label;
+        roleStatusEl.textContent = String(statusText || "Active");
+        if (!isAlerting) {
+          statusDot.style.background = activeRole.hex;
+          statusDot.style.boxShadow = "0 0 12px " + activeRole.hex;
+        }
+      };
+
+      window.triggerShutdownAlert = function (alertFlag, message) {
+        isAlerting = Boolean(alertFlag);
+        if (isAlerting) {
+          alertBanner.textContent = String(message || "Cloud Engine กำลังจะปิดตัวหรือสเกลลง");
+          alertBanner.classList.add("visible");
+          statusDot.style.background = ALERT_COLOR.hex;
+          statusDot.style.boxShadow = "0 0 16px " + ALERT_COLOR.hex;
+          statusLabel.textContent = "CRITICAL · FAILOVER ALERT";
+        } else {
+          alertBanner.classList.remove("visible");
+          alertBanner.textContent = "";
+          statusDot.style.background = activeRole.hex;
+          statusDot.style.boxShadow = "0 0 12px " + activeRole.hex;
+          statusLabel.textContent = "ATHENS NEURAL CORE · ACTIVE";
+        }
+      };
+
+      function render(nowMs) {
+        const t = nowMs * 0.001;
+        audioPulse += (targetAudioPulse - audioPulse) * 0.16;
+        rotY += isAlerting ? 0.016 : (0.0055 + audioPulse * 0.014);
+        rotX = 0.25 + Math.sin(t * 0.45) * 0.12;
+
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(0, 0, width, height);
+
+        const cx = width * 0.5;
+        const cy = height * 0.5;
+        const baseRadius = Math.min(width, height) * 0.30;
+        const alertBlink = isAlerting ? (0.55 + 0.45 * Math.sin(t * 10.0)) : 1.0;
+        const sphereRadius = baseRadius * (1.0 + audioPulse * 0.22 + (isAlerting ? 0.05 * Math.sin(t * 10.0) : 0));
+
+        const primaryRgb = isAlerting ? ALERT_COLOR.rgb : activeRole.rgb;
+        const halo = ctx.createRadialGradient(cx, cy, sphereRadius * 0.12, cx, cy, sphereRadius * 1.45);
+        halo.addColorStop(0, "rgba(" + primaryRgb[0] + "," + primaryRgb[1] + "," + primaryRgb[2] + "," + (0.24 * alertBlink) + ")");
+        halo.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(cx, cy, sphereRadius * 1.45, 0, Math.PI * 2);
+        ctx.fill();
+
+        const cosY = Math.cos(rotY);
+        const sinY = Math.sin(rotY);
+        const cosX = Math.cos(rotX);
+        const sinX = Math.sin(rotX);
+
+        const projected = new Array(NODE_COUNT);
+        for (let i = 0; i < NODE_COUNT; i++) {
+          const n = nodes[i];
+          const x1 = n.x * cosY - n.z * sinY;
+          const z1 = n.x * sinY + n.z * cosY;
+          const y2 = n.y * cosX - z1 * sinX;
+          const z2 = n.y * sinX + z1 * cosX;
+          const depth = 2.6 / (2.6 - z2);
+          projected[i] = {
+            sx: cx + x1 * sphereRadius * depth,
+            sy: cy + y2 * sphereRadius * depth,
+            z: z2,
+            depth: depth,
+            cluster: n.cluster,
+            phase: n.phase
+          };
+        }
+
+        ctx.lineWidth = 0.85;
+        const maxDistSq = (sphereRadius * 0.46) * (sphereRadius * 0.46);
+        for (let i = 0; i < NODE_COUNT; i++) {
+          const a = projected[i];
+          if (a.z < -0.35) continue;
+          for (let j = i + 1; j < NODE_COUNT; j++) {
+            const b = projected[j];
+            if (b.z < -0.35) continue;
+            const dx = a.sx - b.sx;
+            const dy = a.sy - b.sy;
+            const distSq = dx * dx + dy * dy;
+            if (distSq < maxDistSq) {
+              const alpha = (1 - distSq / maxDistSq) * 0.34 * alertBlink;
+              ctx.strokeStyle = "rgba(" + primaryRgb[0] + "," + primaryRgb[1] + "," + primaryRgb[2] + "," + alpha.toFixed(3) + ")";
+              ctx.beginPath();
+              ctx.moveTo(a.sx, a.sy);
+              ctx.lineTo(b.sx, b.sy);
+              ctx.stroke();
+            }
+          }
+        }
+
+        for (let i = 0; i < NODE_COUNT; i++) {
+          const p = projected[i];
+          const rgb = isAlerting ? ALERT_COLOR.rgb : CLUSTER_RGB[p.cluster];
+          const pulse = 0.75 + 0.25 * Math.sin(t * 3.0 + p.phase);
+          const alpha = Math.max(0.18, Math.min(1, (p.z + 1.15) * 0.55 * pulse * alertBlink));
+          const r = Math.max(1.2, (1.8 + audioPulse * 2.2) * p.depth);
+          ctx.fillStyle = "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + alpha.toFixed(3) + ")";
+          ctx.beginPath();
+          ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        requestAnimationFrame(render);
+      }
+
+      requestAnimationFrame(render);
+    })();
+  </script>
+</body>
+</html>
