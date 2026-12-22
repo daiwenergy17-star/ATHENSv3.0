@@ -82,7 +82,7 @@ class SubAgentOrchestrator(
     private val plannerExecutor: (suspend (goal: String, profiles: List<SubAgentProfile>, preferredAgents: List<String>, maxSubTasks: Int) -> List<SubAgentTask>)? = null,
     private val subAgentExecutor: (suspend (SubAgentExecutionRequest) -> String)? = null,
     private val synthesizerExecutor: (suspend (goal: String, results: List<SubAgentResult>) -> String)? = null,
-    private val universalCloudRestClient: UniversalCloudRestClient? = UniversalCloudRestClient()
+    private val universalCloudRestClient: UniversalCloudRestClient? = UniversalCloudRestClient(toolRegistry = toolRegistry)
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val executionSemaphore = Semaphore(permits = MAX_CONCURRENT_SUB_AGENTS)
@@ -878,12 +878,7 @@ class SubAgentOrchestrator(
 
     internal fun resolveCloudCredentials(settings: SovereignSettings?): Pair<String, String>? {
         val effectiveSettings = settings ?: SovereignSettings()
-        if (
-            effectiveSettings.activeProvider != CloudProviderPreset.GEMINI &&
-            effectiveSettings.secondaryFailoverProvider != CloudProviderPreset.GEMINI
-        ) {
-            return null
-        }
+        if (effectiveSettings.routingPolicy == RoutingPolicy.LOCAL_ONLY) return null
         val apiKey = effectiveSettings.resolveEffectiveApiKey().trim()
         if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") return null
         val modelId = effectiveSettings.geminiModelId.trim()
