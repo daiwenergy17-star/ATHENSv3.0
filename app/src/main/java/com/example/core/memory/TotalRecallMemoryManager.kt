@@ -10,8 +10,12 @@ import com.example.data.local.MemoryEntryEntity
 import com.example.data.local.KnowledgeGraphDao
 import com.example.data.local.KnowledgeEntity
 import com.example.data.local.KnowledgeEdgeEntity
+import com.example.core.cloud.FirestoreSyncManager
 import com.example.core.proactive.ProactiveAlertBus
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -32,6 +36,13 @@ class TotalRecallMemoryManager(
     private val selfPackageName: String,
     private val knowledgeGraphDao: KnowledgeGraphDao? = null
 ) {
+    @Volatile
+    private var firestoreSyncManager: FirestoreSyncManager? = null
+
+    fun attachFirestoreSyncManager(syncManager: FirestoreSyncManager?) {
+        firestoreSyncManager = syncManager
+    }
+
     val recentMemoriesFlow: Flow<List<MemoryEntryEntity>> = memoryDao.observeRecentMemories(60)
     val memoryCountFlow: Flow<Int> = memoryDao.observeMemoryCount()
 
@@ -390,6 +401,98 @@ class TotalRecallMemoryManager(
                 )
             )
         }
+    }
+
+    suspend fun syncToFirestore(
+        limit: Int = 20,
+        syncManager: FirestoreSyncManager? = firestoreSyncManager
+    ): Int = withContext(Dispatchers.IO) {
+        val client = syncManager ?: return@withContext 0
+        val startMs = System.currentTimeMillis()
+        val entries = memoryDao.getRecentMemories(limit.coerceIn(1, 100))
+        var syncedCount = 0
+        for (entry in entries) {
+            val docId = entry.contentHash.ifBlank { "mem_${entry.id}" }.take(64)
+            val payload = JSONObject().apply {
+                put("ownerId", selfPackageName)
+                put("agentId", "athens-android")
+                put("namespace", entry.sourceType.lowercase(Locale.US))
+                put("title", entry.title)
+                put("content", entry.content)
+                put("sourceType", entry.sourceType)
+                put("sourceAppLabel", entry.sourceAppLabel)
+                put("tags", entry.tags)
+                put("importance", entry.importance)
+                put("contentHash", entry.contentHash)
+                put("createdAt", entry.createdAt)
+                put("updatedAt", entry.updatedAt)
+            }
+            if (client.writeSubAgentMemory(docId, payload).isSuccess) {
+                syncedCount++
+            }
+        }
+        runCatching {
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "MEMORY",
+                    actionName = "sync_to_firestore",
+                    inputPayload = "entries=${entries.size}",
+                    outputPayload = "synced=$syncedCount",
+                    success = syncedCount > 0 || entries.isEmpty(),
+                    durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                )
+            )
+        }
+        syncedCount
+    }
+
+    suspend fun syncFromFirestore(
+        limit: Int = 20,
+        syncManager: FirestoreSyncManager? = firestoreSyncManager
+    ): Int = withContext(Dispatchers.IO) {
+        val client = syncManager ?: return@withContext 0
+        val startMs = System.currentTimeMillis()
+        val remoteDocs = client.listSubAgentMemory(limit.coerceIn(1, 100)).getOrElse { err ->
+            Log.w(TAG, "syncFromFirestore failed: ${err.message}")
+            return@withContext 0
+        }
+        var importedCount = 0
+        for (doc in remoteDocs) {
+            val title = doc.optString("title").ifBlank {
+                doc.optString("agentId", "Cloud Memory")
+            }
+            val content = doc.optString("content")
+            if (content.isBlank()) continue
+            val sourceType = doc.optString("sourceType").ifBlank { "CLOUD_SYNC" }
+            val sourceAppLabel = doc.optString("sourceAppLabel").ifBlank { "ATHENS Cloud" }
+            val tags = doc.optString("tags").ifBlank { "cloud_sync" }
+            val importance = doc.optInt("importance", 2).coerceIn(1, 3)
+
+            val ingestResult = saveManualOrSystemMemory(
+                title = title,
+                content = content,
+                sourceType = sourceType,
+                sourceAppLabel = sourceAppLabel,
+                tags = tags,
+                importance = importance
+            )
+            if (ingestResult is MemoryIngestResult.Stored) {
+                importedCount++
+            }
+        }
+        runCatching {
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "MEMORY",
+                    actionName = "sync_from_firestore",
+                    inputPayload = "remote=${remoteDocs.size}",
+                    outputPayload = "imported=$importedCount",
+                    success = true,
+                    durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                )
+            )
+        }
+        importedCount
     }
 
     private suspend fun linkRelatedMemories(
