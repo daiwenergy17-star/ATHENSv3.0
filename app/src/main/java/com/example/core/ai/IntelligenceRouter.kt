@@ -301,17 +301,10 @@ class IntelligenceRouter(
         var lastCloudException: Exception? = null
         var primaryCloudException: Exception? = null
         val primaryProviderName = settings.activeProvider.name
-        val geminiKey = settings.resolveEffectiveApiKey()
         return runCatching {
             executeFailoverSequence(cloudFailoverOrder(settings)) { candidate ->
             when (candidate) {
                 "GEMINI" -> {
-                    // TASK-010: Skip Gemini entirely unless user explicitly opted into it
-                    val userOptedIntoGemini = settings.activeProvider.name == "GEMINI" ||
-                        settings.secondaryFailoverProvider?.name == "GEMINI"
-                    if (!userOptedIntoGemini) {
-                        throw primaryCloudException ?: lastCloudException ?: IllegalStateException("Cloud providers unavailable — Gemini not selected")
-                    }
                     try {
                         val text = StringBuilder()
                         var completed = ""
