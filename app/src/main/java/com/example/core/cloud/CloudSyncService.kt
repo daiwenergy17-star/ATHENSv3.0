@@ -34,6 +34,13 @@ enum class CloudConnectionState {
     RECONNECTING
 }
 
+data class CloudRealtimeAlert(
+    val type: String,
+    val message: String,
+    val timestampMs: Long = System.currentTimeMillis(),
+    val isCritical: Boolean = true
+)
+
 data class CloudMessageEnvelope(
     val msgId: String = UUID.randomUUID().toString(),
     val ts: Long = System.currentTimeMillis(),
@@ -108,6 +115,7 @@ class CloudSyncService(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sequenceCounter = AtomicLong(0L)
     private val shouldReconnect = AtomicBoolean(false)
+    private val dropAlertEmitted = AtomicBoolean(false)
 
     @Volatile
     private var activeClientId: String = defaultClientId
@@ -131,8 +139,14 @@ class CloudSyncService(
     private val _connectionState = MutableStateFlow(CloudConnectionState.DISCONNECTED)
     val connectionState: StateFlow<CloudConnectionState> = _connectionState.asStateFlow()
 
+    private val _isCloudActive = MutableStateFlow(false)
+    val isCloudActive: StateFlow<Boolean> = _isCloudActive.asStateFlow()
+
     private val _incomingMessages = MutableSharedFlow<CloudMessageEnvelope>(extraBufferCapacity = 64)
     val incomingMessages: SharedFlow<CloudMessageEnvelope> = _incomingMessages.asSharedFlow()
+
+    private val _realtimeAlerts = MutableSharedFlow<CloudRealtimeAlert>(extraBufferCapacity = 32)
+    val realtimeAlerts: SharedFlow<CloudRealtimeAlert> = _realtimeAlerts.asSharedFlow()
 
     fun connect(clientId: String = activeClientId) {
         val sanitizedClientId = clientId.trim().ifBlank { defaultClientId }
@@ -145,6 +159,7 @@ class CloudSyncService(
 
     fun disconnect() {
         shouldReconnect.set(false)
+        dropAlertEmitted.set(false)
         heartbeatJob?.cancel()
         heartbeatJob = null
         reconnectJob?.cancel()
@@ -152,6 +167,7 @@ class CloudSyncService(
         activeWebSocket?.close(NORMAL_CLOSURE_STATUS, "Client disconnect")
         activeWebSocket = null
         reconnectAttempts = 0
+        _isCloudActive.value = false
         _connectionState.value = CloudConnectionState.DISCONNECTED
     }
 
@@ -195,6 +211,9 @@ class CloudSyncService(
         activeWebSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 reconnectAttempts = 0
+                dropAlertEmitted.set(false)
+                lastPongTimestampMs = System.currentTimeMillis()
+                _isCloudActive.value = true
                 _connectionState.value = CloudConnectionState.CONNECTED
                 startHeartbeatLoop()
             }
@@ -202,13 +221,32 @@ class CloudSyncService(
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val parsed = runCatching { JSONObject(text) }.getOrNull() ?: return
                 val envelope = CloudMessageEnvelope.fromJson(parsed)
-                if (envelope.type.equals("pong", ignoreCase = true)) {
-                    lastPongTimestampMs = System.currentTimeMillis()
+                when (envelope.type.lowercase()) {
+                    TYPE_PONG, TYPE_SYSTEM_HEARTBEAT -> {
+                        lastPongTimestampMs = System.currentTimeMillis()
+                        _isCloudActive.value = true
+                    }
+                    TYPE_PRE_SHUTDOWN_ALERT -> {
+                        _isCloudActive.value = false
+                        val alertMessage = envelope.payload.optString("message")
+                            .ifBlank { "Cloud Engine กำลังจะปิดตัวหรือสเกลลง" }
+                        _realtimeAlerts.tryEmit(
+                            CloudRealtimeAlert(
+                                type = TYPE_PRE_SHUTDOWN_ALERT,
+                                message = alertMessage,
+                                timestampMs = System.currentTimeMillis(),
+                                isCritical = true
+                            )
+                        )
+                    }
                 }
                 _incomingMessages.tryEmit(envelope)
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                if (shouldReconnect.get()) {
+                    emitConnectionLostAlert("closing ($code: $reason)")
+                }
                 webSocket.close(NORMAL_CLOSURE_STATUS, null)
             }
 
@@ -221,6 +259,20 @@ class CloudSyncService(
                 handleSocketTermination("failure (${t.message ?: "unknown"})")
             }
         })
+    }
+
+    private fun emitConnectionLostAlert(reason: String) {
+        _isCloudActive.value = false
+        if (dropAlertEmitted.compareAndSet(false, true)) {
+            _realtimeAlerts.tryEmit(
+                CloudRealtimeAlert(
+                    type = TYPE_CONNECTION_LOST,
+                    message = "ขาดการเชื่อมต่อกับ Cloud Engine ($reason) กำลังสลับเป็นโหมดสำรองในเครื่อง",
+                    timestampMs = System.currentTimeMillis(),
+                    isCritical = true
+                )
+            )
+        }
     }
 
     private fun startHeartbeatLoop() {
@@ -244,10 +296,12 @@ class CloudSyncService(
         activeWebSocket = null
 
         if (!shouldReconnect.get()) {
+            _isCloudActive.value = false
             _connectionState.value = CloudConnectionState.DISCONNECTED
             return
         }
 
+        emitConnectionLostAlert(reason)
         _connectionState.value = CloudConnectionState.RECONNECTING
         scheduleReconnect(reason)
     }
@@ -269,6 +323,10 @@ class CloudSyncService(
         private const val TAG = "CloudSyncService"
         private const val NORMAL_CLOSURE_STATUS = 1000
         const val HEARTBEAT_INTERVAL_MS = 15_000L
+        const val TYPE_PONG = "pong"
+        const val TYPE_SYSTEM_HEARTBEAT = "system.heartbeat"
+        const val TYPE_PRE_SHUTDOWN_ALERT = "system.pre_shutdown_alert"
+        const val TYPE_CONNECTION_LOST = "system.connection_lost"
         private const val BASE_RECONNECT_DELAY_MS = 3_000L
         private const val MAX_RECONNECT_DELAY_MS = 30_000L
         private const val MAX_BACKOFF_EXPONENT = 4
