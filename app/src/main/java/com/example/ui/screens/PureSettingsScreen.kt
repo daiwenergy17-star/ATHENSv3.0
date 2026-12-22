@@ -339,26 +339,16 @@ fun PureSettingsScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = SettingsAmber, contentColor = SettingsCanvas),
                         modifier = Modifier.fillMaxWidth().testTag("cloud_sync_models")
                     ) { Text(if (cloudHubState.syncingProvider == selectedKeyProvider) "Syncing..." else "Sync Provider Models") }
-                    // Bug #4: Model picker target selector — choose Primary vs Fast Fallback
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        TextButton(
-                            onClick = { targetFallback = false },
-                            colors = ButtonDefaults.textButtonColors(
-                                contentColor = if (!targetFallback) SettingsAmber else SettingsSecondary
-                            ),
-                            modifier = Modifier.weight(1f).testTag("cloud_model_target_primary")
-                        ) { Text("เป้าหมาย: Primary") }
-                        TextButton(
-                            onClick = { targetFallback = true },
-                            colors = ButtonDefaults.textButtonColors(
-                                contentColor = if (targetFallback) SettingsAmber else SettingsSecondary
-                            ),
-                            modifier = Modifier.weight(1f).testTag("cloud_model_target_fallback")
-                        ) { Text("เป้าหมาย: Fast Fallback") }
-                    }
+                    // Bug #4: Model picker target selector — choose Primary vs Fast Fallback (compact single line)
+                    Text(
+                        text = "เป้าหมายโมเดล: ${if (targetFallback) "Fast Fallback" else "Primary"}",
+                        style = MaterialTheme.typography.labelSmall.copy(color = SettingsAmber),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                            .clickable { targetFallback = !targetFallback }
+                            .testTag("cloud_model_target")
+                    )
                     cloudHubState.providerModelCache[selectedKeyProvider.name].orEmpty().forEachIndexed { index, model ->
                         TextButton(
                             onClick = {
