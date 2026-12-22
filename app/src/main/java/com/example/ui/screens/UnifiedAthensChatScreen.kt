@@ -1481,16 +1481,40 @@ private fun ObsidianGoldDrawerContent(
             Spacer(modifier = Modifier.height(6.dp))
 
             DrawerSectionHeader("SETTINGS")
-            // Bug #5: Consolidate duplicate drawer items — single Settings entry replaces
-            // "AI Engine", "Local Models", "Agent Routing", "Appearance" duplicates.
             DrawerSettingRow(
-                title = "Settings",
-                subtitle = "AI Routing • Cloud Hub • Local Models • Voice • Memory",
-                testTag = "drawer_setting_settings",
+                title = "AI Engine",
+                subtitle = "Local · Cloud",
+                testTag = "drawer_setting_ai_engine",
                 onClick = onOpenSettings
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Settings,
+                    contentDescription = null,
+                    tint = ObsidianGoldPrimary.copy(alpha = 0.68f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            DrawerSettingRow(
+                title = "Local Models",
+                subtitle = "LiteRT · Catalog",
+                testTag = "drawer_setting_local_models",
+                onClick = onOpenModels
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ViewInAr,
+                    contentDescription = null,
+                    tint = ObsidianGoldPrimary.copy(alpha = 0.68f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            DrawerSettingRow(
+                title = "Agent Routing",
+                subtitle = routingSubtitle,
+                testTag = "drawer_setting_agent_routing",
+                onClick = onOpenAgents
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.AltRoute,
                     contentDescription = null,
                     tint = ObsidianGoldPrimary.copy(alpha = 0.68f),
                     modifier = Modifier.size(18.dp)
@@ -1528,6 +1552,19 @@ private fun ObsidianGoldDrawerContent(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Shield,
+                    contentDescription = null,
+                    tint = ObsidianGoldPrimary.copy(alpha = 0.68f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            DrawerSettingRow(
+                title = "Appearance",
+                subtitle = "Obsidian Gold",
+                testTag = "drawer_setting_appearance",
+                onClick = onOpenSettings
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Brush,
                     contentDescription = null,
                     tint = ObsidianGoldPrimary.copy(alpha = 0.68f),
                     modifier = Modifier.size(18.dp)

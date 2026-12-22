@@ -121,8 +121,8 @@ fun PureSettingsScreen(
     var fallbackModelInput by remember(settings.fastFallbackModel) { mutableStateOf(settings.fastFallbackModel) }
 
     // Bug #4: Model picker target selector — Primary vs Fast Fallback
-    enum class ModelTarget { PRIMARY, FAST_FALLBACK }
-    var modelPickerTarget by remember { mutableStateOf(ModelTarget.PRIMARY) }
+    // targetFallback == false → Primary, targetFallback == true → Fast Fallback
+    var targetFallback by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -345,16 +345,16 @@ fun PureSettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         TextButton(
-                            onClick = { modelPickerTarget = ModelTarget.PRIMARY },
+                            onClick = { targetFallback = false },
                             colors = ButtonDefaults.textButtonColors(
-                                contentColor = if (modelPickerTarget == ModelTarget.PRIMARY) SettingsAmber else SettingsSecondary
+                                contentColor = if (!targetFallback) SettingsAmber else SettingsSecondary
                             ),
                             modifier = Modifier.weight(1f).testTag("cloud_model_target_primary")
                         ) { Text("เป้าหมาย: Primary") }
                         TextButton(
-                            onClick = { modelPickerTarget = ModelTarget.FAST_FALLBACK },
+                            onClick = { targetFallback = true },
                             colors = ButtonDefaults.textButtonColors(
-                                contentColor = if (modelPickerTarget == ModelTarget.FAST_FALLBACK) SettingsAmber else SettingsSecondary
+                                contentColor = if (targetFallback) SettingsAmber else SettingsSecondary
                             ),
                             modifier = Modifier.weight(1f).testTag("cloud_model_target_fallback")
                         ) { Text("เป้าหมาย: Fast Fallback") }
@@ -362,7 +362,7 @@ fun PureSettingsScreen(
                     cloudHubState.providerModelCache[selectedKeyProvider.name].orEmpty().forEachIndexed { index, model ->
                         TextButton(
                             onClick = {
-                                if (modelPickerTarget == ModelTarget.PRIMARY) {
+                                if (!targetFallback) {
                                     primaryModelInput = model
                                     onSelectPrimaryModel(model)
                                 } else {

@@ -296,31 +296,45 @@ class IntelligenceRouter(
             ).orEmpty()
         }.getOrDefault("")
         val systemPrompt = AthensPersona.buildSystemInstruction(settings.witLevel, memoryContext)
+        // Track cloud failures so we can skip LITERT when cloud already failed and local is not loaded
+        var cloudFailed = false
+        var lastCloudException: Exception? = null
         return executeFailoverSequence(cloudFailoverOrder(settings)) { candidate ->
             when (candidate) {
                 "GEMINI" -> {
-                    val text = StringBuilder()
-                    var completed = ""
-                    geminiRestClient.streamConversation(
-                        apiKey = settings.resolveEffectiveApiKey(),
-                        modelId = settings.geminiModelId,
-                        witLevel = settings.witLevel,
-                        history = history,
-                        userPrompt = prompt,
-                        automaticToolCalling = settings.automaticToolCalling,
-                        memoryContext = memoryContext
-                    ).collect { event ->
-                        when (event) {
-                            is CloudStreamEvent.TextDelta -> text.append(event.chunk)
-                            is CloudStreamEvent.Completed -> completed = event.fullText
-                            else -> Unit
+                    try {
+                        val text = StringBuilder()
+                        var completed = ""
+                        geminiRestClient.streamConversation(
+                            apiKey = settings.resolveEffectiveApiKey(),
+                            modelId = settings.geminiModelId,
+                            witLevel = settings.witLevel,
+                            history = history,
+                            userPrompt = prompt,
+                            automaticToolCalling = settings.automaticToolCalling,
+                            memoryContext = memoryContext
+                        ).collect { event ->
+                            when (event) {
+                                is CloudStreamEvent.TextDelta -> text.append(event.chunk)
+                                is CloudStreamEvent.Completed -> completed = event.fullText
+                                else -> Unit
+                            }
                         }
-                    }
-                    completed.ifBlank { text.toString() }.ifBlank {
-                        throw IllegalStateException("Gemini returned an empty response")
+                        completed.ifBlank { text.toString() }.ifBlank {
+                            throw IllegalStateException("Gemini returned an empty response")
+                        }
+                    } catch (e: Exception) {
+                        cloudFailed = true
+                        lastCloudException = e
+                        throw e
                     }
                 }
                 "LITERT" -> {
+                    // Bug #1 surgical fix: if cloud already failed and local LiteRT-LM is not loaded,
+                    // skip LITERT so the real cloud error propagates instead of "LiteRT-LM is not loaded"
+                    if (cloudFailed && !localInferenceEngine.state.value.isLoaded) {
+                        throw lastCloudException ?: IllegalStateException("LiteRT-LM is not loaded")
+                    }
                     check(localInferenceEngine.state.value.isLoaded) { "LiteRT-LM is not loaded" }
                     val output = StringBuilder()
                     localInferenceEngine.streamPrompt(prompt, settings.witLevel, settings.automaticToolCalling).collect { event ->
@@ -333,27 +347,33 @@ class IntelligenceRouter(
                     output.toString().ifBlank { throw IllegalStateException("LiteRT-LM returned no output") }
                 }
                 else -> {
-                    val provider = CloudProviderPreset.entries.firstOrNull { it.name == candidate }
-                        ?: throw IllegalArgumentException("Unknown cloud provider")
-                    val client = resolvedUniversalCloudClient
-                    val key = preferences.getCloudProviderApiKey(provider)
-                    val base = if (provider == CloudProviderPreset.CUSTOM_OPENAI) settings.customCloudBaseUrl else provider.defaultBaseUrl
-                    check(!provider.requiresApiKey || key.isNotBlank()) { "Provider API key is unavailable" }
-                    val messages = history.takeLast(12).map {
-                        CloudChatMessage(if (it.role.equals("model", true)) "assistant" else it.role, it.content)
-                    } + CloudChatMessage("user", prompt)
-                    val effectiveModel = settings.primaryModel.takeIf { it.isNotBlank() }
-                        ?: settings.providerModelCache[provider.name]?.firstOrNull()
-                        ?: provider.defaultModel
-                    client.chat(CloudChatRequest(
-                        provider = provider,
-                        model = effectiveModel,
-                        messages = messages,
-                        baseUrl = base,
-                        apiKey = key,
-                        systemPrompt = systemPrompt,
-                        fallbackModel = settings.fastFallbackModel
-                    )).text
+                    try {
+                        val provider = CloudProviderPreset.entries.firstOrNull { it.name == candidate }
+                            ?: throw IllegalArgumentException("Unknown cloud provider")
+                        val client = resolvedUniversalCloudClient
+                        val key = preferences.getCloudProviderApiKey(provider)
+                        val base = if (provider == CloudProviderPreset.CUSTOM_OPENAI) settings.customCloudBaseUrl else provider.defaultBaseUrl
+                        check(!provider.requiresApiKey || key.isNotBlank()) { "Provider API key is unavailable" }
+                        val messages = history.takeLast(12).map {
+                            CloudChatMessage(if (it.role.equals("model", true)) "assistant" else it.role, it.content)
+                        } + CloudChatMessage("user", prompt)
+                        val effectiveModel = settings.primaryModel.takeIf { it.isNotBlank() }
+                            ?: settings.providerModelCache[provider.name]?.firstOrNull()
+                            ?: provider.defaultModel
+                        client.chat(CloudChatRequest(
+                            provider = provider,
+                            model = effectiveModel,
+                            messages = messages,
+                            baseUrl = base,
+                            apiKey = key,
+                            systemPrompt = systemPrompt,
+                            fallbackModel = settings.fastFallbackModel
+                        )).text
+                    } catch (e: Exception) {
+                        cloudFailed = true
+                        lastCloudException = e
+                        throw e
+                    }
                 }
             }
         }
@@ -373,9 +393,9 @@ internal fun cloudFailoverOrder(settings: SovereignSettings): List<String> {
         settings.secondaryFailoverProvider?.takeIf { it != settings.activeProvider && ready(it) }?.let { add(it.name) }
     }
     return if (settings.cloudRoutingPriority == CloudRoutingPriority.UNIVERSAL_HUB_FIRST) {
-        hub + (if (settings.hasValidGeminiKey) listOf("GEMINI") else emptyList())
+        hub + (if (settings.hasValidGeminiKey) listOf("GEMINI") else emptyList()) + "LITERT"
     } else {
-        (if (settings.hasValidGeminiKey) listOf("GEMINI") else emptyList()) + hub
+        (if (settings.hasValidGeminiKey) listOf("GEMINI") else emptyList()) + hub + "LITERT"
     }
 }
 
