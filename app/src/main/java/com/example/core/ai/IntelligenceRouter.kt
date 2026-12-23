@@ -164,13 +164,18 @@ class IntelligenceRouter(
                 ResolvedEngine.CLOUD_GEMINI -> {
                     val pendingVisual = sensoryCortexManager?.peekPendingAttachment()
                     val lastVisualSummary = sensoryCortexManager?.snapshot?.value?.lastVisualSummary.orEmpty()
-                    val memoryContext = runCatching {
-                        totalRecallMemoryManager?.buildCrossContextBlock(
-                            userPrompt = prompt,
-                            activeVisualSummary = lastVisualSummary,
-                            pendingVisualSource = pendingVisual?.sourceType
-                        ).orEmpty()
-                    }.getOrDefault("")
+                    // Suppress memory context for trivial greetings/pings (short-prompt guard)
+                    val memoryContext = if (AthensPersona.shouldSuppressMemoryContext(prompt)) {
+                        ""
+                    } else {
+                        runCatching {
+                            totalRecallMemoryManager?.buildCrossContextBlock(
+                                userPrompt = prompt,
+                                activeVisualSummary = lastVisualSummary,
+                                pendingVisualSource = pendingVisual?.sourceType
+                            ).orEmpty()
+                        }.getOrDefault("")
+                    }
 
                     geminiRestClient.streamConversation(
                         apiKey = settings.resolveEffectiveApiKey(),
@@ -220,13 +225,18 @@ class IntelligenceRouter(
                 ResolvedEngine.LOCAL_LITERT -> {
                     // LOCAL receives bounded text history (max 2 turns x 250 chars) and constructs ChatML in Kotlin.
                     // No Conversation/Jinja rendering occurs at the LiteRT-LM boundary.
-                    val localMemoryContext = runCatching {
-                        totalRecallMemoryManager?.buildCrossContextBlock(
-                            userPrompt = prompt,
-                            activeVisualSummary = sensoryCortexManager?.snapshot?.value?.lastVisualSummary.orEmpty(),
-                            maxChars = 300
-                        ).orEmpty()
-                    }.getOrDefault("")
+                    // Suppress memory context for trivial greetings/pings (short-prompt guard)
+                    val localMemoryContext = if (AthensPersona.shouldSuppressMemoryContext(prompt)) {
+                        ""
+                    } else {
+                        runCatching {
+                            totalRecallMemoryManager?.buildCrossContextBlock(
+                                userPrompt = prompt,
+                                activeVisualSummary = sensoryCortexManager?.snapshot?.value?.lastVisualSummary.orEmpty(),
+                                maxChars = 300
+                            ).orEmpty()
+                        }.getOrDefault("")
+                    }
                     val localPlainTextPrompt = runCatching { prompt.trim() }.getOrDefault("")
                     val localHistory = history
                         .filter { message ->
@@ -288,14 +298,19 @@ class IntelligenceRouter(
     private suspend fun executeUniversalFailover(prompt: String, history: List<ChatMessageEntity>, settings: SovereignSettings): String {
         val pendingVisual = sensoryCortexManager?.peekPendingAttachment()
         val lastVisualSummary = sensoryCortexManager?.snapshot?.value?.lastVisualSummary.orEmpty()
-        val memoryContext = runCatching {
-            totalRecallMemoryManager?.buildCrossContextBlock(
-                userPrompt = prompt,
-                activeVisualSummary = lastVisualSummary,
-                pendingVisualSource = pendingVisual?.sourceType
-            ).orEmpty()
-        }.getOrDefault("")
-        val systemPrompt = AthensPersona.buildSystemInstruction(settings.witLevel, memoryContext)
+        // Suppress memory context for trivial greetings/pings (short-prompt guard)
+        val memoryContext = if (AthensPersona.shouldSuppressMemoryContext(prompt)) {
+            ""
+        } else {
+            runCatching {
+                totalRecallMemoryManager?.buildCrossContextBlock(
+                    userPrompt = prompt,
+                    activeVisualSummary = lastVisualSummary,
+                    pendingVisualSource = pendingVisual?.sourceType
+                ).orEmpty()
+            }.getOrDefault("")
+        }
+        val systemPrompt = AthensPersona.buildSystemInstruction(settings.witLevel, memoryContext, prompt = prompt)
         // Track cloud failures separately so Gemini 404 doesn't mask the real primary provider error
         var cloudFailed = false
         var lastCloudException: Exception? = null

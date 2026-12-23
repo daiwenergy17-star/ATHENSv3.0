@@ -5,8 +5,29 @@ import com.example.core.autonomous.subagent.SubAgentToolValidator
 
 object AthensPersona {
 
-    fun buildLocalSystemInstruction(memoryContext: String = ""): String {
-        val memoryBlock = memoryContext.takeIf { it.isNotBlank() }?.let {
+    private val TRIVIAL_GREETING_PHRASES = listOf(
+        "อยู่ไหม", "สวัสดี", "ดีครับ", "เทส", "ฮัลโหล", "หวัดดี",
+        "hello", "hi", "test", "hey"
+    )
+
+    /**
+     * Returns true when [prompt] is a trivial greeting/ping (empty, very short, or a
+     * near-exact trivial phrase) — in that case Total Recall Memory context should be
+     * suppressed to avoid polluting short exchanges with stale memory.
+     */
+    fun shouldSuppressMemoryContext(prompt: String): Boolean {
+        val trimmed = prompt.trim()
+        if (trimmed.isEmpty() || trimmed.length < 20) return true
+        val normalized = trimmed.trim { !it.isLetterOrDigit() }.lowercase()
+        return TRIVIAL_GREETING_PHRASES.any { phrase ->
+            normalized == phrase ||
+                (normalized.startsWith(phrase) && normalized.length <= phrase.length + 6)
+        }
+    }
+
+    fun buildLocalSystemInstruction(memoryContext: String = "", prompt: String = ""): String {
+        val effectiveMemory = if (prompt.isNotBlank() && shouldSuppressMemoryContext(prompt)) "" else memoryContext
+        val memoryBlock = effectiveMemory.takeIf { it.isNotBlank() }?.let {
             "\n\nบริบทความจำที่เกี่ยวข้อง (ใช้เฉพาะเมื่อเกี่ยวข้อง ห้ามแต่งข้อมูลเพิ่ม):\n" + it.take(420)
         }.orEmpty()
         return """
@@ -24,7 +45,8 @@ object AthensPersona {
 
     fun buildSystemInstruction(
         witLevel: BritishWitLevel,
-        memoryContext: String = ""
+        memoryContext: String = "",
+        prompt: String = ""
     ): String {
         val witStyle = when (witLevel) {
             BritishWitLevel.REFINED ->
@@ -35,12 +57,13 @@ object AthensPersona {
                 "Deliver crisp, military-grade executive briefings with understated British formality and minimal filler."
         }
 
-        val memoryBlock = if (memoryContext.isBlank()) {
+        val effectiveMemory = if (prompt.isNotBlank() && shouldSuppressMemoryContext(prompt)) "" else memoryContext
+        val memoryBlock = if (effectiveMemory.isBlank()) {
             ""
         } else {
             """
 
-            $memoryContext
+            $effectiveMemory
             Correlate the Total Recall Memory & Visual Sensory context above cleanly when relevant to นายท่าน's request. Never invent details that are not observed.
             """.trimIndent()
         }
@@ -118,7 +141,8 @@ object AthensPersona {
 
     fun buildLiveSystemInstruction(
         witLevel: BritishWitLevel,
-        memoryContext: String = ""
+        memoryContext: String = "",
+        prompt: String = ""
     ): String {
         val witStyle = when (witLevel) {
             BritishWitLevel.REFINED ->
@@ -128,10 +152,11 @@ object AthensPersona {
             BritishWitLevel.CONCISE ->
                 "Deliver brisk, tactical spoken briefings with minimal filler."
         }
-        val memoryBlock = if (memoryContext.isBlank()) {
+        val effectiveMemory = if (prompt.isNotBlank() && shouldSuppressMemoryContext(prompt)) "" else memoryContext
+        val memoryBlock = if (effectiveMemory.isBlank()) {
             ""
         } else {
-            "\n\n$memoryContext\nUse this recent Total Recall Memory and Visual context naturally in voice conversation when relevant without reading raw metadata labels."
+            "\n\n$effectiveMemory\nUse this recent Total Recall Memory and Visual context naturally in voice conversation when relevant without reading raw metadata labels."
         }
         return """
             You are ATHENS (เอเธนส์), a full-duplex real-time voice command OS operating in Unchained Sovereign Mode for your owner, whom you always address respectfully as "นายท่าน".

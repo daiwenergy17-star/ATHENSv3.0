@@ -639,7 +639,10 @@ fun UnifiedAthensChatContent(
                             failoverState = failoverState,
                             cards = holographicCards
                         )
-                        if (show3dHud || failoverState.isAlerting) {
+                        // Compact inline sphere only outside the fullscreen Z.E.R.O. HUD, so exactly
+                        // one "neural_sphere_hud_panel" node exists at any time (mutually exclusive
+                        // with the fullscreen overlay below).
+                        if (!show3dHud && (failoverState.isAlerting || failoverState.isFallbackLocalMode)) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -660,6 +663,16 @@ fun UnifiedAthensChatContent(
                                     activeSubAgentStatus = statusSubtitle.ifBlank { readinessLabel },
                                     isShutdownAlerting = failoverState.isAlerting,
                                     shutdownAlertMessage = failoverState.lastAlertMessage,
+                                    userTranscript = messages.lastOrNull { it.role == "user" }?.content.orEmpty(),
+                                    assistantSummary = messages.lastOrNull { it.role != "user" }?.content.orEmpty(),
+                                    isSpeaking = isSpeaking,
+                                    heroMetricValue = memoryCount.toString(),
+                                    heroMetricUnit = "MEM NODES",
+                                    statLines = listOf(
+                                        "MESSAGES" to messages.size.toString(),
+                                        "MEMORY" to memoryCount.toString(),
+                                        "ENGINE" to readinessLabel
+                                    ),
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -1240,6 +1253,74 @@ fun UnifiedAthensChatContent(
                         .background(ObsidianBlack)
                         .align(Alignment.Center)
                 )
+            }
+
+            // Z.E.R.O. Fullscreen 3D HUD Command Center — covers the entire screen
+            // (including the top bar) while show3dHud is active.
+            if (show3dHud) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(ObsidianBlack)
+                        .testTag("athens_3d_hud_fullscreen")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("neural_sphere_hud_panel")
+                    ) {
+                        NeuralSphereView(
+                            audioRmsNormalized = liveMicAmplitude,
+                            activeSubAgentRole = "System Ops",
+                            activeSubAgentStatus = statusSubtitle.ifBlank { readinessLabel },
+                            isShutdownAlerting = failoverState.isAlerting,
+                            shutdownAlertMessage = failoverState.lastAlertMessage,
+                            userTranscript = messages.lastOrNull { it.role == "user" }?.content.orEmpty(),
+                            assistantSummary = messages.lastOrNull { it.role != "user" }?.content.orEmpty(),
+                            isSpeaking = isSpeaking,
+                            heroMetricValue = memoryCount.toString(),
+                            heroMetricUnit = "MEM NODES",
+                            statLines = listOf(
+                                "MESSAGES" to messages.size.toString(),
+                                "MEMORY" to memoryCount.toString(),
+                                "ENGINE" to readinessLabel
+                            ),
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    Surface(
+                        onClick = { show3dHud = false },
+                        shape = RoundedCornerShape(999.dp),
+                        color = ObsidianSurface.copy(alpha = 0.85f),
+                        border = BorderStroke(0.9.dp, ObsidianGoldPrimary.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(16.dp)
+                            .testTag("close_3d_hud_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Exit 3D HUD",
+                                tint = ObsidianTextPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "EXIT 3D HUD",
+                                color = ObsidianTextPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.8.sp
+                            )
+                        }
+                    }
+                }
             }
         }
     }

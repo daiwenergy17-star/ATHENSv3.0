@@ -492,6 +492,8 @@ object MarkdownSanitizer {
 
     fun stripForSpeech(markdown: String): String {
         return markdown
+            // แปลงชื่อ ATHENS (ทุกกรณี) เป็นการออกเสียงภาษาไทยก่อนตัด markup อื่น
+            .replace(Regex("(?i)\\bATHENS\\b"), "เอเธนส์")
             .replace(markdownLinkRegex, "$1")
             .replace(codeFenceRegex, " ")
             .replace(unclosedFenceRegex, " ")
@@ -504,6 +506,8 @@ object MarkdownSanitizer {
             .replace("__", "")
             // ตัดสตริงต่อท้ายชื่อไฟล์โมデルเทคนิค เช่น _multi-prefill-seq, _q8, _ekv4096
             .replace(Regex("(_(multi-prefill-seq|q8|ekv4096))\\b"), "")
+            // ตัดโทเคน identifier แบบ snake_case ทั้งก้อน (เช่น get_device_telemetry, run_protocol)
+            .replace(Regex("\\b[a-zA-Z][a-zA-Z0-9]*(?:_[a-zA-Z0-9]+)+\\b"), " ")
             // แปลงเครื่องหมาย _ ที่เหลือเป็นช่องว่างก่อนส่งอ่านออกเสียง
             .replace("_", " ")
             .replace(strayMarkdownCharsRegex, "")

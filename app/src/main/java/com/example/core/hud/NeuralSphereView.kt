@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import org.json.JSONArray
 import org.json.JSONObject
 
 private const val NEURAL_SPHERE_ASSET_URL = "file:///android_asset/hud/neural_sphere.html"
@@ -26,6 +27,12 @@ fun NeuralSphereView(
     activeSubAgentStatus: String = "Active",
     isShutdownAlerting: Boolean = false,
     shutdownAlertMessage: String = "",
+    userTranscript: String = "",
+    assistantSummary: String = "",
+    isSpeaking: Boolean = false,
+    heroMetricValue: String = "",
+    heroMetricUnit: String = "",
+    statLines: List<Pair<String, String>> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -56,6 +63,41 @@ fun NeuralSphereView(
                 "window.triggerShutdownAlert($isShutdownAlerting, $escapedMsg);",
                 null
             )
+        }
+    }
+
+    LaunchedEffect(userTranscript, isPageReady) {
+        if (isPageReady) {
+            webViewRef?.evaluateJavascript(
+                "window.setUserTranscript(" + JSONObject.quote(userTranscript) + ");",
+                null
+            )
+        }
+    }
+
+    LaunchedEffect(isSpeaking, isPageReady) {
+        if (isPageReady) {
+            webViewRef?.evaluateJavascript("window.setHudSpeaking($isSpeaking);", null)
+        }
+    }
+
+    LaunchedEffect(isSpeaking, assistantSummary, userTranscript, isPageReady) {
+        if (isPageReady && isSpeaking) {
+            val statsArray = JSONArray()
+            statLines.forEach { (label, value) ->
+                statsArray.put(JSONObject().put("label", label).put("value", value))
+            }
+            val payload = JSONObject()
+                .put("heroLabel", "NEURAL SYNC")
+                .put("heroValue", heroMetricValue.ifBlank { "—" })
+                .put("heroUnit", heroMetricUnit)
+                .put("stats", statsArray)
+                .put(
+                    "summary",
+                    assistantSummary.trim().take(160).ifBlank { "Neural sync in progress…" }
+                )
+            val json = JSONObject.quote(payload.toString())
+            webViewRef?.evaluateJavascript("window.spawnSyncedCards($json);", null)
         }
     }
 

@@ -709,6 +709,10 @@ class VoiceCortexCoordinator(
     }
 
     private fun enqueueSpeechSegment(cleanText: String) {
+        // Chokepoint กลางทาง: ทุกข้อความที่จะเข้า TTS ต้องผ่าน sanitizer ก่อนเสมอ
+        val sanitized = MarkdownSanitizer.stripForSpeech(cleanText)
+        if (sanitized.isBlank()) return
+
         val tts = textToSpeech
         if (tts == null || !_state.value.ttsReady) return
 
@@ -727,7 +731,7 @@ class VoiceCortexCoordinator(
                 }
                 tts.setSpeechRate(lastAppliedSpeechRate)
                 tts.setPitch(lastAppliedPitch)
-                tts.speak(cleanText, TextToSpeech.QUEUE_ADD, null, utteranceId)
+                tts.speak(sanitized, TextToSpeech.QUEUE_ADD, null, utteranceId)
             }.onFailure {
                 pendingUtterances.remove(utteranceId)
                 evaluateSpeechDrain()
