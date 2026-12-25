@@ -183,7 +183,7 @@ class ClosedLoopSwarmAndToolScopeTest {
             listOf("Researcher", "Builder", "Verifier", "Builder", "Verifier", "Builder", "Verifier"),
             report.stageResults.map { it.agentName }
         )
-        assertTrue(report.errorMessage.orBlank().isNotBlank())
+        assertTrue(report.errorMessage?.orEmpty().isNotBlank())
         assertFalse(orchestrator.runState.value.isRunning)
     }
 

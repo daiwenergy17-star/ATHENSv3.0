@@ -1,6 +1,7 @@
 package com.example.core.ai
 
 import android.os.SystemClock
+import kotlin.text.Regex
 import com.example.core.memory.TotalRecallMemoryManager
 import com.example.core.ai.CloudChatMessage
 import com.example.core.ai.CloudChatRequest
@@ -492,7 +493,14 @@ private val DEVICE_STATUS_KEYWORDS = listOf(
 
 internal fun isDeviceStatusQuery(prompt: String): Boolean {
     val lower = prompt.lowercase()
-    return DEVICE_STATUS_KEYWORDS.any { lower.contains(it) }
+    return DEVICE_STATUS_KEYWORDS.any { keyword ->
+        if (keyword.contains(" ")) {
+            lower.contains(keyword) // multi-word phrase: substring match is safe
+        } else {
+            // single word: word boundary so "ram" does not match program/camera/telegram/etc.
+            Regex("\\b${Regex.escape(keyword)}\\b").containsMatchIn(lower)
+        }
+    }
 }
 
 internal fun buildDeterministicDeviceAnswer(t: DeviceTelemetrySnapshot): String {

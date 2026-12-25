@@ -571,7 +571,7 @@ class SubAgentOrchestrator(
 
         resetRunStateIfMatching(runId)
 
-        return ClosedLoopSwarmReport(
+        return@withContext ClosedLoopSwarmReport(
             runId = runId,
             goal = cleanGoal,
             success = verdictPass,
