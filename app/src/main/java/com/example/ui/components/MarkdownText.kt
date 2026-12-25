@@ -492,7 +492,7 @@ object MarkdownSanitizer {
 
     fun stripForSpeech(markdown: String): String {
         return markdown
-            // แปลงชื่อ ATHENS (ทุกกรณี) เป็นการออกเสียงภาษาไทยก่อนตัด markup อื่น
+            // แปลงชื่อ ATHENS (ทุกกรณี) เป็นการอ่านออกเสียงภาษาไทยก่อนตัด markup อื่น
             .replace(Regex("(?i)\\bATHENS\\b"), "เอเธนส์")
             .replace(markdownLinkRegex, "$1")
             .replace(codeFenceRegex, " ")

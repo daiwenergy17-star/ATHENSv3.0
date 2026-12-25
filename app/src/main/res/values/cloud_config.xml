@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="athens_cloud_base_url" translatable="false">https://athens-engine-vjz7vtotwa-de.a.run.app</string>
-    <string name="athens_cloud_ws_url" translatable="false">wss://athens-engine-vjz7vtotwa-de.a.run.app/ws</string>
-    <string name="athens_cloud_mcp_url" translatable="false">https://athens-engine-vjz7vtotwa-de.a.run.app/mcp</string>
-    <string name="athens_firebase_project_id" translatable="false">waking-inn-mfx4d</string>
-    <string name="athens_firestore_db_id" translatable="false">athens-db</string>
-</resources>

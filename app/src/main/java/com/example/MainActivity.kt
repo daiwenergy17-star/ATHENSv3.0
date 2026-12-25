@@ -109,10 +109,6 @@ class MainActivity : ComponentActivity() {
             Shizuku.addBinderReceivedListenerSticky(shizukuBinderListener)
         }
         val app = application as AthensApplication
-        if (!isRunningUnderTest()) {
-            app.container.cloudSyncService.connect()
-            app.container.failoverManager.startMonitoring()
-        }
         setContent {
             AthensTheme {
                 val viewModel: AthensViewModel = viewModel(
@@ -145,11 +141,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (!isRunningUnderTest()) {
-            val app = application as? AthensApplication
-            runCatching { app?.container?.failoverManager?.stopMonitoring() }
-            runCatching { app?.container?.cloudSyncService?.disconnect() }
-        }
         runCatching {
             Shizuku.removeBinderReceivedListener(shizukuBinderListener)
             Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
@@ -159,16 +150,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_STUDIO = "extra_open_studio"
-
-        internal fun isRunningUnderTest(): Boolean {
-            if (Build.FINGERPRINT.orEmpty().equals("robolectric", ignoreCase = true)) {
-                return true
-            }
-            return runCatching {
-                Class.forName("org.robolectric.Robolectric")
-                true
-            }.getOrDefault(false)
-        }
 
         internal fun shouldConsumeStudioLaunchIntent(
             intent: Intent?,

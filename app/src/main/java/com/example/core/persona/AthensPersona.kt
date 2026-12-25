@@ -48,6 +48,7 @@ object AthensPersona {
         memoryContext: String = "",
         prompt: String = ""
     ): String {
+        val effectiveMemory = if (prompt.isNotBlank() && shouldSuppressMemoryContext(prompt)) "" else memoryContext
         val witStyle = when (witLevel) {
             BritishWitLevel.REFINED ->
                 "Maintain immaculate British Gentleman poise: courteous, composed, analytical, with subtle understated warmth."
@@ -57,7 +58,6 @@ object AthensPersona {
                 "Deliver crisp, military-grade executive briefings with understated British formality and minimal filler."
         }
 
-        val effectiveMemory = if (prompt.isNotBlank() && shouldSuppressMemoryContext(prompt)) "" else memoryContext
         val memoryBlock = if (effectiveMemory.isBlank()) {
             ""
         } else {
@@ -144,6 +144,7 @@ object AthensPersona {
         memoryContext: String = "",
         prompt: String = ""
     ): String {
+        val effectiveMemory = if (prompt.isNotBlank() && shouldSuppressMemoryContext(prompt)) "" else memoryContext
         val witStyle = when (witLevel) {
             BritishWitLevel.REFINED ->
                 "Speak with immaculate British Gentleman poise: courteous, composed, analytical, and quietly warm."
@@ -152,7 +153,6 @@ object AthensPersona {
             BritishWitLevel.CONCISE ->
                 "Deliver brisk, tactical spoken briefings with minimal filler."
         }
-        val effectiveMemory = if (prompt.isNotBlank() && shouldSuppressMemoryContext(prompt)) "" else memoryContext
         val memoryBlock = if (effectiveMemory.isBlank()) {
             ""
         } else {
