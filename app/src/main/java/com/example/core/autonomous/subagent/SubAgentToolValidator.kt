@@ -14,7 +14,8 @@ object SubAgentToolValidator {
         "delegate_to_sub_agents",
         "create_sub_agent",
         "delete_sub_agent",
-        "cancel_sub_agents"
+        "cancel_sub_agents",
+        "run_closed_loop_swarm"
     )
 
     fun validateAllowedTools(

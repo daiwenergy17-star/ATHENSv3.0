@@ -58,3 +58,16 @@ data class SubAgentMissionReport(
     val cancelled: Boolean = false,
     val errorMessage: String? = null
 )
+
+data class ClosedLoopSwarmReport(
+    val runId: String,
+    val goal: String,
+    val success: Boolean,
+    val verdict: String,
+    val revisionRounds: Int,
+    val maxRevisionRounds: Int,
+    val stageResults: List<SubAgentResult>,
+    val synthesizedAnswer: String,
+    val durationMs: Long,
+    val errorMessage: String? = null
+)

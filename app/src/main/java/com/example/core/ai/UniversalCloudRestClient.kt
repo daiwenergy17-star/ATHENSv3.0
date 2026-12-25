@@ -46,7 +46,8 @@ data class CloudChatRequest(
     val systemPrompt: String = "",
     val fallbackModel: String = "",
     val maxTokens: Int = 4096,
-    val maxToolRounds: Int = 5
+    val maxToolRounds: Int = 5,
+    val allowedToolNames: Set<String>? = null
 )
 
 data class CloudChatResponse(
@@ -131,15 +132,39 @@ class UniversalCloudRestClient(
         var round = 0
         var lastText = ""
         val reasoningParts = mutableListOf<String>()
+        val toolEvents = mutableListOf<ToolExecutionEvent>()
         var reasoning = ""
         while (round <= request.maxToolRounds.coerceIn(0, MAX_TOOL_ROUNDS)) {
-            val tools = UniversalToolSchemaAdapter.toOpenAiTools(toolDeclarations)
-            val includeTools = toolRegistry != null || toolExecutor != null
+            val rawTools = scopedToolDeclarations(request)
+            val includeTools = rawTools.isNotEmpty() && (toolRegistry != null || toolExecutor != null)
+            val tools = UniversalToolSchemaAdapter.toOpenAiTools(rawTools)
             val body = openAiBody(model, history, if (includeTools) tools else null)
-            val responseText = postWithFallback(
-                request.provider, baseUrl, request.apiKey, model, request.fallbackModel,
-                "/chat/completions", body
-            )
+            val responseText = try {
+                postWithFallback(
+                    request.provider, baseUrl, request.apiKey, model, request.fallbackModel,
+                    "/chat/completions", body
+                )
+            } catch (e: CloudHttpException) {
+                if (!isPayloadTooLarge(e.statusCode, e.message.orEmpty())) throw e
+                // 413: drop to 5 core tools, then to no tools as a last resort.
+                val fiveCore = selectCoreOnlyTools(declarationsFromGemini(rawTools), 5)
+                val retryTools = if (fiveCore.isNotEmpty() && (toolRegistry != null || toolExecutor != null)) {
+                    UniversalToolSchemaAdapter.toOpenAiTools(geminiFromDeclarations(fiveCore))
+                } else null
+                val retryBody = openAiBody(model, history, retryTools)
+                try {
+                    postWithFallback(
+                        request.provider, baseUrl, request.apiKey, model, request.fallbackModel,
+                        "/chat/completions", retryBody
+                    )
+                } catch (e2: CloudHttpException) {
+                    if (!isPayloadTooLarge(e2.statusCode, e2.message.orEmpty())) throw e2
+                    postWithFallback(
+                        request.provider, baseUrl, request.apiKey, model, request.fallbackModel,
+                        "/chat/completions", openAiBody(model, history, null)
+                    )
+                }
+            }
             val response = Json.parseToJsonElement(responseText).jsonObject
             val choice = response["choices"]?.jsonArray?.firstOrNull()?.jsonObject
                 ?: throw IOException("Cloud response did not contain choices")
@@ -155,7 +180,7 @@ class UniversalCloudRestClient(
             val calls = message["tool_calls"]?.let { runCatching { it.jsonArray }.getOrNull() }
                 ?: JsonArray(emptyList())
             if (calls.isEmpty() || round == request.maxToolRounds.coerceIn(0, MAX_TOOL_ROUNDS)) {
-                return CloudChatResponse(cleanText, reasoning, model, round)
+                return CloudChatResponse(finalizeCloudAnswer(cleanText, toolEvents), reasoning, model, round)
             }
             history += buildJsonObject {
                 put("role", "assistant")
@@ -168,7 +193,8 @@ class UniversalCloudRestClient(
                 val name = function["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val rawArgs = function["arguments"]?.let(::extractText).orEmpty()
                 val args = parseToolArguments(rawArgs)
-                val result = executeTool(name, args)
+                val result = executeScopedTool(request, name, args)
+                toolEvents += result
                 history += buildJsonObject {
                     put("role", "tool")
                     put("tool_call_id", call["id"]?.jsonPrimitive?.contentOrNull.orEmpty())
@@ -177,7 +203,7 @@ class UniversalCloudRestClient(
             }
             round++
         }
-        return CloudChatResponse(removeThinkBlocks(lastText), reasoning, model, round)
+        return CloudChatResponse(finalizeCloudAnswer(removeThinkBlocks(lastText), toolEvents), reasoning, model, round)
     }
 
     private suspend fun chatAnthropic(
@@ -190,10 +216,12 @@ class UniversalCloudRestClient(
         var round = 0
         var lastText = ""
         val reasoningParts = mutableListOf<String>()
+        val toolEvents = mutableListOf<ToolExecutionEvent>()
         var reasoning = ""
         while (round <= request.maxToolRounds.coerceIn(0, MAX_TOOL_ROUNDS)) {
-            val tools = UniversalToolSchemaAdapter.toAnthropicTools(toolDeclarations)
-            val includeTools = toolRegistry != null || toolExecutor != null
+            val effectiveTools = scopedToolDeclarations(request)
+            val includeTools = effectiveTools.isNotEmpty() && (toolRegistry != null || toolExecutor != null)
+            val tools = UniversalToolSchemaAdapter.toAnthropicTools(effectiveTools)
             val body = anthropicBody(
                 model = model,
                 messages = messages,
@@ -223,7 +251,7 @@ class UniversalCloudRestClient(
             reasoningParts += thinkingParts
             reasoning = reasoningParts.joinToString("\n")
             if (toolUses.isEmpty() || round == request.maxToolRounds.coerceIn(0, MAX_TOOL_ROUNDS)) {
-                return CloudChatResponse(lastText, reasoning, model, round)
+                return CloudChatResponse(finalizeCloudAnswer(lastText, toolEvents), reasoning, model, round)
             }
             // Anthropic requires tool_use in an assistant turn and matching tool_result in the next user turn.
             messages += buildJsonObject {
@@ -235,7 +263,8 @@ class UniversalCloudRestClient(
                     val name = tool["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     val id = tool["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     val input = tool["input"] as? JsonObject ?: buildJsonObject {}
-                    val result = executeTool(name, input)
+                    val result = executeScopedTool(request, name, input)
+                    toolEvents += result
                     add(buildJsonObject {
                         put("type", "tool_result")
                         put("tool_use_id", id)
@@ -249,7 +278,7 @@ class UniversalCloudRestClient(
             }
             round++
         }
-        return CloudChatResponse(lastText, reasoning, model, round)
+        return CloudChatResponse(finalizeCloudAnswer(lastText, toolEvents), reasoning, model, round)
     }
 
     private fun postWithFallback(
@@ -406,6 +435,35 @@ class UniversalCloudRestClient(
         return registry.executeCloudTool(name, args)
     }
 
+    private fun scopedToolDeclarations(request: CloudChatRequest): JsonArray {
+        val allowed = request.allowedToolNames ?: return compactForQuery(request, toolDeclarations)
+        return toolRegistry?.geminiToolDeclarations(allowed) ?: JsonArray(emptyList())
+    }
+
+    private fun compactForQuery(request: CloudChatRequest, base: JsonArray): JsonArray {
+        val declarations = declarationsFromGemini(base)
+        if (declarations.size <= 14) return base
+        val userQuery = request.messages.lastOrNull { it.role == "user" }?.content.orEmpty()
+        return geminiFromDeclarations(selectCompactCloudTools(declarations, userQuery))
+    }
+
+    private suspend fun executeScopedTool(request: CloudChatRequest, name: String, args: JsonObject): ToolExecutionEvent {
+        val allowed = request.allowedToolNames
+        if (allowed != null && name !in allowed) {
+            return ToolExecutionEvent(
+                toolName = name,
+                argumentsJson = args.toString(),
+                resultJson = buildJsonObject {
+                    put("success", false)
+                    put("error", "Tool '$name' is not allowed for this sub-agent scope")
+                }.toString(),
+                success = false,
+                durationMs = 0L
+            )
+        }
+        return executeTool(name, args)
+    }
+
     private fun parseToolArguments(raw: String): JsonObject =
         runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrElse { buildJsonObject {} }
 
@@ -435,3 +493,104 @@ class UniversalCloudRestClient(
         )
     }
 }
+
+internal val CLOUD_CORE_TOOL_ORDER: List<String> = listOf(
+    "get_device_telemetry", "get_current_datetime", "search_total_recall_memory", "save_memory_note",
+    "search_web_live", "fetch_webpage_text", "execute_system_shell", "run_closed_loop_swarm",
+    "read_screen_ui", "click_ui_element", "input_ui_text", "open_app",
+    "type_text_on_screen", "tap_element_by_text", "termux_api_action", "delegate_to_opencode"
+)
+
+internal fun declarationsFromGemini(gemini: JsonArray): List<JsonObject> =
+    gemini.flatMap { group ->
+        runCatching { group.jsonObject["functionDeclarations"]?.jsonArray }.getOrNull().orEmpty()
+            .mapNotNull { it as? JsonObject }
+    }
+
+internal fun geminiFromDeclarations(declarations: List<JsonObject>): JsonArray {
+    if (declarations.isEmpty()) return JsonArray(emptyList())
+    return buildJsonArray {
+        add(buildJsonObject {
+            putJsonArray("functionDeclarations") { declarations.forEach { add(it) } }
+        })
+    }
+}
+
+private val THAI_TOOL_KEYWORDS: List<Pair<List<String>, List<String>>> = listOf(
+    listOf("ค้นหา", "เว็บ", "ข่าว") to listOf("search_web_live", "fetch_webpage_text"),
+    listOf("แบต", "เครื่อง", "ระบบ", "ร้อน", "แรม", "พื้นที่") to listOf("get_device_telemetry", "termux_api_action"),
+    listOf("พิมพ์", "แตะ", "กด", "หน้าจอ", "แอป") to listOf("type_text_on_screen", "tap_element_by_text", "read_screen_ui", "open_app"),
+    listOf("รัน", "เชล", "คำสั่ง", "ssh", "termux") to listOf("execute_system_shell", "termux_api_action"),
+    listOf("โค้ด", "สร้าง", "แก้", "สคริปต์", "ฝูง", "swarm") to listOf("run_closed_loop_swarm", "inspect_self_code")
+)
+
+private fun declarationName(declaration: JsonObject): String =
+    declaration["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+
+private fun compactDeclaration(declaration: JsonObject, maxDescriptionChars: Int): JsonObject {
+    val description = declaration["description"]?.jsonPrimitive?.contentOrNull.orEmpty()
+    val clipped = if (description.length > maxDescriptionChars) {
+        description.take((maxDescriptionChars - 1).coerceAtLeast(1)) + "…"
+    } else description
+    return buildJsonObject {
+        declaration.forEach { (key, value) -> if (key != "description") put(key, value) }
+        put("description", clipped)
+    }
+}
+
+internal fun selectCompactCloudTools(
+    declarations: List<JsonObject>,
+    userQuery: String,
+    maxTools: Int = 12,
+    maxDescriptionChars: Int = 100
+): List<JsonObject> {
+    if (declarations.size <= 14) return declarations
+    val query = userQuery.lowercase()
+    val tokens = query.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 2 }.toSet()
+    val boosted = LinkedHashSet<String>()
+    for ((keywords, tools) in THAI_TOOL_KEYWORDS) {
+        if (keywords.any { query.contains(it) }) boosted.addAll(tools)
+    }
+    val byOverlap = declarations.mapNotNull { declaration ->
+        val name = declarationName(declaration)
+        if (name.isBlank()) return@mapNotNull null
+        val haystack = (name + " " + declaration["description"]?.jsonPrimitive?.contentOrNull.orEmpty()).lowercase()
+        val hits = tokens.count { haystack.contains(it) }
+        if (hits > 0) name to hits else null
+    }.sortedByDescending { it.second }.map { it.first }
+
+    val ordered = LinkedHashSet<String>()
+    ordered.addAll(boosted)
+    ordered.addAll(CLOUD_CORE_TOOL_ORDER)
+    ordered.addAll(byOverlap)
+    ordered.addAll(declarations.map(::declarationName).filter { it.isNotBlank() })
+    val byName = declarations.associateBy { declarationName(it) }
+    return ordered.mapNotNull { byName[it] }.take(maxTools).map { compactDeclaration(it, maxDescriptionChars) }
+}
+
+internal fun selectCoreOnlyTools(declarations: List<JsonObject>, limit: Int = 5): List<JsonObject> {
+    val byName = declarations.associateBy { declarationName(it) }
+    val ordered = LinkedHashSet<String>()
+    ordered.addAll(CLOUD_CORE_TOOL_ORDER)
+    ordered.addAll(declarations.map(::declarationName).filter { it.isNotBlank() })
+    return ordered.mapNotNull { byName[it] }.take(limit).map { compactDeclaration(it, 60) }
+}
+
+internal fun buildToolSummaryFallback(toolEvents: List<ToolExecutionEvent>): String {
+    val lines = toolEvents.take(5).map { event ->
+        "- ${event.toolName}: ${if (event.success) "สำเร็จ" else "ไม่สำเร็จ"} — ${event.resultJson.take(300)}"
+    }.filter { it.isNotBlank() }
+    if (lines.isEmpty()) {
+        return "ดำเนินการเรียกเครื่องมือเรียบร้อยแล้วครับนายท่าน แต่โมเดลไม่ได้ส่งข้อความสรุปกลับมา"
+    }
+    return "สรุปผลจากเครื่องมือที่เรียกใช้ครับนายท่าน:\n" + lines.joinToString("\n")
+}
+
+internal fun finalizeCloudAnswer(text: String, toolEvents: List<ToolExecutionEvent>): String {
+    val clean = text.trim()
+    return if (clean.isBlank() && toolEvents.isNotEmpty()) buildToolSummaryFallback(toolEvents) else clean
+}
+
+internal fun isPayloadTooLarge(statusCode: Int, body: String): Boolean =
+    statusCode == 413 || body.contains("Request too large", true) ||
+        body.contains("tokens per minute", true) || body.contains("tokens per day", true)

@@ -158,6 +158,11 @@ object ChatStatusFormatter {
     fun badgeForTool(toolName: String): String = when (toolName.trim()) {
         "delegate_to_qwen_coder" -> "QWEN CODER"
         "verify_code_with_gemini" -> "GEMINI ANALYST"
+        "search_web_live", "fetch_webpage_text" -> "LIVE WEB"
+        "termux_api_action" -> "TERMUX API"
+        "type_text_on_screen", "tap_element_by_text" -> "LIVE GUI"
+        "delegate_to_opencode" -> "OPENCODE BRIDGE"
+        "run_closed_loop_swarm" -> "CLOSED-LOOP SWARM"
         "install_universal_plugin", "list_installed_plugins", "remove_or_toggle_plugin", "execute_dynamic_plugin_tool" -> "PLUGIN ENGINE"
         "check_ci_build_status", "propose_self_patch", "trigger_self_ota_update", "inspect_self_code" -> "SELF-EVOLUTION"
         else -> when {
@@ -167,6 +172,11 @@ object ChatStatusFormatter {
     }
 
     fun friendlyToolStatus(toolName: String): String = when (toolName.trim()) {
+        "search_web_live", "fetch_webpage_text" -> "กำลังค้นหา/อ่านเว็บสดบนอินเทอร์เน็ต..."
+        "termux_api_action" -> "กำลังเรียก Termux:API บนเครื่อง..."
+        "type_text_on_screen", "tap_element_by_text" -> "กำลังพิมพ์/แตะบนหน้าจอสด..."
+        "delegate_to_opencode" -> "กำลังส่งงานให้ OpenCode..."
+        "run_closed_loop_swarm" -> "กำลังสั่งฝูง 4 หน่อแบบวงจรปิด..."
         "check_ci_build_status" -> "กำลังเช็ก CI Build ล่าสุด..."
         "propose_self_patch" -> "กำลังสร้าง Branch & PR..."
         "trigger_self_ota_update" -> "กำลังโหลดและติดตั้ง OTA..."
@@ -717,8 +727,16 @@ class AthensViewModel(
                     when (event) {
                         is RouterStreamEvent.RouteSelected -> {
                             resolvedEngine = event.engine
-                            val badge = if (event.engine == ResolvedEngine.CLOUD_GEMINI) "GEMINI ANALYST" else "QWEN CODER"
-                            val friendly = if (event.engine == ResolvedEngine.CLOUD_GEMINI) "กำลังวิเคราะห์ด้วย Gemini Cloud..." else "กำลังประมวลผลด้วย Local Qwen..."
+                            val badge = when (event.engine) {
+                                ResolvedEngine.CLOUD_GEMINI -> "GEMINI ANALYST"
+                                ResolvedEngine.CLOUD_UNIVERSAL -> "UNIVERSAL CLOUD"
+                                ResolvedEngine.LOCAL_LITERT -> "LOCAL_ENGINE"
+                            }
+                            val friendly = when (event.engine) {
+                                ResolvedEngine.CLOUD_GEMINI -> "กำลังวิเคราะห์ด้วย Gemini Cloud..."
+                                ResolvedEngine.CLOUD_UNIVERSAL -> "กำลังเลือก Cloud Provider..."
+                                ResolvedEngine.LOCAL_LITERT -> "กำลังประมวลผลด้วย Local Qwen บนเครื่อง..."
+                            }
                             _chatStreamState.value = ChatStreamUiState.Routing(friendly, badge = badge)
                         }
                         is RouterStreamEvent.StatusPhase -> {

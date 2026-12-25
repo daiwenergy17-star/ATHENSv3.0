@@ -327,7 +327,10 @@ class SubAgentProfileStore(
                     "get_global_weather",
                     "inspect_self_code",
                     "list_remote_cameras",
-                    "list_installed_plugins"
+                    "list_installed_plugins",
+                    "search_web_live",
+                    "fetch_webpage_text",
+                    "termux_api_action"
                 ),
                 isBuiltIn = true,
                 createdAt = 0L
@@ -351,7 +354,12 @@ class SubAgentProfileStore(
                     "inspect_self_code",
                     "propose_self_patch",
                     "save_memory_note",
-                    "execute_dynamic_plugin_tool"
+                    "execute_dynamic_plugin_tool",
+                    "search_web_live",
+                    "fetch_webpage_text",
+                    "type_text_on_screen",
+                    "termux_api_action",
+                    "delegate_to_opencode"
                 ),
                 isBuiltIn = true,
                 createdAt = 0L
@@ -378,7 +386,12 @@ class SubAgentProfileStore(
                     "execute_with_escalation",
                     "run_protocol",
                     "list_protocols",
-                    "get_device_telemetry"
+                    "get_device_telemetry",
+                    "type_text_on_screen",
+                    "tap_element_by_text",
+                    "termux_api_action",
+                    "delegate_to_opencode",
+                    "search_web_live"
                 ),
                 isBuiltIn = true,
                 createdAt = 0L
@@ -402,7 +415,10 @@ class SubAgentProfileStore(
                     "inspect_self_code",
                     "execute_sandbox_script",
                     "evaluate_math_or_unit",
-                    "get_model_status"
+                    "get_model_status",
+                    "search_web_live",
+                    "fetch_webpage_text",
+                    "termux_api_action"
                 ),
                 isBuiltIn = true,
                 createdAt = 0L

@@ -494,6 +494,10 @@ object MarkdownSanitizer {
         return markdown
             // แปลงชื่อ ATHENS (ทุกกรณี) เป็นการอ่านออกเสียงภาษาไทยก่อนตัด markup อื่น
             .replace(Regex("(?i)\\bATHENS\\b"), "เอเธนส์")
+            .replace(Regex("(?i)\\bviral\\b"), "ไวรัล")
+            .replace(Regex("(?i)\\btools?\\b"), "ทูล")
+            .replace(Regex("(?i)\\bswarm\\b"), "สวอร์ม")
+            .replace(Regex("(?i)\\bshizuku\\b"), "ชิซูกุ")
             .replace(markdownLinkRegex, "$1")
             .replace(codeFenceRegex, " ")
             .replace(unclosedFenceRegex, " ")

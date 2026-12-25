@@ -5,6 +5,7 @@ import android.content.Intent
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -376,7 +377,12 @@ class VoiceCortexCoordinator(
                 }
 
                 destroyRecognizer()
-                val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
+                val recognizer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    runCatching { SpeechRecognizer.createOnDeviceSpeechRecognizer(context) }
+                        .getOrNull() ?: SpeechRecognizer.createSpeechRecognizer(context)
+                } else {
+                    SpeechRecognizer.createSpeechRecognizer(context)
+                }
                 speechRecognizer = recognizer
 
                 recognizer.setRecognitionListener(object : RecognitionListener {
@@ -464,6 +470,7 @@ class VoiceCortexCoordinator(
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, settings.voiceLanguageTag)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 }
 
                 runCatching {

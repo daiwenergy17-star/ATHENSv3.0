@@ -28,7 +28,9 @@ import com.example.core.omni.AccessTier
 import com.example.core.omni.AdaptiveExecutionLoop
 import com.example.core.omni.AdaptiveExecutionRequest
 import com.example.core.omni.GlobalWeatherClient
+import com.example.core.omni.LiveWebClient
 import com.example.core.omni.NetworkDiscoveryEngine
+import com.example.core.omni.OmniDeviceController
 import com.example.core.omni.OmniStreamHarvester
 import com.example.core.omni.RootEscalationEngine
 import com.example.core.omni.SystemShellBridge
@@ -128,7 +130,8 @@ class SovereignToolRegistry(
     private val selfOtaInstaller: SelfOtaInstaller? = null,
     private val universalPluginManager: UniversalPluginManager? = null,
     private var dualBrainOrchestrator: DualBrainOrchestrator? = null,
-    private var subAgentOrchestrator: SubAgentOrchestrator? = null
+    private var subAgentOrchestrator: SubAgentOrchestrator? = null,
+    private val omniDeviceController: OmniDeviceController? = null
 ) {
     fun attachDualBrainOrchestrator(orchestrator: DualBrainOrchestrator) {
         dualBrainOrchestrator = orchestrator
@@ -184,6 +187,12 @@ class SovereignToolRegistry(
             auditLogDao = auditLogDao,
             termuxSshBridge = termuxSshBridge
         )
+    }
+
+    private val effectiveOmniDevice: OmniDeviceController? by lazy {
+        omniDeviceController ?: context?.let {
+            OmniDeviceController(it, auditLogDao, automationController, effectiveSystemShell, telemetryCollector)
+        }
     }
 
     private val effectiveRootEscalation: RootEscalationEngine? by lazy {
@@ -666,6 +675,60 @@ class SovereignToolRegistry(
                     required = listOf("x", "y")
                 ))
                 add(functionTool(
+                    name = "search_web_live",
+                    description = "Search the live web (DuckDuckGo Lite, Wikipedia fallback) for current facts, news, prices, or documentation.",
+                    properties = listOf(
+                        Triple("query", "STRING", "Search query in Thai or English."),
+                        Triple("limit", "INTEGER", "Optional max results (1-10, default 5).")
+                    ),
+                    required = listOf("query")
+                ))
+                add(functionTool(
+                    name = "fetch_webpage_text",
+                    description = "Fetch a public http/https webpage and return its visible text (blocks localhost/private IPs).",
+                    properties = listOf(
+                        Triple("url", "STRING", "Public http/https URL to read."),
+                        Triple("max_chars", "INTEGER", "Optional max characters to return (default 4000).")
+                    ),
+                    required = listOf("url")
+                ))
+                add(functionTool(
+                    name = "type_text_on_screen",
+                    description = "Type Thai or English text into the focused/editable field on the current screen via ATHENS Accessibility Service, optionally pressing Enter to submit.",
+                    properties = listOf(
+                        Triple("text", "STRING", "Text to type (Thai or English)."),
+                        Triple("submit", "BOOLEAN", "True to press Enter after typing (default false).")
+                    ),
+                    required = listOf("text")
+                ))
+                add(functionTool(
+                    name = "tap_element_by_text",
+                    description = "Find a visible UI element by its text or content description and tap it live via ATHENS Accessibility Service.",
+                    properties = listOf(
+                        Triple("targetText", "STRING", "Visible text or content description of the element to tap.")
+                    ),
+                    required = listOf("targetText")
+                ))
+                add(functionTool(
+                    name = "termux_api_action",
+                    description = "Run a curated Termux:API action via the shell bridge: battery, torch (arg on/off), vibrate, clipboard_get, clipboard_set (arg text), tts_speak (arg text), notification (arg text). Battery falls back to real telemetry when termux-api is unavailable.",
+                    properties = listOf(
+                        Triple("action", "STRING", "One of: battery, torch, vibrate, clipboard_get, clipboard_set, tts_speak, notification."),
+                        Triple("arg", "STRING", "Optional argument for the action (e.g. 'on' for torch, text for clipboard_set/tts_speak/notification)."),
+                        Triple("timeout_ms", "INTEGER", "Optional timeout in milliseconds (1000-20000).")
+                    ),
+                    required = listOf("action")
+                ))
+                add(functionTool(
+                    name = "delegate_to_opencode",
+                    description = "Delegate a task to the on-device OpenCode CLI in /sdcard/OpenCode/workspace/repos via the shell bridge and return its output.",
+                    properties = listOf(
+                        Triple("task", "STRING", "Task for OpenCode to execute in the repos workspace."),
+                        Triple("timeout_ms", "INTEGER", "Optional timeout in milliseconds (15000-30000).")
+                    ),
+                    required = listOf("task")
+                ))
+                add(functionTool(
                     name = "swipe_screen_gesture",
                     description = "Dispatch a real touch swipe gesture from (start_x, start_y) to (end_x, end_y) via ATHENS Accessibility Service.",
                     properties = listOf(
@@ -841,6 +904,15 @@ class SovereignToolRegistry(
                     description = "Immediately cancel any currently running Sub-Agent mission and reset active sub-agent status.",
                     properties = emptyList(),
                     required = emptyList()
+                ))
+                add(functionTool(
+                    name = "run_closed_loop_swarm",
+                    description = "Run the ATHENS closed-loop 4-pod swarm for complex goals: Researcher -> Builder or System Ops -> Verifier, auto-revising up to 2 rounds until Verifier returns VERDICT: PASS, then synthesize the final report.",
+                    properties = listOf(
+                        Triple("goal", "STRING", "Complex mission goal requiring closed-loop multi-pod execution."),
+                        Triple("maxRevisionRounds", "INTEGER", "Optional max revision rounds (0-2, default 2).")
+                    ),
+                    required = listOf("goal")
                 ))
                 universalPluginManager?.dynamicGeminiFunctionDeclarations()?.forEach { dynamicDecl ->
                     val sanitizedDecl = PluginSchemaSanitizer.sanitizeFunctionDeclaration(dynamicDecl)
@@ -1125,6 +1197,30 @@ class SovereignToolRegistry(
                     else automationController?.tapCoordinates(x, y, durationMs)?.getOrElse { """{"success":false,"error":"${it.localizedMessage ?: "Tap failed"}"}""" }
                         ?: """{"available":false,"message":"Cross-App Automation is not initialized"}"""
                 }
+                "search_web_live" -> LiveWebClient.searchWebLive(
+                    args["query"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    args["limit"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 5
+                )
+                "fetch_webpage_text" -> LiveWebClient.fetchWebpageText(
+                    args["url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    args["max_chars"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 4000
+                )
+                "type_text_on_screen" -> effectiveOmniDevice?.typeTextOnScreen(
+                    args["text"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    args["submit"]?.jsonPrimitive?.booleanOrNull ?: false
+                ) ?: """{"success":false,"error":"OmniDeviceController unavailable"}"""
+                "tap_element_by_text" -> effectiveOmniDevice?.tapElementByText(
+                    args["targetText"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                ) ?: """{"success":false,"error":"OmniDeviceController unavailable"}"""
+                "termux_api_action" -> effectiveOmniDevice?.termuxApiAction(
+                    args["action"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    args["arg"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 5000L
+                ) ?: """{"success":false,"error":"OmniDeviceController unavailable"}"""
+                "delegate_to_opencode" -> effectiveOmniDevice?.delegateToOpenCode(
+                    args["task"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    args["timeout_ms"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 15000L
+                ) ?: """{"success":false,"error":"OmniDeviceController unavailable"}"""
                 "swipe_screen_gesture" -> {
                     val sx = args["start_x"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull() ?: -1f
                     val sy = args["start_y"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull() ?: -1f
@@ -1219,6 +1315,10 @@ class SovereignToolRegistry(
                 "cancel_sub_agents" -> SubAgentToolHandlers.handleCancelSubAgents(
                     orchestrator = subAgentOrchestrator
                 )
+                "run_closed_loop_swarm" -> SubAgentToolHandlers.handleRunClosedLoopSwarm(
+                    orchestrator = subAgentOrchestrator,
+                    args = args
+                )
                 else -> {
                     if (universalPluginManager?.hasDynamicTool(name) == true) {
                         DualBrainAndPluginToolHandlers.handleExecuteDynamicPluginTool(
@@ -1264,7 +1364,13 @@ class SovereignToolRegistry(
             "create_sub_agent",
             "list_sub_agents",
             "delete_sub_agent",
-            "cancel_sub_agents"
+            "cancel_sub_agents",
+            "search_web_live",
+            "fetch_webpage_text",
+            "type_text_on_screen",
+            "tap_element_by_text",
+            "termux_api_action",
+            "delegate_to_opencode"
         )
         if (name in setOf("read_screen_ui", "click_ui_element", "input_ui_text", "scroll_screen", "global_nav_action", "open_app",
                 "dial_phone", "send_sms", "open_navigation", "set_alarm", "create_calendar_event", "publish_mqtt_message",
@@ -3091,7 +3197,8 @@ class SovereignToolRegistry(
                 "delegate_to_qwen_coder", "list_installed_plugins",
                 "remove_or_toggle_plugin", "execute_dynamic_plugin_tool",
                 "delegate_to_sub_agents", "create_sub_agent", "list_sub_agents",
-                "delete_sub_agent", "cancel_sub_agents"
+                "delete_sub_agent", "cancel_sub_agents",
+                "type_text_on_screen", "tap_element_by_text", "termux_api_action"
             )
     }
 

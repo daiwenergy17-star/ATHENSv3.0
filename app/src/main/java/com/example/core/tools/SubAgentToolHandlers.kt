@@ -67,6 +67,57 @@ internal object SubAgentToolHandlers {
         }.toString()
     }
 
+    suspend fun handleRunClosedLoopSwarm(
+        orchestrator: SubAgentOrchestrator?,
+        args: JsonObject
+    ): String {
+        if (orchestrator == null) {
+            return """{"success":false,"error":"SubAgentOrchestrator is not initialized"}"""
+        }
+        val goal = args["goal"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+        if (goal.isBlank()) {
+            return """{"success":false,"error":"goal is required"}"""
+        }
+        val maxRevisionRounds = (args["maxRevisionRounds"] ?: args["max_revision_rounds"])
+            ?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+
+        val report = if (maxRevisionRounds != null) {
+            orchestrator.executeClosedLoopSwarm(goal, maxRevisionRounds)
+        } else {
+            orchestrator.executeClosedLoopSwarm(goal)
+        }
+
+        val stageArr = buildJsonArray {
+            report.stageResults.forEach { res ->
+                add(buildJsonObject {
+                    put("taskId", res.taskId)
+                    put("agentName", res.agentName)
+                    put("success", res.success)
+                    put("output", res.output.take(1500))
+                    put("durationMs", res.durationMs)
+                    if (!res.errorMessage.isNullOrBlank()) {
+                        put("errorMessage", res.errorMessage)
+                    }
+                })
+            }
+        }
+
+        return buildJsonObject {
+            put("success", report.success)
+            put("runId", report.runId)
+            put("goal", report.goal)
+            put("verdict", report.verdict)
+            put("revisionRounds", report.revisionRounds)
+            put("maxRevisionRounds", report.maxRevisionRounds)
+            put("synthesizedAnswer", report.synthesizedAnswer)
+            put("stageResults", stageArr)
+            put("durationMs", report.durationMs)
+            if (!report.errorMessage.isNullOrBlank()) {
+                put("error", report.errorMessage)
+            }
+        }.toString()
+    }
+
     suspend fun handleCreateSubAgent(
         orchestrator: SubAgentOrchestrator?,
         registeredTools: Set<String>,

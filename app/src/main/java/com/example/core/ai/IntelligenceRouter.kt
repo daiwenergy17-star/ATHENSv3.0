@@ -9,6 +9,7 @@ import com.example.core.ai.CloudRoutingPriority
 import com.example.core.ai.UniversalCloudRestClient
 import com.example.core.persona.AthensPersona
 import com.example.core.telemetry.DeviceTelemetryCollector
+import com.example.core.telemetry.DeviceTelemetrySnapshot
 import com.example.core.tools.SovereignToolRegistry
 import com.example.core.tools.ToolExecutionEvent
 import com.example.core.vision.SensoryCortexManager
@@ -21,6 +22,7 @@ import com.example.data.local.SovereignSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import java.util.Locale
 
 enum class ResolvedEngine {
     CLOUD_GEMINI,
@@ -116,6 +118,43 @@ class IntelligenceRouter(
         val telemetry = telemetryCollector.capture()
         val localState = localInferenceEngine.state.value
 
+        if (isDeviceStatusQuery(prompt)) {
+            val answer = buildDeterministicDeviceAnswer(telemetry)
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "ROUTER",
+                    actionName = "route_local_engine",
+                    inputPayload = prompt.take(200),
+                    outputPayload = "deterministic_device_telemetry",
+                    success = true,
+                    durationMs = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+                )
+            )
+            emit(RouterStreamEvent.RouteSelected(ResolvedEngine.LOCAL_LITERT, "Deterministic device telemetry (local pre-execution)"))
+            emit(RouterStreamEvent.StatusPhase(badge = "LOCAL_ENGINE", message = "อ่านค่า Telemetry จริงจากอุปกรณ์...", role = "TELEMETRY"))
+            emit(RouterStreamEvent.TextDelta(answer))
+            emit(RouterStreamEvent.Completed(ResolvedEngine.LOCAL_LITERT, answer, emptyList(), (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)))
+            return@flow
+        }
+        if (isCapabilityQuestion(prompt)) {
+            val report = buildCapabilityReport(toolRegistry?.registeredToolNames().orEmpty())
+            auditLogDao.insertLog(
+                AuditLogEntity(
+                    category = "ROUTER",
+                    actionName = "route_local_engine",
+                    inputPayload = prompt.take(200),
+                    outputPayload = "deterministic_capability_report",
+                    success = true,
+                    durationMs = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+                )
+            )
+            emit(RouterStreamEvent.RouteSelected(ResolvedEngine.LOCAL_LITERT, "Deterministic capability report (tool registry)"))
+            emit(RouterStreamEvent.StatusPhase(badge = "LOCAL_ENGINE", message = "อ่านรายการ Tool ที่ลงทะเบียนจริง...", role = "TOOL REGISTRY"))
+            emit(RouterStreamEvent.TextDelta(report))
+            emit(RouterStreamEvent.Completed(ResolvedEngine.LOCAL_LITERT, report, emptyList(), (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)))
+            return@flow
+        }
+
         val (resolvedEngine, reason) = decideRoute(
             settings = settings,
             isOnline = telemetry.isOnline,
@@ -149,13 +188,15 @@ class IntelligenceRouter(
             )
         )
         emit(RouterStreamEvent.RouteSelected(resolvedEngine, reason))
-        val phaseBadge = if (resolvedEngine == ResolvedEngine.CLOUD_GEMINI) "GEMINI ANALYST" else if (resolvedEngine == ResolvedEngine.CLOUD_UNIVERSAL) "UNIVERSAL CLOUD" else "QWEN CODER"
-        val phaseText = if (resolvedEngine == ResolvedEngine.CLOUD_GEMINI) {
-            "GEMINI ANALYST กำลังคิดและวิเคราะห์..."
-        } else if (resolvedEngine == ResolvedEngine.CLOUD_UNIVERSAL) {
-            "UNIVERSAL CLOUD กำลังเลือก Provider สำรอง..."
-        } else {
-            "QWEN CODER (Local) กำลังประมวลผล..."
+        val phaseBadge = when (resolvedEngine) {
+            ResolvedEngine.CLOUD_GEMINI -> "GEMINI ANALYST"
+            ResolvedEngine.CLOUD_UNIVERSAL -> "UNIVERSAL CLOUD"
+            ResolvedEngine.LOCAL_LITERT -> "LOCAL_ENGINE"
+        }
+        val phaseText = when (resolvedEngine) {
+            ResolvedEngine.CLOUD_GEMINI -> "GEMINI ANALYST กำลังคิดและวิเคราะห์..."
+            ResolvedEngine.CLOUD_UNIVERSAL -> "UNIVERSAL CLOUD กำลังเลือก Provider สำรอง..."
+            ResolvedEngine.LOCAL_LITERT -> "LOCAL_ENGINE กำลังประมวลผลด้วย Local Qwen บนเครื่อง..."
         }
         emit(RouterStreamEvent.StatusPhase(badge = phaseBadge, message = phaseText, role = resolvedEngine.name))
 
@@ -218,9 +259,18 @@ class IntelligenceRouter(
                     }
                 }
                 ResolvedEngine.CLOUD_UNIVERSAL -> {
-                    val response = executeUniversalFailover(prompt, history, settings)
+                    val (response, servedEngine) = executeUniversalFailover(prompt, history, settings)
+                    if (servedEngine == ResolvedEngine.LOCAL_LITERT) {
+                        emit(
+                            RouterStreamEvent.StatusPhase(
+                                badge = "LOCAL_FALLBACK",
+                                message = "Cloud ไม่พร้อม — ตอบด้วย Local Qwen บนเครื่อง (LOCAL_FALLBACK)...",
+                                role = "LOCAL_FALLBACK"
+                            )
+                        )
+                    }
                     emit(RouterStreamEvent.TextDelta(response))
-                    emit(RouterStreamEvent.Completed(ResolvedEngine.CLOUD_UNIVERSAL, response, emptyList(), (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)))
+                    emit(RouterStreamEvent.Completed(servedEngine, response, emptyList(), (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)))
                 }
                 ResolvedEngine.LOCAL_LITERT -> {
                     // LOCAL receives bounded text history (max 2 turns x 250 chars) and constructs ChatML in Kotlin.
@@ -295,7 +345,7 @@ class IntelligenceRouter(
         }
     }
 
-    private suspend fun executeUniversalFailover(prompt: String, history: List<ChatMessageEntity>, settings: SovereignSettings): String {
+    private suspend fun executeUniversalFailover(prompt: String, history: List<ChatMessageEntity>, settings: SovereignSettings): Pair<String, ResolvedEngine> {
         val pendingVisual = sensoryCortexManager?.peekPendingAttachment()
         val lastVisualSummary = sensoryCortexManager?.snapshot?.value?.lastVisualSummary.orEmpty()
         // Suppress memory context for trivial greetings/pings (short-prompt guard)
@@ -340,7 +390,7 @@ class IntelligenceRouter(
                         }
                         completed.ifBlank { text.toString() }.ifBlank {
                             throw IllegalStateException("Gemini returned an empty response")
-                        }
+                        } to ResolvedEngine.CLOUD_GEMINI
                     } catch (e: Exception) {
                         cloudFailed = true
                         lastCloudException = e
@@ -362,7 +412,7 @@ class IntelligenceRouter(
                             else -> Unit
                         }
                     }
-                    output.toString().ifBlank { throw IllegalStateException("LiteRT-LM returned no output") }
+                    output.toString().ifBlank { throw IllegalStateException("LiteRT-LM returned no output") } to ResolvedEngine.LOCAL_LITERT
                 }
                 else -> {
                     try {
@@ -386,7 +436,7 @@ class IntelligenceRouter(
                             apiKey = key,
                             systemPrompt = systemPrompt,
                             fallbackModel = settings.fastFallbackModel
-                        )).text
+                        )).text to ResolvedEngine.CLOUD_UNIVERSAL
                     } catch (e: Exception) {
                         cloudFailed = true
                         lastCloudException = e
@@ -424,7 +474,7 @@ internal fun cloudFailoverOrder(settings: SovereignSettings): List<String> {
     }
 }
 
-internal suspend fun <T> executeFailoverSequence(candidates: List<T>, attempt: suspend (T) -> String): String {
+internal suspend fun <T, R> executeFailoverSequence(candidates: List<T>, attempt: suspend (T) -> R): R {
     var lastFailure: Exception? = null
     for (candidate in candidates) {
         try { return attempt(candidate) }
@@ -432,4 +482,78 @@ internal suspend fun <T> executeFailoverSequence(candidates: List<T>, attempt: s
         catch (failure: Exception) { lastFailure = failure }
     }
     throw lastFailure ?: IllegalStateException("Failover chain has no candidates")
+}
+
+private val DEVICE_STATUS_KEYWORDS = listOf(
+    "เช็คแบต", "แบตเหลือ", "แบตเตอรี่", "ตรวจสอบเครื่อง", "เช็คเครื่อง", "สถานะเครื่อง", "เครื่องร้อน",
+    "อุณหภูมิ", "เช็คระบบ", "เช็คแรม", "แรม", "ram", "storage", "พื้นที่เก็บข้อมูล",
+    "battery", "battery status", "device status", "check device", "check battery", "temperature", "charging"
+)
+
+internal fun isDeviceStatusQuery(prompt: String): Boolean {
+    val lower = prompt.lowercase()
+    return DEVICE_STATUS_KEYWORDS.any { lower.contains(it) }
+}
+
+internal fun buildDeterministicDeviceAnswer(t: DeviceTelemetrySnapshot): String {
+    val temp = String.format(Locale.US, "%.1f", t.batteryTempCelsius)
+    val storage = String.format(Locale.US, "%.1f", t.freeStorageGb) + " / " +
+        String.format(Locale.US, "%.1f", t.totalStorageGb) + " GB"
+    val heatNote = if (t.batteryTempCelsius > 42.0) " — ร้อนเกินปกติ ควรลดการใช้งานหนัก" else ""
+    return buildString {
+        append("สถานะเครื่องจริงขณะนี้ครับนายท่าน:\n")
+        append("- รุ่น: ${t.deviceModel} (Android ${t.androidVersion}, ${t.cpuCores} คอร์)\n")
+        append("- แบตเตอรี่: ${t.batteryPercent}% ${if (t.isCharging) "กำลังชาร์จ" else "ไม่ได้ชาร์จ"} อุณหภูมิ $temp°C$heatNote\n")
+        append("- RAM: ใช้ไป ${t.ramUsagePercent}% (เหลือ ${t.availableRamMb} MB จาก ${t.totalRamMb} MB)\n")
+        append("- พื้นที่เก็บข้อมูล: เหลือ $storage\n")
+        append("- เครือข่าย: ${t.networkStatus} (${if (t.isOnline) "ออนไลน์" else "ออฟไลน์"})\n")
+        append("ครับนายท่าน")
+    }
+}
+
+internal fun isCapabilityQuestion(prompt: String): Boolean {
+    val lower = prompt.lowercase()
+    return listOf(
+        "ทำอะไรได้บ้าง", "ทำอะไรได้", "ฟีเจอร์", "ความสามารถ", "มีทูลอะไร", "มี tool อะไร",
+        "tool อะไรได้บ้าง", "เรียกทูล", "ทูลอะไร", "what can you do", "your capabilities",
+        "list your tools", "what tools"
+    ).any { lower.contains(it) }
+}
+
+internal fun buildCapabilityReport(registeredTools: Set<String>): String {
+    val categories = listOf(
+        "สมองกลาง & ฝูงซับเอเจนต์" to listOf(
+            "delegate_to_sub_agents", "create_sub_agent", "list_sub_agents", "delete_sub_agent",
+            "cancel_sub_agents", "run_closed_loop_swarm", "run_autonomous_task", "list_autonomous_tasks"
+        ),
+        "ความจำ & ค้นคว้าเว็บสด" to listOf(
+            "search_total_recall_memory", "save_memory_note", "summarize_recent_context",
+            "search_web_live", "fetch_webpage_text", "get_global_weather", "inspect_self_code"
+        ),
+        "ควบคุมหน้าจอ/แอปแบบสด" to listOf(
+            "read_screen_ui", "click_ui_element", "input_ui_text", "scroll_screen", "global_nav_action",
+            "open_app", "tap_screen_coordinates", "swipe_screen_gesture", "type_text_on_screen", "tap_element_by_text"
+        ),
+        "เชลล์/ไฟล์/เทอร์มักซ์/โอเพนโค้ด" to listOf(
+            "execute_system_shell", "execute_ssh_command", "execute_with_escalation", "termux_api_action",
+            "delegate_to_opencode", "http_webhook_request", "install_universal_plugin",
+            "execute_dynamic_plugin_tool", "run_protocol", "list_protocols"
+        ),
+        "รับรู้ร่างกายเครื่อง & คิดแทนเชิงรุก" to listOf(
+            "get_device_telemetry", "get_current_datetime", "test_proactive_alert"
+        ),
+        "ตรวจสอบ/พัฒนา/รักษาตนเอง" to listOf(
+            "verify_code_with_gemini", "delegate_to_qwen_coder", "check_ci_build_status", "propose_self_patch",
+            "trigger_self_ota_update", "get_model_status", "evaluate_math_or_unit"
+        )
+    )
+    val lines = categories.map { (name, tools) ->
+        val actual = tools.filter { it in registeredTools }
+        "• $name: " + if (actual.isEmpty()) "(ยังไม่ได้ลงทะเบียน)" else actual.joinToString(", ")
+    }
+    return buildString {
+        append("ATHENS รายงานความสามารถจริงจาก Tool Registry ปัจจุบันครับนายท่าน (6 หมวด):\n")
+        append(lines.joinToString("\n"))
+        append("\nรวม ${registeredTools.size} tools ที่ลงทะเบียนจริงครับนายท่าน")
+    }
 }

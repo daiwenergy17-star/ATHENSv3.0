@@ -384,6 +384,293 @@ class SubAgentOrchestrator(
         )
     }
 
+    /**
+     * Closed-loop 4-pod swarm: Researcher -> Builder (or System Ops for device goals) -> Verifier.
+     * When the Verifier does not return VERDICT: PASS the doer revises its work and the Verifier
+     * re-checks, for at most [maxRevisionRounds] rounds, then the stages are synthesized into one report.
+     */
+    suspend fun executeClosedLoopSwarm(
+        goal: String,
+        maxRevisionRounds: Int = DEFAULT_CLOSED_LOOP_REVISIONS
+    ): ClosedLoopSwarmReport = withContext(Dispatchers.IO) {
+        val cleanGoal = goal.trim()
+        val boundedRevisions = maxRevisionRounds.coerceIn(0, MAX_CLOSED_LOOP_REVISIONS)
+        val runId = "swarm-${UUID.randomUUID().toString().take(8)}"
+        val missionStart = System.currentTimeMillis()
+
+        if (cleanGoal.isBlank()) {
+            return@withContext ClosedLoopSwarmReport(
+                runId = runId,
+                goal = "",
+                success = false,
+                verdict = "FAIL",
+                revisionRounds = 0,
+                maxRevisionRounds = boundedRevisions,
+                stageResults = emptyList(),
+                synthesizedAnswer = "กรุณาระบุเป้าหมายสำหรับฝูงปิดวงครับนายท่าน",
+                durationMs = 0L,
+                errorMessage = "Swarm goal is blank"
+            )
+        }
+
+        updateState(
+            SubAgentRunState(
+                runId = runId,
+                isRunning = true,
+                goal = cleanGoal,
+                activeAgentNames = emptyList(),
+                completedCount = 0,
+                totalCount = 0,
+                statusLine = "Closed-Loop Swarm • กำลังเปิดฝูงปิดวง (Researcher - Doer - Verifier)..."
+            )
+        )
+
+        val profiles = profileStore.listProfiles()
+        val registeredTools = registeredToolsProvider()
+        val stageResults = mutableListOf<SubAgentResult>()
+        var stageIndex = 0
+
+        // Stage 1 — Researcher gathers verified facts.
+        val researcher = runSwarmStage(
+            runId = runId,
+            goal = cleanGoal,
+            profileId = "researcher",
+            instruction = "ค้นคว้าและรวบรวมข้อเท็จจริงที่เกี่ยวข้องกับเป้าหมายนี้ให้ครบถ้วน: $cleanGoal\nรายงานเฉพาะข้อเท็จจริงที่ได้จาก tool จริงเท่านั้น",
+            contextChain = "GOAL:\n$cleanGoal",
+            profiles = profiles,
+            registeredTools = registeredTools,
+            stageIndex = stageIndex++
+        )
+        stageResults += researcher
+
+        // Stage 2 — Doer (Builder by default, System Ops for device/system goals) executes on research findings.
+        var doerProfile = selectClosedLoopDoerProfile(cleanGoal, "")
+        var lastDoer = runSwarmStage(
+            runId = runId,
+            goal = cleanGoal,
+            profileId = doerProfile,
+            instruction = "ลงมือทำงานนี้ให้สำเร็จตามเป้าหมาย โดยใช้ผลการค้นคว้าด้านล่างเป็นฐาน:\nเป้าหมาย: $cleanGoal\nผลค้นคว้า:\n${researcher.output.take(4000)}",
+            contextChain = buildString {
+                appendLine("GOAL:")
+                appendLine(cleanGoal)
+                appendLine()
+                appendLine("RESEARCH FINDINGS:")
+                appendLine(researcher.output.take(6000))
+            }.trim().take(8000),
+            profiles = profiles,
+            registeredTools = registeredTools,
+            stageIndex = stageIndex++
+        )
+        stageResults += lastDoer
+
+        // Stage 3 — Verifier judges the combined swarm output.
+        var lastVerifier = runSwarmStage(
+            runId = runId,
+            goal = cleanGoal,
+            profileId = "verifier",
+            instruction = buildString {
+                appendLine("ตรวจสอบผลลัพธ์ของฝูงว่าตรงตามเป้าหมายหรือไม่ ระบุข้อบกพร่องถ้ามี แล้วสรุปผล")
+                appendLine("เป้าหมาย: $cleanGoal")
+                appendLine("ผลจากฝูง:")
+                appendLine("### ${researcher.agentName} (${researcher.taskId})")
+                appendLine(researcher.output.take(3000))
+                appendLine("### ${lastDoer.agentName} (${lastDoer.taskId})")
+                appendLine(lastDoer.output.take(3000))
+            },
+            contextChain = buildString {
+                appendLine("GOAL:")
+                appendLine(cleanGoal)
+                appendLine()
+                appendLine("RESEARCH FINDINGS:")
+                appendLine(researcher.output.take(3000))
+                appendLine()
+                appendLine("DOER OUTPUT:")
+                appendLine(lastDoer.output.take(3000))
+            }.trim().take(8000),
+            profiles = profiles,
+            registeredTools = registeredTools,
+            stageIndex = stageIndex++,
+            stageDirective = CLOSED_LOOP_VERIFIER_DIRECTIVE
+        )
+        stageResults += lastVerifier
+
+        var verdictPass = lastVerifier.success && parseClosedLoopVerdict(lastVerifier.output)
+        var revisionRounds = 0
+        while (!verdictPass && revisionRounds < boundedRevisions) {
+            revisionRounds++
+            doerProfile = selectClosedLoopDoerProfile(cleanGoal, lastVerifier.output)
+            lastDoer = runSwarmStage(
+                runId = runId,
+                goal = cleanGoal,
+                profileId = doerProfile,
+                instruction = "ผลตรวจสอบรอบก่อนหน้าไม่ผ่าน ให้แก้ไขงานต่อไปนี้:\n${lastVerifier.output.take(4000)}\n\nเป้าหมายเดิม: $cleanGoal\nผลงานเดิม:\n${lastDoer.output.take(3000)}",
+                contextChain = buildString {
+                    appendLine("GOAL:")
+                    appendLine(cleanGoal)
+                    appendLine()
+                    appendLine("PREVIOUS VERIFIER FEEDBACK:")
+                    appendLine(lastVerifier.output.take(3000))
+                    appendLine()
+                    appendLine("PREVIOUS DOER OUTPUT:")
+                    appendLine(lastDoer.output.take(3000))
+                }.trim().take(8000),
+                profiles = profiles,
+                registeredTools = registeredTools,
+                stageIndex = stageIndex++
+            )
+            stageResults += lastDoer
+
+            val previousFeedback = lastVerifier.output
+            lastVerifier = runSwarmStage(
+                runId = runId,
+                goal = cleanGoal,
+                profileId = "verifier",
+                instruction = buildString {
+                    appendLine("ตรวจสอบผลงานที่แก้ไขใหม่รอบ ${revisionRounds} ว่าตรงตามเป้าหมายหรือไม่ ระบุข้อบกพร่องถ้ามี แล้วสรุปผล")
+                    appendLine("เป้าหมาย: $cleanGoal")
+                    appendLine("ผลตรวจสอบรอบก่อนหน้า:")
+                    appendLine(previousFeedback.take(2000))
+                    appendLine("ผลงานที่แก้ไขใหม่จาก ${lastDoer.agentName}:")
+                    appendLine(lastDoer.output.take(4000))
+                },
+                contextChain = buildString {
+                    appendLine("GOAL:")
+                    appendLine(cleanGoal)
+                    appendLine()
+                    appendLine("REVISED DOER OUTPUT (round $revisionRounds):")
+                    appendLine(lastDoer.output.take(5000))
+                }.trim().take(8000),
+                profiles = profiles,
+                registeredTools = registeredTools,
+                stageIndex = stageIndex++,
+                stageDirective = CLOSED_LOOP_VERIFIER_DIRECTIVE
+            )
+            stageResults += lastVerifier
+            verdictPass = lastVerifier.success && parseClosedLoopVerdict(lastVerifier.output)
+        }
+
+        val synthesized = runCatching {
+            if (synthesizerExecutor != null) {
+                synthesizerExecutor.invoke(cleanGoal, stageResults)
+            } else {
+                synthesizeMissionReport(cleanGoal, stageResults)
+            }
+        }.getOrElse { err ->
+            if (err is CancellationException) throw err
+            buildFallbackSynthesis(cleanGoal, stageResults)
+        }
+
+        val swarmDuration = (System.currentTimeMillis() - missionStart).coerceAtLeast(1L)
+        recordAudit(
+            actionName = "execute_closed_loop_swarm",
+            inputPayload = cleanGoal.take(400),
+            outputPayload = "verdict=${if (verdictPass) "PASS" else "FAIL"} revisions=$revisionRounds | ${synthesized.take(600)}",
+            success = verdictPass,
+            durationMs = swarmDuration
+        )
+
+        resetRunStateIfMatching(runId)
+
+        return ClosedLoopSwarmReport(
+            runId = runId,
+            goal = cleanGoal,
+            success = verdictPass,
+            verdict = if (verdictPass) "PASS" else "FAIL",
+            revisionRounds = revisionRounds,
+            maxRevisionRounds = boundedRevisions,
+            stageResults = stageResults.toList(),
+            synthesizedAnswer = synthesized,
+            durationMs = swarmDuration,
+            errorMessage = if (verdictPass) null else "Verifier ไม่ผ่านเกณฑ์ภายใน $boundedRevisions รอบแก้ไข"
+        )
+    }
+
+    private suspend fun runSwarmStage(
+        runId: String,
+        goal: String,
+        profileId: String,
+        instruction: String,
+        contextChain: String,
+        profiles: List<SubAgentProfile>,
+        registeredTools: Set<String>,
+        stageIndex: Int,
+        stageDirective: String = ""
+    ): SubAgentResult {
+        val task = SubAgentTask(
+            id = "swarm-$runId-stage-$stageIndex",
+            profileIdOrName = profileId,
+            instruction = instruction
+        )
+        val resolved = resolveAgentSpec(task, profiles, registeredTools)
+        val request = SubAgentExecutionRequest(
+            task = task,
+            goal = goal,
+            agentName = resolved.agentName,
+            systemPrompt = resolved.systemPrompt + stageDirective,
+            allowedTools = resolved.allowedTools,
+            isolatedContext = contextChain,
+            providerId = resolved.providerId,
+            modelOverride = resolved.modelOverride
+        )
+
+        updateState(
+            SubAgentRunState(
+                runId = runId,
+                isRunning = true,
+                goal = goal,
+                activeAgentNames = listOf(resolved.agentName),
+                completedCount = stageIndex,
+                totalCount = 0,
+                statusLine = "Closed-Loop Swarm • ${resolved.agentName} กำลังทำงาน..."
+            )
+        )
+
+        val stageStart = System.currentTimeMillis()
+        val outcome = runCatching {
+            withTimeout(subAgentTimeoutMs) {
+                if (subAgentExecutor != null) {
+                    subAgentExecutor.invoke(request)
+                } else {
+                    executeIsolatedSubAgent(request)
+                }
+            }
+        }
+        val stageDuration = (System.currentTimeMillis() - stageStart).coerceAtLeast(1L)
+        return outcome.fold(
+            onSuccess = { outputText ->
+                SubAgentResult(
+                    taskId = task.id,
+                    agentName = resolved.agentName,
+                    success = true,
+                    output = outputText.trim().ifBlank { "เสร็จสิ้นงานย่อยโดยไม่มีข้อความเพิ่มเติม" },
+                    durationMs = stageDuration,
+                    errorMessage = null
+                )
+            },
+            onFailure = { throwable ->
+                if (throwable is CancellationException && throwable !is TimeoutCancellationException) {
+                    if (!currentCoroutineContext().isActive) {
+                        throw throwable
+                    }
+                }
+                val errorMsg = when (throwable) {
+                    is TimeoutCancellationException ->
+                        "Timeout หลัง ${subAgentTimeoutMs / 1000L}s"
+                    else ->
+                        throwable.localizedMessage ?: throwable.javaClass.simpleName
+                }
+                SubAgentResult(
+                    taskId = task.id,
+                    agentName = resolved.agentName,
+                    success = false,
+                    output = "",
+                    durationMs = stageDuration,
+                    errorMessage = errorMsg
+                )
+            }
+        )
+    }
+
     private data class ResolvedAgentSpec(
         val agentName: String,
         val systemPrompt: String,
@@ -630,7 +917,13 @@ class SubAgentOrchestrator(
         }.take(maxSubTasks)
     }
 
+    internal fun sanitizeSubAgentToolScope(allowedTools: List<String>): Set<String> =
+        allowedTools.map { it.trim() }
+            .filter { it.isNotBlank() && it !in SubAgentToolValidator.FORBIDDEN_RECURSIVE_TOOLS }
+            .toSet()
+
     private suspend fun executeIsolatedSubAgent(request: SubAgentExecutionRequest): String {
+        val toolScope = sanitizeSubAgentToolScope(request.allowedTools)
         val providerName = request.providerId?.trim()?.takeIf { it.isNotBlank() }
         if (providerName != null) {
             val provider = CloudProviderPreset.entries.firstOrNull { it.name.equals(providerName, true) }
@@ -648,7 +941,8 @@ class SubAgentOrchestrator(
                 systemPrompt = request.systemPrompt,
                 messages = listOf(CloudChatMessage("user", request.isolatedContext)),
                 fallbackModel = settings.fastFallbackModel,
-                maxTokens = 2048
+                maxTokens = 2048,
+                allowedToolNames = toolScope
             )).text
         }
         // No explicit provider: route through UniversalCloudRestClient using settings.activeProvider (never secret Gemini)
@@ -690,7 +984,8 @@ class SubAgentOrchestrator(
             systemPrompt = request.systemPrompt,
             messages = listOf(CloudChatMessage("user", request.isolatedContext)),
             fallbackModel = settings2.fastFallbackModel,
-            maxTokens = 2048
+            maxTokens = 2048,
+            allowedToolNames = toolScope
         )).text
     }
 
@@ -925,6 +1220,8 @@ class SubAgentOrchestrator(
         const val DEFAULT_MAX_SUB_TASKS = 4
         const val MAX_SUB_TASKS = 4
         const val DEFAULT_SUB_AGENT_TIMEOUT_MS = 45_000L
+        const val DEFAULT_CLOSED_LOOP_REVISIONS = 2
+        const val MAX_CLOSED_LOOP_REVISIONS = 2
 
         internal fun formatStatusLine(
             completedCount: Int,
@@ -940,4 +1237,36 @@ class SubAgentOrchestrator(
             }
         }
     }
+}
+
+private const val CLOSED_LOOP_VERIFIER_DIRECTIVE = "\n\n[CLOSED-LOOP VERIFIER] Inspect the goal and the swarm work output, list any defects found, then end your reply with the final line exactly `VERDICT: PASS` or `VERDICT: FAIL`. ตรวจสอบเป้าหมายและผลงานของฝูง ระบุข้อบกพร่องถ้ามี แล้วปิดท้ายด้วยบรรทัดสุดท้ายเป็น `VERDICT: PASS` หรือ `VERDICT: FAIL` เท่านั้น"
+
+private val CLOSED_LOOP_VERDICT_REGEX = Regex("(?i)VERDICT\\s*[:=]\\s*\"?(PASS|FAIL)\"?")
+
+private val SYSTEM_OPS_DOER_KEYWORDS = listOf(
+    "shell", "termux", "ssh", "adb", "system ops", "system_ops", "network",
+    "wifi", "wi-fi", "device", "หน้าจอ", "กด", "แตะ", "พิมพ์", "เปิดแอป",
+    "ตั้งค่า", "คำสั่งระบบ", "รีบูต", "ไฟฉาย", "เสียง", "คลิปบอร์ด", "logcat", "diagnostic"
+)
+
+/**
+ * Chooses the closed-loop swarm doer pod: System Ops for device/system-touching goals,
+ * Builder otherwise. [verifierFeedback] is the latest verifier output (may be blank).
+ */
+internal fun selectClosedLoopDoerProfile(goal: String, verifierFeedback: String): String {
+    val haystack = (goal + " " + verifierFeedback).lowercase()
+    return if (SYSTEM_OPS_DOER_KEYWORDS.any { haystack.contains(it) }) "system_ops" else "builder"
+}
+
+/**
+ * Parses a Verifier output for a closed-loop verdict. Explicit `VERDICT: PASS/FAIL` markers win
+ * (the last marker counts); otherwise a bare PASS without any FAIL counts as passing.
+ */
+internal fun parseClosedLoopVerdict(output: String): Boolean {
+    val markers = CLOSED_LOOP_VERDICT_REGEX.findAll(output).map { it.groupValues[1] }.toList()
+    if (markers.isNotEmpty()) {
+        return markers.last().equals("PASS", ignoreCase = true)
+    }
+    val upper = output.trim().uppercase()
+    return upper.contains("PASS") && !upper.contains("FAIL")
 }
